@@ -122,7 +122,7 @@ warning: deprecated-command
 
 ## `missing-nonbreaking-space`
 
-Report a space or single newline before a bare-number reference or bracketed citation, such as `Figure \ref{x}` or `see \cite{a}`. A tie keeps the reference with its preceding word. Self-describing references such as `\autoref` and textual citations such as `\textcite` are excluded. A same-line space has an unsafe fix to `~` because line breaking changes. A newline receives no fix; blank lines are not reported.
+Report a space between a word and a bare-number reference or bracketed citation, such as `Figure \ref{x}` or `see \cite{a}`. A tie keeps the reference with its preceding word. A reference at the start of a line, or after punctuation such as `(` or `,`, is not reported. Self-describing references such as `\autoref` and textual citations such as `\textcite` are excluded. The fix to `~` is unsafe because line breaking changes.
 
 This rule is **enabled by default**.
 
@@ -133,7 +133,7 @@ see Figure \ref{fig:plot}
 ```
 
 ```text
-warning: missing-nonbreaking-space
+help: missing-nonbreaking-space
  --> example.tex:1:11
   |
 1 | see Figure \ref{fig:plot}

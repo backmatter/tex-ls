@@ -14,22 +14,19 @@
 //! `TILDE` is valid wherever the whitespace stood, so the result parses and is
 //! lossless.
 //!
-//! **Two gap shapes, one finding.** A same-line gap (`WORD WHITESPACE \cmd`) and
-//! a single *source line break* (`Figure\n\ref{x}`) are both breakable spaces
-//! LaTeX may split, so both are flagged. They differ only in the fix:
+//! **Only a same-line space after a word.** The finding needs a word directly
+//! before the space: its last character is a letter, a digit, or the period of
+//! an abbreviation (`Eq.`). Everything else is left alone, because no tie
+//! belongs there or none can be offered:
 //!
-//! - **Same-line space:** carries the `Unsafe` tie fix above (splice the space
-//!   to `~`).
-//! - **Single newline:** *report-only, no fix.* There is no `~`-insertion that
-//!   keeps the line break—`Figure~\n\ref` and `Figure\n~\ref` both render as a
-//!   tie plus a space (double glue). The only correct rewrite replaces the
-//!   newline with `~`, which *joins the two source lines*: a reflow, and picking
-//!   line breaks is the formatter's job (tenet 1, "a fix owes only correctness,
-//!   never line-width"). So we report the finding and withhold the fix for this
-//!   shape—the sanctioned move when a fix can't meet the correctness-only bar.
-//!
-//! A *blank line* (`\par`, two or more newlines) is never flagged: the reference
-//! opens a new paragraph, so there is nothing to keep on the same line.
+//! - **A line break** (`Figure\n\ref{x}`): the reference starts a source line.
+//!   Authors who break lines by sentence or clause put citations there on
+//!   purpose, and the only correct rewrite would join the two lines, which is a
+//!   reflow, the formatter's job.
+//! - **Punctuation** (`( \cite{a}`, `\cite{a}, \cite{b}`, `--- \cite{a}`): the
+//!   reference follows a bracket, a separator or a dash, not a word it could be
+//!   stranded from.
+//! - **A blank line**: the reference opens a new paragraph.
 //!
 //! The command table lives here, not in `data/signatures.json`: which commands
 //! want a tie is a lint judgment, not the structural arity/verbatim fact the
@@ -114,16 +111,19 @@ impl Rule for MissingNonbreakingSpace {
         true
     }
 
+    /// A hint: the tie is a typographic convention many correct documents do
+    /// not follow, so a document full of plain spaces is not full of warnings.
     fn default_severity(&self) -> Severity {
-        Severity::Warning
+        Severity::Hint
     }
 
     fn description(&self) -> &'static str {
-        "Report a space or single newline before a bare-number reference or bracketed citation, \
+        "Report a space between a word and a bare-number reference or bracketed citation, \
          such as `Figure \\ref{x}` or `see \\cite{a}`. A tie keeps the reference with its preceding \
-         word. Self-describing references such as `\\autoref` and textual citations such as \
-         `\\textcite` are excluded. A same-line space has an unsafe fix to `~` because line \
-         breaking changes. A newline receives no fix; blank lines are not reported."
+         word. A reference at the start of a line, or after punctuation such as `(` or `,`, is \
+         not reported. Self-describing references such as `\\autoref` and textual citations \
+         such as `\\textcite` are excluded. The fix to `~` is unsafe because line breaking \
+         changes."
     }
 
     fn examples(&self) -> &'static [Example] {
@@ -174,34 +174,36 @@ impl Rule for MissingNonbreakingSpace {
             return;
         };
         // Require a real word before the gap so we never tie at sentence or
-        // paragraph start, after `{`, or after another command's `}`.
-        if anchor.map(|t| t.kind()) != Some(SyntaxKind::WORD) {
+        // paragraph start, after `{`, or after another command's `}`. A word
+        // token can also be bare punctuation (`(`, `,`, `---`): the reference
+        // then follows a bracket or a separator, and no tie belongs there.
+        if !anchor.is_some_and(|t| {
+            t.kind() == SyntaxKind::WORD
+                && t.text()
+                    .chars()
+                    .next_back()
+                    .is_some_and(|last| last.is_alphanumeric() || last == '.')
+        }) {
             return;
         }
-        // A blank line (`\par`) starts a new paragraph: nothing to keep together.
-        if newlines >= 2 {
+        // The reference starts a source line (or a paragraph): the author chose
+        // that break, and a tie could only be inserted by joining the lines.
+        if newlines > 0 {
             return;
         }
 
         let start = usize::from(earliest.text_range().start());
         let end = usize::from(nearest.text_range().end());
-        // Same-line gap: replace the whole whitespace run (lexed as one token)
-        // with a single tie. Correct by construction: a `TILDE` is valid here,
-        // the splice is contiguous, so the result parses and stays lossless.
-        // Unsafe because it alters line-breaking.
-        //
-        // A single source line break gets *no* fix: the only correct rewrite
-        // (newline -> `~`) joins the two source lines, and that reflow is the
-        // formatter's call (tenet 1), so we report the finding and withhold the
-        // fix for this shape.
-        let fix = (newlines == 0).then(|| {
-            Fix::unsafe_(
-                start,
-                end,
-                "~",
-                format!("Replace the space before `\\{name}` with a non-breaking space `~`"),
-            )
-        });
+        // Replace the whole whitespace run (lexed as one token) with a single
+        // tie. Correct by construction: a `TILDE` is valid here, the splice is
+        // contiguous, so the result parses and stays lossless. Unsafe because
+        // it alters line-breaking.
+        let fix = Some(Fix::unsafe_(
+            start,
+            end,
+            "~",
+            format!("Replace the space before `\\{name}` with a non-breaking space `~`"),
+        ));
         sink.push(Diagnostic {
             rule: self.id(),
             severity: self.default_severity(),
@@ -323,24 +325,30 @@ mod tests {
     }
 
     #[test]
-    fn single_newline_is_flagged_report_only() {
-        // A single source line break is a breakable space too, so it is flagged
-        // -- but with no fix (newline -> `~` would join the two lines, a reflow
-        // the formatter owns).
-        let out = findings("Figure\n\\ref{x}\n");
-        assert_eq!(out.len(), 1);
-        assert_eq!(out[0].rule, "missing-nonbreaking-space");
-        // Caret on the newline (byte 6..7).
-        assert_eq!((out[0].start, out[0].end), (6, 7));
-        assert!(out[0].fix.is_none(), "the newline shape carries no fix");
+    fn reference_starting_a_line_is_clean() {
+        // The author broke the line there; a tie would have to join the lines.
+        assert!(findings("Figure\n\\ref{x}\n").is_empty());
+        assert!(findings("Figure\n  \\cite{x}\n").is_empty());
+        assert!(findings("as shown before.\n\\cite{x} shows more\n").is_empty());
     }
 
     #[test]
-    fn newline_with_indentation_is_flagged_report_only() {
-        // Trailing indentation after the break is part of the same gap.
-        let out = findings("Figure\n  \\cite{x}\n");
-        assert_eq!(out.len(), 1);
-        assert!(out[0].fix.is_none());
+    fn reference_after_punctuation_is_clean() {
+        for src in [
+            "see ( \\cite{a} )\n",
+            "f(x) ( \\ref{a}\n",
+            "\\cite{a}, \\cite{b}\n",
+            "\\cite{a} ; \\cite{b}\n",
+            "text --- \\cite{a}\n",
+            "text: \\cite{a}\n",
+            "[ \\cite{a} ]\n",
+        ] {
+            assert!(findings(src).is_empty(), "{src}");
+        }
+        // A word, also inside brackets or after another citation, still ties.
+        assert_eq!(findings("(see \\cite{a})\n").len(), 1);
+        assert_eq!(findings("\\cite{a} and \\cite{b}\n").len(), 1);
+        assert_eq!(findings("in 2020 \\cite{a}\n").len(), 1);
     }
 
     #[test]
