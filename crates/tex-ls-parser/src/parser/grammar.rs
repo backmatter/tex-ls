@@ -1583,6 +1583,7 @@ impl<'t> Parser<'t> {
                     // stray (`\StopEventually{\end{document}}`, issue #71).
                     if (self.in_group() && !self.doc_margin_exempt(self.pos))
                         || self.end_orphans_a_demoted_begin(self.pos)
+                        || self.at_unopened_document_end()
                     {
                         self.command();
                     } else {
@@ -2021,12 +2022,36 @@ impl<'t> Parser<'t> {
         )
     }
 
-    /// A brace group `{ … }`.
+    /// A brace group `{ … }` that is no command's argument.
     fn group(&mut self) {
-        self.argument_group(ArgumentDomain::Unknown);
+        self.brace_group(ArgumentDomain::Unknown, true);
     }
 
     fn argument_group(&mut self, domain: ArgumentDomain) {
+        self.brace_group(domain, false);
+    }
+
+    /// Whether the cursor is on the `\end{document}` of the innermost open
+    /// environment. TeX ends the job there: a plain group still open is closed
+    /// with a warning, not an error, so a long document may leave a scoping
+    /// `{` unclosed and still compile.
+    fn at_document_end(&self) -> bool {
+        self.open_envs.last().is_some_and(|open| open == "document")
+            && !self.in_macro_code(self.pos)
+            && self.at_env_end()
+            && peek_end_name(self.tokens, self.pos).as_deref() == Some("document")
+    }
+
+    /// Whether the cursor is on an `\end{document}` that no open environment
+    /// answers. It is not a stray `\end`: TeX reads nothing after the
+    /// `\end{document}` that ended the job, so notes left there may quote it,
+    /// and a file read by `\input` may close the `document` its parent opened.
+    fn at_unopened_document_end(&self) -> bool {
+        self.open_envs.is_empty()
+            && peek_end_name(self.tokens, self.pos).as_deref() == Some("document")
+    }
+
+    fn brace_group(&mut self, domain: ArgumentDomain, plain: bool) {
         debug_assert_eq!(self.kind(), Some(SyntaxKind::L_BRACE));
         let token_list = self.token_list_groups.contains(&self.pos);
         let saved_primitive = self.in_primitive_body;
@@ -2058,6 +2083,27 @@ impl<'t> Parser<'t> {
                         self.close();
                     }
                     self.bump();
+                    break;
+                }
+                // The document ends inside this group: leave the `\end` to the
+                // environment and end the group here, without a closing brace.
+                Some(SyntaxKind::CONTROL_WORD) if plain && self.at_document_end() => {
+                    // With no brace to end it, the group stops at its last
+                    // content: the space before the `\end` goes back to the
+                    // document body, as it would after a closing brace.
+                    while let Some(&Event::Tok(idx)) = self.events.last()
+                        && idx + 1 == self.pos
+                        && matches!(
+                            self.tokens[idx].kind,
+                            SyntaxKind::WHITESPACE | SyntaxKind::NEWLINE
+                        )
+                    {
+                        self.events.pop();
+                        self.pos = idx;
+                    }
+                    if token_list {
+                        self.close();
+                    }
                     break;
                 }
                 _ => match domain {
