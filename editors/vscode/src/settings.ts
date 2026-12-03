@@ -7,7 +7,7 @@ interface Configuration {
 // Forward only server settings. Client-only settings must never become protocol inputs.
 export function serverSettings(config: Configuration) {
   return {
-    lineWidth: config.get<number>('lineWidth'),
+    lineWidth: config.get<number | null>('lineWidth') ?? undefined,
     indentWidth: config.get<number>('indentWidth'),
     texmf: {
       enabled: config.get<boolean>('texmf.enabled'),

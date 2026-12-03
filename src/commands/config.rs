@@ -58,10 +58,10 @@ fn line_ending_mode(arg: LineEndingArg) -> LineEnding {
 /// Resolve the effective [`FormatStyle`] and wrap override from the config plus
 /// the CLI flags (each `None` when not given).
 ///
-/// Wrap precedence: `--wrap` > config `wrap` > file-kind default. The override
-/// is `None` only when neither is set, leaving each file on its kind's default
-/// wrap (`.sty`/`.cls`/`.dtx`/`.ins` → Preserve, `.tex` → Reflow), resolved per
-/// file at dispatch. Math-wrap precedence: `--math-wrap` > config `math-wrap` >
+/// Wrap precedence: `--wrap` > config `wrap`. The override is `None` only when
+/// neither is set, and the caller decides what that means: `format` keeps
+/// authored line breaks unless a line width was asked for, the `debug format`
+/// invariant sweep fills. Math-wrap precedence: `--math-wrap` > config `math-wrap` >
 /// `auto`; the style already carries the config value (or `Auto`), the flag
 /// just overwrites it, and `Auto` resolves against the effective wrap inside
 /// the formatter, so no per-file dispatch is needed here.
@@ -161,12 +161,12 @@ const STARTER_CONFIG: &str = "\
 # extend-exclude = []
 
 [format]
-# line-width = 80
+# line-width = 80  # setting it also fills paragraphs to that width
 # indent-width = 2
 # item-indent = \"hang\"  # hang | indent | none
-# wrap = \"reflow\"  # reflow | stable | sentence | semantic | preserve
-                     # omit to use each file kind's default
-                     # (.tex -> reflow, .sty/.cls/.dtx/.ins -> preserve)
+# wrap = \"preserve\"  # preserve | reflow | stable | sentence | semantic
+                       # omit to keep authored line breaks, or to fill to
+                       # line-width once that is set
 # math-wrap = \"auto\"  # auto | preserve | single-line | break
                         # display-math line breaking; auto derives from wrap
                         # (preserve -> preserve, else break)

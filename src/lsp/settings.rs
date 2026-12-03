@@ -16,6 +16,7 @@ use std::{
     sync::Arc,
     time::SystemTime,
 };
+use tex_ls_formatter::settings::default_wrap;
 use tex_ls_protocol::convert::{uri_to_fs_path, uri_to_path};
 
 /// Settings supplied by the editor, as `initializationOptions` at startup or via
@@ -96,7 +97,7 @@ impl EditorSettings {
         let settings: Self =
             serde_json::from_value(section.clone()).map_err(|error| error.to_string())?;
         crate::config::FormatConfig {
-            line_width: settings.line_width.unwrap_or(80),
+            line_width: settings.line_width,
             indent_width: settings.indent_width.unwrap_or(2),
             ..Default::default()
         }
@@ -139,17 +140,17 @@ impl EditorSettings {
     }
 }
 
-/// A document's resolved configuration: the formatter [`FormatStyle`] (with `wrap`
-/// still a placeholder — the file kind decides it per request) plus the lint
-/// selection. Explicit file widths override editor defaults individually. Cached per anchor dir in [`GlobalState::config_cache`].
+/// A document's resolved configuration: the formatter [`FormatStyle`] and
+/// paragraph wrap plus the lint selection. Explicit file widths override editor defaults individually. Cached per anchor dir in [`GlobalState::config_cache`].
 #[derive(Debug, Clone)]
 pub(super) struct ResolvedSettings {
-    /// Width knobs and `math_wrap` set; `wrap` is the [`WrapMode::default`]
-    /// placeholder. `math_wrap` needs no per-file resolution here: its `Auto`
-    /// default resolves against the effective wrap inside the formatter.
+    /// Width knobs and `math_wrap` set; [`Self::format_style`] installs `wrap`.
+    /// `math_wrap` needs no per-file resolution here: its `Auto` default
+    /// resolves against the effective wrap inside the formatter.
     pub(super) style: FormatStyle,
-    /// Configured paragraph wrap, if any. `None` ⇒ the file-kind default applies.
-    pub(super) wrap_override: Option<WrapMode>,
+    /// The paragraph wrap: the configured one, else `reflow` when a line width
+    /// is configured (in the file or the editor), else `preserve`.
+    pub(super) wrap: WrapMode,
     /// Whether the file explicitly sets indent-width, overriding request tab_size.
     pub(super) indent_width_configured: bool,
     /// The `[lint]` `select`/`ignore` selection (the default-enabled rules when
@@ -184,7 +185,7 @@ impl ResolvedSettings {
         if !self.indent_width_configured && tab_size > 0 {
             style.indent_width = tab_size as usize;
         }
-        style.wrap = self.wrap_override.unwrap_or_default();
+        style.wrap = self.wrap;
         style
     }
 }
@@ -287,7 +288,11 @@ impl ResolvedSettings {
             }
             Self {
                 style,
-                wrap_override: config.format.wrap,
+                // A width chosen in the editor asks for filling just as a
+                // configured `line-width` does.
+                wrap: config.format.wrap.unwrap_or_else(|| {
+                    default_wrap(config.format.line_width.is_some() || editor.line_width.is_some())
+                }),
                 indent_width_configured: config.explicit_indent_width,
                 rules,
                 exclude: ExcludeFilter::none(),
@@ -301,8 +306,8 @@ impl ResolvedSettings {
         }
     }
 
-    /// Editor-settings-only resolution: width knobs over the built-in defaults, no
-    /// configured wrap, the default-enabled rule set, and no exclude filter.
+    /// Editor-settings-only resolution: width knobs over the built-in defaults,
+    /// the wrap those imply, the default-enabled rule set, and no exclude filter.
     pub(super) fn from_editor(editor: &EditorSettings) -> Self {
         let mut rules = RuleSelection::resolve(None, &[]).0;
         if !editor.diagnostics.compiler {
@@ -310,7 +315,7 @@ impl ResolvedSettings {
         }
         Self {
             style: editor.to_format_style(),
-            wrap_override: None,
+            wrap: default_wrap(editor.line_width.is_some()),
             indent_width_configured: false,
             rules,
             exclude: ExcludeFilter::none(),

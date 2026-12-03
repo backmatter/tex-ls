@@ -3,8 +3,16 @@ use crate::formatter::{FormatStyle, ItemIndent, LineEnding, MathWrap, WrapMode};
 use std::collections::BTreeMap;
 const DEFAULT_LINE_WIDTH: u32 = 80;
 const DEFAULT_INDENT_WIDTH: u32 = 2;
-fn default_line_width() -> u32 {
-    DEFAULT_LINE_WIDTH
+
+/// The paragraph policy when `wrap` is not configured. Formatting a document
+/// must not rewrap prose nobody asked to rewrap: authored line breaks stay
+/// unless the user chose a width to fill.
+pub fn default_wrap(line_width_configured: bool) -> WrapMode {
+    if line_width_configured {
+        WrapMode::Reflow
+    } else {
+        WrapMode::Preserve
+    }
 }
 fn default_indent_width() -> u32 {
     DEFAULT_INDENT_WIDTH
@@ -18,9 +26,12 @@ fn default_indent_width() -> u32 {
     serde(deny_unknown_fields, rename_all = "kebab-case")
 )]
 pub struct FormatConfig {
-    #[cfg_attr(feature = "serde", serde(default = "default_line_width"))]
+    /// The widest line the formatter produces, `80` when omitted. Setting it
+    /// also asks for paragraphs to be filled to that width (`wrap = "reflow"`)
+    /// unless `wrap` says otherwise.
+    #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "schema", schemars(range(min = 1, max = 1000)))]
-    pub line_width: u32,
+    pub line_width: Option<u32>,
     #[cfg_attr(feature = "serde", serde(default = "default_indent_width"))]
     #[cfg_attr(feature = "schema", schemars(range(min = 1, max = 1000)))]
     pub indent_width: u32,
@@ -28,10 +39,10 @@ pub struct FormatConfig {
     /// column. See [`ItemIndent`].
     #[cfg_attr(feature = "serde", serde(default))]
     pub item_indent: ItemIndent,
-    /// The paragraph line-break policy. See [`WrapMode`]. When omitted,
-    /// every file kind uses [`WrapMode::default`] (`reflow`) — the formatter
-    /// declines to reflow content that is unsafe to reflow on its own, in every
-    /// mode, so the file's extension is not a layout input.
+    /// The paragraph line-break policy. See [`WrapMode`]. When omitted, every
+    /// file kind keeps its authored line breaks (`preserve`), or fills to
+    /// `line-width` (`reflow`) when that is configured — see [`default_wrap`].
+    /// The file's extension is not a layout input.
     #[cfg_attr(feature = "serde", serde(default))]
     pub wrap: Option<WrapMode>,
     /// The display-math line-break policy. See [`MathWrap`]. When omitted
@@ -61,7 +72,7 @@ pub struct FormatConfig {
 impl Default for FormatConfig {
     fn default() -> Self {
         Self {
-            line_width: default_line_width(),
+            line_width: None,
             indent_width: default_indent_width(),
             item_indent: ItemIndent::default(),
             wrap: None,
@@ -74,16 +85,15 @@ impl Default for FormatConfig {
 }
 
 impl From<&FormatConfig> for FormatStyle {
-    /// Maps the two width knobs. `wrap` is left at [`WrapMode::default`] as a
-    /// placeholder: the effective wrap is resolved *per file* by the caller (CLI
-    /// flag → configured `wrap` → file-kind default), so this field is always
-    /// overwritten before the style reaches the formatter.
+    /// Maps the configured knobs; an omitted `wrap` resolves through
+    /// [`FormatConfig::wrap_mode`]. A host with settings of its own (a CLI flag,
+    /// an editor width) overrides the result.
     fn from(config: &FormatConfig) -> Self {
         FormatStyle {
-            line_width: config.line_width as usize,
+            line_width: config.line_width.unwrap_or(DEFAULT_LINE_WIDTH) as usize,
             indent_width: config.indent_width as usize,
             item_indent: config.item_indent,
-            wrap: WrapMode::default(),
+            wrap: config.wrap_mode(),
             // Unlike `wrap`, `math-wrap` has no per-file-kind default: the
             // configured value (or `Auto`) maps straight through, and `Auto`
             // resolves against the effective wrap inside the formatter.
@@ -114,18 +124,22 @@ impl FormatConfig {
             self.lang.as_deref(),
             &self.no_break_abbreviations,
         );
-        let mut style = FormatStyle::from(self);
-        style.wrap = self.wrap.unwrap_or_default();
         Ok(ResolvedFormatSettings {
-            style,
+            style: FormatStyle::from(self),
             language,
             no_break,
         })
     }
 
+    /// The paragraph policy these settings ask for.
+    pub fn wrap_mode(&self) -> WrapMode {
+        self.wrap
+            .unwrap_or_else(|| default_wrap(self.line_width.is_some()))
+    }
+
     pub fn validate(&self) -> Result<(), SettingsError> {
         for (field, value) in [
-            ("line-width", self.line_width),
+            ("line-width", self.line_width.unwrap_or(DEFAULT_LINE_WIDTH)),
             ("indent-width", self.indent_width),
         ] {
             if !(1..=1000).contains(&value) {
@@ -148,5 +162,49 @@ pub struct ResolvedFormatSettings {
 impl ResolvedFormatSettings {
     pub fn sentence_options(&self) -> crate::formatter::SentenceOptions<'_> {
         crate::formatter::SentenceOptions::from_resolved(self.language, &self.no_break)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn paragraphs_keep_their_line_breaks_until_a_width_or_wrap_is_configured() {
+        let wrap = |config: FormatConfig| config.resolve().unwrap().style.wrap;
+        assert_eq!(wrap(FormatConfig::default()), WrapMode::Preserve);
+        assert_eq!(
+            wrap(FormatConfig {
+                indent_width: 4,
+                ..Default::default()
+            }),
+            WrapMode::Preserve
+        );
+        // Choosing a width asks for paragraphs filled to it.
+        let filled = FormatConfig {
+            line_width: Some(72),
+            ..Default::default()
+        };
+        assert_eq!(wrap(filled.clone()), WrapMode::Reflow);
+        assert_eq!(filled.resolve().unwrap().style.line_width, 72);
+        // An explicit wrap always wins.
+        assert_eq!(
+            wrap(FormatConfig {
+                wrap: Some(WrapMode::Preserve),
+                ..filled
+            }),
+            WrapMode::Preserve
+        );
+        assert_eq!(
+            wrap(FormatConfig {
+                wrap: Some(WrapMode::Sentence),
+                ..Default::default()
+            }),
+            WrapMode::Sentence
+        );
+        assert_eq!(
+            FormatConfig::default().resolve().unwrap().style.line_width,
+            80
+        );
     }
 }

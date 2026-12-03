@@ -102,7 +102,9 @@ Supply `initializationOptions` or `workspace/didChangeConfiguration` as a bare
 object or under a `tex-ls` key. `lineWidth` and `indentWidth` are formatter
 fallbacks: explicitly configured `[format] line-width` and `indent-width` take
 precedence individually. Otherwise the formatting request's tab size overrides
-`indentWidth`. A build-only config preserves editor formatting preferences. See the
+`indentWidth`. Paragraph line breaks stay as written unless `lineWidth`,
+`[format] line-width`, or `[format] wrap` is set; a width asks for paragraphs
+filled to it. A build-only config preserves editor formatting preferences. See the
 [configuration reference](../reference/configuration.md) for project settings.
 
 ### TEXMF discovery

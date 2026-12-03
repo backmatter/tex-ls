@@ -182,10 +182,14 @@
           "description": "How formatted line breaks are spelled. See [`LineEnding`]. When\nomitted (or `auto`), each file keeps the endings it was written with."
         },
         "line-width": {
-          "default": 80,
+          "default": null,
+          "description": "The widest line the formatter produces, `80` when omitted. Setting it\nalso asks for paragraphs to be filled to that width (`wrap = \"reflow\"`)\nunless `wrap` says otherwise.",
           "maximum": 1000,
           "minimum": 1,
-          "type": "integer"
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "math-wrap": {
           "anyOf": [
@@ -220,7 +224,7 @@
             }
           ],
           "default": null,
-          "description": "The paragraph line-break policy. See [`WrapMode`]. When omitted,\nevery file kind uses [`WrapMode::default`] (`reflow`) — the formatter\ndeclines to reflow content that is unsafe to reflow on its own, in every\nmode, so the file's extension is not a layout input."
+          "description": "The paragraph line-break policy. See [`WrapMode`]. When omitted, every\nfile kind keeps its authored line breaks (`preserve`), or fills to\n`line-width` (`reflow`) when that is configured — see [`default_wrap`].\nThe file's extension is not a layout input."
         }
       },
       "type": "object"
@@ -433,7 +437,7 @@
         "item-indent": "hang",
         "lang": null,
         "line-ending": null,
-        "line-width": 80,
+        "line-width": null,
         "math-wrap": null,
         "no-break-abbreviations": {},
         "wrap": null

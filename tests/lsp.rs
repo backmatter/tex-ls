@@ -13,7 +13,7 @@ mod test_paths;
 use std::time::Duration;
 
 use lsp_server::{Connection, Message, Notification, Request, RequestId, Response};
-use tex_ls_formatter::formatter::{FormatStyle, format_with_style};
+use tex_ls_formatter::formatter::{FormatStyle, WrapMode, format_with_style};
 
 use lsp_types::{
     ClientCapabilities, Code, CodeActionContext, CodeActionKind, CodeActionParams,
@@ -1778,6 +1778,7 @@ fn incremental_did_change_folds_a_multi_change_batch() {
         FormatStyle {
             line_width: 80,
             indent_width: 2,
+            wrap: WrapMode::Preserve,
             ..FormatStyle::default()
         },
     )
@@ -1845,12 +1846,14 @@ fn formatting_edits(client: &Connection, uri: &Uri, id: i32) -> Vec<TextEdit> {
     edits
 }
 
+/// What a server with no configuration returns: authored line breaks stay.
 fn formatted(text: &str) -> String {
     format_with_style(
         text,
         FormatStyle {
             line_width: 80,
             indent_width: 2,
+            wrap: WrapMode::Preserve,
             ..FormatStyle::default()
         },
     )

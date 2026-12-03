@@ -208,12 +208,15 @@
           "description": "Protocol detail when the tex-ls output channel log level is Trace. Use Developer: Set Log Level to enable tracing."
         },
         "tex-ls.lineWidth": {
-          "type": "integer",
+          "type": [
+            "integer",
+            "null"
+          ],
           "minimum": 1,
           "maximum": 1000,
-          "default": 80,
+          "default": null,
           "scope": "resource",
-          "description": "Fallback line width when no tex-ls.toml is found."
+          "description": "Line width to fill paragraphs to when no tex-ls.toml sets one. Leave unset to keep the line breaks as written."
         },
         "tex-ls.indentWidth": {
           "type": "integer",

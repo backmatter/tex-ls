@@ -140,6 +140,13 @@ Apply the primary and additional presentation edits together against the queried
 source version. A chromatic choice for `gray` needs a separate model edit, and the
 requested range must match a current literal color span.
 
+## Formatting defaults
+
+`textDocument/formatting` keeps paragraph line breaks as written unless the
+session's `format` settings contain `line-width` or `wrap`; a configured width
+fills paragraphs to it. A host that wants the earlier behavior sends
+`{"format":{"wrap":"reflow"}}`.
+
 ## Presentation settings
 
 Pass settings to `tex-ls/updateSettings` globally or per source. Sources without

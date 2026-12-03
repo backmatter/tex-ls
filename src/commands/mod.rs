@@ -59,6 +59,12 @@ pub(super) fn run(cli: Cli) -> ExitCode {
                 math_wrap,
                 line_ending,
             );
+            // Authored line breaks stay unless a wrap or a width was asked for.
+            let wrap_override = Some(wrap_override.unwrap_or_else(|| {
+                tex_ls_formatter::settings::default_wrap(
+                    line_width.is_some() || config.format.line_width.is_some(),
+                )
+            }));
             // The `sentence`/`semantic` language profile, resolved once from
             // `[format] lang` + `[format.no-break-abbreviations]`; `scratch` owns the
             // merged entries for the whole format run. Ignored by other wrap modes.

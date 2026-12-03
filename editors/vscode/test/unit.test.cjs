@@ -160,6 +160,9 @@ test('project toolchain isolation and diagnostic policy reach the server', () =>
   assert.equal(settings.texmf.explicitOnly, true);
   assert.equal(settings.diagnostics.compiler, false);
   const manifest = require('../package.json');
+  // No line width is sent unless the user chose one: a width asks the server to refill paragraphs.
+  assert.equal(manifest.contributes.configuration.properties['tex-ls.lineWidth'].default, null);
+  assert.equal(serverSettings({ get: (key) => (key === 'lineWidth' ? null : undefined) }).lineWidth, undefined);
   for (const key of ['enabled', 'roots', 'useKpsewhich', 'explicitOnly']) {
     assert.equal(manifest.contributes.configuration.properties[`tex-ls.texmf.${key}`].scope, 'machine-overridable');
   }
