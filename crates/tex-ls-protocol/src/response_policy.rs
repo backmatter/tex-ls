@@ -81,7 +81,7 @@ impl ResponsePolicy {
             }
         }
         json!({"capabilities": capabilities,
-            "serverInfo": {"name": "tex-ls", "version": env!("CARGO_PKG_VERSION")}})
+            "serverInfo": {"name": "tex-ls", "version": env!("TEX_LS_VERSION")}})
     }
 
     fn semantic_types(&self) -> Vec<&'static str> {

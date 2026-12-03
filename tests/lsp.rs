@@ -5306,6 +5306,16 @@ fn minimal_capabilities_get_plain_hover_flat_symbols_and_no_actions() {
             .is_none()
     );
     assert_eq!(initialized["serverInfo"]["name"], "tex-ls");
+    // The libraries stay at 0.1.0; clients must see the released version.
+    assert_eq!(
+        initialized["serverInfo"]["version"],
+        env!("CARGO_PKG_VERSION")
+    );
+    let mut session = tex_ls_browser::session::Session::default();
+    let browser = session
+        .dispatch("initialize", serde_json::json!({"capabilities":{}}))
+        .unwrap();
+    assert_eq!(browser["serverInfo"], initialized["serverInfo"]);
     let uri: Uri = fixture_uri!("/policy-minimal.tex").parse().unwrap();
     did_open(&client, &uri, 1, "\\section{Intro}\n");
     let _ = recv_diagnostics(&client);
