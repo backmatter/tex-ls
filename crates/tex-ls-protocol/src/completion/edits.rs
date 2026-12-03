@@ -140,19 +140,46 @@ pub(super) fn attach_with_context(
         Some(CompletionContext::EnvironmentName { closing: false, .. })
     );
     let suffix = &source[end..];
-    // A skeleton is appropriate only at the empty tail of an unfinished begin.
+    // A skeleton is appropriate only where the begin line ends at the name.
     // Reuse an existing final brace as the end-name's closing brace.
+    let line_tail = suffix.split(['\n', '\r']).next().unwrap_or_default();
     let skeleton = begin
-        && (suffix.is_empty()
-            || suffix
-                .strip_prefix('}')
-                .is_some_and(|rest| rest.trim().is_empty()));
+        && line_tail
+            .strip_prefix('}')
+            .unwrap_or(line_tail)
+            .trim()
+            .is_empty();
+    // An `\end` still waiting for its `\begin` means this begin is being
+    // retyped, not written: that environment needs no second end.
+    let waiting = if skeleton {
+        unmatched_ends(source, start)
+    } else {
+        Default::default()
+    };
+    // Arguments are offered where none follow yet: not when renaming the head
+    // of an existing call, and not inside a group the name alone fills.
+    let wants_arguments = !suffix.starts_with(['{', '[', '}', '*']);
+    let scope = (command || skeleton).then(|| super::resolve::scope_for(snapshot, path));
     for item in items {
         let mut edit_range = range;
         let mut text = item
             .insert_text
             .clone()
             .unwrap_or_else(|| item.label.clone());
+        if command
+            && wants_arguments
+            && item.insert_text.is_none()
+            && item.kind == Some(CompletionItemKind::Function)
+            && let Some(scope) = &scope
+            && let Some((signature, _)) = tex_ls_analysis::hover::lookup_command(scope, &item.label)
+            && !signature.verbatim_delimited
+        {
+            let arguments = argument_snippet(&signature.args);
+            if !arguments.is_empty() {
+                text = format!("{}{arguments}", snippet_text(&item.label));
+                item.insert_text_format = Some(InsertTextFormat::Snippet);
+            }
+        }
         if file_path {
             if item.kind == Some(CompletionItemKind::Folder) {
                 text.push('/');
@@ -171,13 +198,14 @@ pub(super) fn attach_with_context(
                 }
             }
         }
-        if skeleton {
-            let name = item
-                .label
-                .replace('\\', "\\\\")
-                .replace('$', "\\$")
-                .replace('}', "\\}");
-            text = format!("{name}}}\n\t$0\n\\\\end{{{name}");
+        if skeleton && !waiting.contains(item.label.as_str()) {
+            let name = snippet_text(&item.label);
+            let arguments = scope
+                .as_ref()
+                .and_then(|scope| tex_ls_analysis::hover::lookup_environment(scope, &item.label))
+                .map(|(signature, _)| argument_snippet(&signature.args))
+                .unwrap_or_default();
+            text = format!("{name}}}{arguments}\n\t$0\n\\\\end{{{name}");
             if !suffix.starts_with('}') {
                 text.push('}');
             }
@@ -205,6 +233,54 @@ pub(super) fn attach_with_context(
             .into(),
         );
     }
+}
+
+/// Environment names with more `\end{name}` than `\begin{name}` in `source`,
+/// not counting the begin whose name starts at `edited`.
+fn unmatched_ends(source: &str, edited: usize) -> std::collections::HashSet<&str> {
+    let mut balance: std::collections::HashMap<&str, i32> = Default::default();
+    for (marker, step) in [("\\begin{", 1), ("\\end{", -1)] {
+        for (at, _) in source.match_indices(marker) {
+            let name = &source[at + marker.len()..];
+            if at + marker.len() != edited
+                && let Some(close) = name.find(['}', '\n'])
+            {
+                *balance.entry(&name[..close]).or_default() += step;
+            }
+        }
+    }
+    balance
+        .into_iter()
+        .filter(|(_, balance)| *balance < 0)
+        .map(|(name, _)| name)
+        .collect()
+}
+
+/// Literal text inside an LSP snippet.
+fn snippet_text(text: &str) -> String {
+    text.replace('\\', "\\\\")
+        .replace('$', "\\$")
+        .replace('}', "\\}")
+}
+
+/// Tab stops for the arguments a call is written with: every mandatory
+/// argument, and an optional one only when it is a key-value option list
+/// (`\includegraphics[…]{…}`), which is harmless left empty. Other optional
+/// arguments (`\section[short]{title}`) are the exception, not the call.
+fn argument_snippet(args: &[tex_ls_parser::semantic::ArgSpec]) -> String {
+    use tex_ls_parser::semantic::signature::{ArgKind, ContentKind};
+    let mut snippet = String::new();
+    let mut stop = 0;
+    for arg in args {
+        let (open, close) = match arg.kind {
+            ArgKind::Brace if arg.required => ('{', '}'),
+            ArgKind::Bracket if arg.required || arg.content == ContentKind::Keyval => ('[', ']'),
+            _ => continue,
+        };
+        stop += 1;
+        snippet.push_str(&format!("{open}${stop}{close}"));
+    }
+    snippet
 }
 
 #[cfg(test)]

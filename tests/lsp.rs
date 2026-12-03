@@ -2242,9 +2242,11 @@ fn lsp_completion_in_untitled_buffers_preserves_edits_and_local_signatures() {
     let edit: TextEdit = serde_json::from_value(eager["textEdit"].clone()).unwrap();
     assert_eq!(edit.range.start, Position::new(1, 4));
     assert_eq!(edit.range.end, Position::new(1, 18));
+    // The client takes snippets, so the two arguments arrive as tab stops.
+    assert_eq!(eager["insertTextFormat"], 2);
     assert_eq!(
         apply_edits(source, &[edit]),
-        "\\newcommand{\\auditmacro}[2]{#1#2}\n𝕏 \\auditmacro"
+        "\\newcommand{\\auditmacro}[2]{#1#2}\n𝕏 \\auditmacro{$1}{$2}"
     );
 
     send_request(&client, 3, "completionItem/resolve", eager.clone());

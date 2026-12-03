@@ -268,7 +268,10 @@ fn environment_detail(snapshot: &Analysis, file: &Path, name: &str) -> Option<(S
 /// The merged signature scope for `file` when it is a tracked document, else an
 /// empty scope (lookup falls back to the built-in/CWL tiers). Resolution only
 /// reads the snapshot, so tracked scopes can be borrowed without copying maps.
-fn scope_for<'a>(snapshot: &'a Analysis, file: &Path) -> std::borrow::Cow<'a, SignatureDb> {
+pub(super) fn scope_for<'a>(
+    snapshot: &'a Analysis,
+    file: &Path,
+) -> std::borrow::Cow<'a, SignatureDb> {
     if file_kind_for(file) == FileKind::Bib {
         return std::borrow::Cow::Owned(SignatureDb::default());
     }

@@ -4,7 +4,7 @@ use crate::{context::document_aux, convert::file_kind_for};
 use lsp_types::{CompletionItem, CompletionItemKind, InsertTextFormat};
 use rowan::TextSize;
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     path::{Path, PathBuf},
 };
 use tex_ls_analysis::{
@@ -17,7 +17,7 @@ use tex_ls_parser::{
     ast::{AstNode, Environment},
     semantic::{
         LabelContext, SignatureDb,
-        signature::{builtin, cwl},
+        signature::{KERNEL_PACKAGES, builtin, cwl, package_key},
     },
     syntax::{SyntaxKind, SyntaxNode},
 };
@@ -237,31 +237,8 @@ pub(super) fn prepare_with_context(
             items.retain(|item| matcher.score_item(item).is_some());
         }
         let environment = matches!(context, CompletionContext::EnvironmentName { .. });
-        let mut packages = HashSet::new();
-        let mut package_members: std::collections::BTreeSet<PathBuf> =
-            members.iter().map(|path| path.to_path_buf()).collect();
-        for member in &members {
-            package_members.extend(snapshot.package_graph().transitively_loaded(member));
-        }
-        for member in &package_members {
-            for load in snapshot.package_graph().loads(member) {
-                if let Some(name) = load.to.file_stem().and_then(|name| name.to_str()) {
-                    packages.insert(name.to_owned());
-                }
-            }
-        }
-        for load in snapshot
-            .package_graph()
-            .unresolved()
-            .iter()
-            .filter(|load| package_members.contains(&load.from))
-        {
-            if let tex_ls_analysis::project::package::PackageTarget::Path(path) = &load.target
-                && let Some(name) = path.file_stem().and_then(|name| name.to_str())
-            {
-                packages.insert(name.to_owned());
-            }
-        }
+        let loaded = loaded_packages(snapshot, path);
+        let available = cwl().available_packages(loaded.iter().map(String::as_str));
         let symbols = snapshot.editor_symbols(file);
         for item in items.iter() {
             let name = item.label.as_str();
@@ -270,18 +247,24 @@ pub(super) fn prepare_with_context(
             } else {
                 symbols.commands.contains(name)
             };
-            let loaded = (if environment {
+            let providers = if environment {
                 cwl().environment_packages(name)
             } else {
                 cwl().command_packages(name)
-            })
-            .iter()
-            .any(|package| packages.contains(*package));
-            let kernel = if environment {
-                builtin().environment(name).is_some()
-            } else {
-                builtin().command(name).is_some()
             };
+            // The kernel vocabularies are always available; only a package
+            // the document chose ranks as loaded.
+            let loaded = providers
+                .iter()
+                .any(|package| !KERNEL_PACKAGES.contains(package) && available.contains(*package));
+            let kernel = providers
+                .iter()
+                .any(|package| KERNEL_PACKAGES.contains(package))
+                || if environment {
+                    builtin().environment(name).is_some()
+                } else {
+                    builtin().command(name).is_some()
+                };
             relevance.insert(
                 item.label.clone(),
                 if project || loaded {
@@ -411,6 +394,133 @@ fn set_label_details(
         item.label,
         item.detail.as_deref().unwrap_or("")
     ));
+}
+
+/// The classes and packages loaded by `path`'s document, as [`cwl`] names
+/// (`class-beamer`, `amsmath`), whether or not their files were found.
+pub(super) fn loaded_packages(snapshot: &Analysis, path: &Path) -> BTreeSet<String> {
+    let graph = snapshot.package_graph();
+    let mut members: BTreeSet<PathBuf> = snapshot
+        .resolve_labels()
+        .namespace_members(path)
+        .into_iter()
+        .map(Path::to_path_buf)
+        .collect();
+    members.insert(path.to_path_buf());
+    for member in members.clone() {
+        members.extend(graph.transitively_loaded(&member));
+    }
+    let mut packages = BTreeSet::new();
+    for member in &members {
+        packages.extend(
+            graph
+                .loads(member)
+                .iter()
+                .filter_map(|load| package_key(&load.to)),
+        );
+    }
+    for load in graph
+        .unresolved()
+        .iter()
+        .filter(|load| members.contains(&load.from))
+    {
+        if let tex_ls_analysis::project::package::PackageTarget::Path(path) = &load.target {
+            packages.extend(package_key(path));
+        }
+    }
+    packages
+}
+
+/// The package a user would name as the source of `name`: the loaded class or
+/// package that brings it in, else the packages that define it. `None` for a
+/// kernel name, a project definition, or a name without package metadata.
+pub(super) fn provider(
+    snapshot: &Analysis,
+    path: &Path,
+    name: &str,
+    environment: bool,
+) -> Option<String> {
+    let file = snapshot.lookup_file(path)?;
+    let symbols = snapshot.editor_symbols(file);
+    let providers = if environment {
+        if symbols.environments.contains(name) {
+            return None;
+        }
+        cwl().environment_packages(name)
+    } else {
+        if symbols.commands.contains(name) {
+            return None;
+        }
+        cwl().command_packages(name)
+    };
+    if providers.is_empty() || providers.iter().any(|p| KERNEL_PACKAGES.contains(p)) {
+        return None;
+    }
+    let display = |key: &str| match key.strip_prefix("class-") {
+        Some(class) => format!("{class} class"),
+        None => key.to_owned(),
+    };
+    // A package the document names itself comes first; `\boldsymbol` is
+    // defined by amsbsy, but the document loaded amsmath.
+    let loaded = loaded_packages(snapshot, path);
+    if let Some(direct) = loaded
+        .iter()
+        .find(|direct| providers.contains(&direct.as_str()))
+        .or_else(|| {
+            loaded.iter().find(|direct| {
+                let brought = cwl().available_packages([direct.as_str()]);
+                providers.iter().any(|p| brought.contains(p))
+            })
+        })
+    {
+        return Some(display(direct));
+    }
+    // Not loaded: the packages to choose from. A class is not something to add
+    // to a document, so it is named only when nothing else defines the name.
+    let packages: Vec<_> = providers
+        .iter()
+        .filter(|key| !key.starts_with("class-"))
+        .collect();
+    let listed: Vec<_> = if packages.is_empty() {
+        providers.iter().collect()
+    } else {
+        packages
+    };
+    let mut text = listed
+        .iter()
+        .take(2)
+        .map(|key| display(key))
+        .collect::<Vec<_>>()
+        .join(", ");
+    if listed.len() > 2 {
+        text.push_str(", …");
+    }
+    Some(text)
+}
+
+/// Say which package provides each command or environment, where one does.
+pub(super) fn enrich_providers(
+    snapshot: &Analysis,
+    path: &Path,
+    environment: bool,
+    items: &mut [CompletionItem],
+) {
+    for item in items {
+        let wanted = if environment {
+            CompletionItemKind::Class
+        } else {
+            CompletionItemKind::Function
+        };
+        if item.kind != Some(wanted) {
+            continue;
+        }
+        if let Some(package) = provider(snapshot, path, &item.label, environment) {
+            item.detail = Some(match item.detail.take() {
+                Some(detail) => format!("{detail}  {package}"),
+                None => package,
+            });
+        }
+    }
 }
 
 pub(super) fn enrich_label_details(snapshot: &Analysis, path: &Path, items: &mut [CompletionItem]) {

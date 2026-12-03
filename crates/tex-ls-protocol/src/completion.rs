@@ -97,6 +97,15 @@ fn compute_completion_impl(
     if deferred_label_details {
         completion_context::enrich_label_details(snapshot, path, &mut list.items);
     }
+    match &context {
+        Some(CompletionContext::CommandName { .. }) => {
+            completion_context::enrich_providers(snapshot, path, false, &mut list.items);
+        }
+        Some(CompletionContext::EnvironmentName { .. }) => {
+            completion_context::enrich_providers(snapshot, path, true, &mut list.items);
+        }
+        _ => {}
+    }
     let revision = snapshot
         .source_version(file)
         .expect("captured source")
