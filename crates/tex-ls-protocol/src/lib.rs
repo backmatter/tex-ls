@@ -69,5 +69,7 @@ pub mod source_cards;
 
 #[cfg(test)]
 mod audit_tests;
+#[cfg(test)]
+mod editor_feedback_tests;
 
 pub mod colors;

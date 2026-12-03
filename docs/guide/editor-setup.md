@@ -271,6 +271,19 @@ navigation does not add diagnostics for that source to the Problems panel. Local
 package files still receive diagnostics.
 
 Completion, hover, and argument hints use definitions from those same sources.
+Command completion lists names that start with what was typed before any looser
+match, so `\sec` always offers `\section` and the document's own macros. Each
+item's detail names the class or package that provides the command: the one the
+document loaded, or the packages to choose from when none is loaded. For clients
+with snippet support, accepting a command inserts its mandatory arguments as tab
+stops (`\frac{$1}{$2}`, `\includegraphics[$1]{$2}`) and accepting an environment
+name at the end of a `\begin{` line inserts the matching `\end` and the
+environment's mandatory arguments.
+An unclosed `\begin{name}` offers a preferred **Add missing `\end{name}`** quick
+fix. The environment rewrite menu lists at most eight alternatives with the same
+argument shape, starred or unstarred twin first, and is not offered for `document`.
+A labelled equation appears in the outline once, as `Equation: label`; a display
+with several labelled rows lists each label below it.
 Files displayed by listing commands or linked as graphics remain navigable, but
 their contents do not define commands for the document.
 Supported declarations include `\NewCommandCopy` and its variants,
