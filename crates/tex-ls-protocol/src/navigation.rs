@@ -814,6 +814,8 @@ pub fn proved_environment_pair(
 
     let at = TextSize::new(offset.min(u32::MAX as usize) as u32);
     let tokens = tex_ls_parser::syntax::token_candidates_at_offset(root, at)?;
+    // Between two tokens the cursor touches both. The innermost environment is
+    // the one meant: at the start of an inner `\begin`, not the enclosing one.
     let env = tokens
         .into_iter()
         .filter(|token| {
@@ -821,11 +823,12 @@ pub fn proved_environment_pair(
                 .parent_ancestors()
                 .any(|node| node.kind() == SyntaxKind::TOKEN_LIST)
         })
-        .find_map(|token| {
+        .filter_map(|token| {
             token
                 .parent_ancestors()
                 .find_map(tex_ls_parser::ast::Environment::cast)
-        })?;
+        })
+        .min_by_key(|env| env.syntax().text_range().len())?;
     let begin = env.begin()?;
     let old_name = begin.name()?;
     let end = env.end()?;

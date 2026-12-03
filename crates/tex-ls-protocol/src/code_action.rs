@@ -130,6 +130,78 @@ pub fn code_actions_for_range(
         .collect()
 }
 
+/// Close an environment that has no `\end`: a preferred quick fix on its
+/// `\begin`, where the parser reports it. The `\end{name}` goes after the last
+/// content the parser gave the environment, on a line of its own indented like
+/// the `\begin`, which is the one place that is known to make the pair parse.
+pub fn missing_end_actions(
+    root: &SyntaxNode,
+    parse_errors: &[tex_ls_parser::SyntaxError],
+    text: &TextBuffer,
+    uri: &Uri,
+    request_range: Range,
+) -> Vec<lsp_types::CodeActionResponse> {
+    let idx = text.line_index();
+    let req_start = idx.offset_at(request_range.start.line, request_range.start.character);
+    let req_end = idx.offset_at(request_range.end.line, request_range.end.character);
+    let source = text.text();
+    let newline = if source.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    root.descendants()
+        .filter_map(Environment::cast)
+        .filter(|environment| environment.end().is_none())
+        .filter_map(|environment| {
+            let begin = environment.begin()?;
+            let name = begin.name()?;
+            let opener = begin.syntax().text_range();
+            let (start, end) = (usize::from(opener.start()), usize::from(opener.end()));
+            if !byte_ranges_overlap(start, end, req_start, req_end) {
+                return None;
+            }
+            let line_start = source[..start].rfind('\n').map_or(0, |at| at + 1);
+            let indent: String = source[line_start..start]
+                .chars()
+                .take_while(|ch| matches!(ch, ' ' | '\t'))
+                .collect();
+            let body_end = usize::from(environment.syntax().text_range().end());
+            let at = source[..body_end].trim_end().len().max(end);
+            let diagnostics: Vec<_> = parse_errors
+                .iter()
+                .filter(|error| {
+                    error.start == start && error.message.starts_with("unclosed environment")
+                })
+                .map(|error| lsp_types::Diagnostic {
+                    range: byte_range_to_lsp(&idx, error.start, error.end),
+                    severity: Some(lsp_types::DiagnosticSeverity::Error),
+                    source: Some("tex-ls".to_owned()),
+                    message: error.message.clone().into(),
+                    ..Default::default()
+                })
+                .collect();
+            Some(CodeActionResponse::CodeAction(CodeAction {
+                title: format!("Add missing \\end{{{name}}}"),
+                kind: Some(CodeActionKind::QuickFix),
+                diagnostics: (!diagnostics.is_empty()).then_some(diagnostics),
+                edit: Some(WorkspaceEdit {
+                    changes: Some(HashMap::from([(
+                        uri.clone(),
+                        vec![lsp_types::TextEdit {
+                            range: byte_range_to_lsp(&idx, at, at),
+                            new_text: format!("{newline}{indent}\\end{{{name}}}"),
+                        }],
+                    )])),
+                    ..Default::default()
+                }),
+                is_preferred: Some(true),
+                ..Default::default()
+            }))
+        })
+        .collect()
+}
+
 /// Suppression is an explicit user choice, never a preferred correction or Fix All.
 /// Check the inserted directive against the parser's actual suppression ranges.
 /// Offer up to eight construct choices and one file-wide choice per request.
