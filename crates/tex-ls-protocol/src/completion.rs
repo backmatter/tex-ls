@@ -379,6 +379,7 @@ fn compute_tex_completion_with_context(
                         snapshot
                             .file_refs(file)
                             .iter()
+                            .filter(|name| !tex_ls_analysis::project::labels::is_key_pattern(name))
                             .filter(|name| !resolution.is_defined(path, name))
                             .map(ToString::to_string),
                     );

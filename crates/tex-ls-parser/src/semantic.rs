@@ -57,6 +57,12 @@ pub struct SemanticModel {
     pub(crate) include_only: roles::IncludeOnly,
     pub(crate) labels: Vec<LabelDef>,
     pub(crate) refs: Vec<LabelRef>,
+    /// Keys of `\label` commands that are not literal text, as written
+    /// (`#1`, `fig:\thefigure`): a macro that passes its argument on to
+    /// `\label` defines labels this model cannot list.
+    pub(crate) label_patterns: Vec<SmolStr>,
+    /// The same for `\ref`-family keys.
+    pub(crate) ref_patterns: Vec<SmolStr>,
     pub(crate) citations: Vec<CitationRef>,
     pub(crate) bibitems: Vec<BibItem>,
     /// Glossary/acronym key definitions (`\newglossaryentry`, `\newacronym`, …).
@@ -114,6 +120,16 @@ impl SemanticModel {
 
     pub fn labels(&self) -> &[LabelDef] {
         &self.labels
+    }
+
+    /// Label keys built from a macro parameter or a command, as written.
+    pub fn label_patterns(&self) -> &[SmolStr] {
+        &self.label_patterns
+    }
+
+    /// `\ref`-family keys built from a macro parameter or a command, as written.
+    pub fn ref_patterns(&self) -> &[SmolStr] {
+        &self.ref_patterns
     }
 
     pub fn label(&self, id: LabelId) -> &LabelDef {

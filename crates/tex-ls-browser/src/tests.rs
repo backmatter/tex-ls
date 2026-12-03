@@ -999,3 +999,30 @@ fn closed_backing_requests_are_rejected_and_reopened_uri_retires_baselines() {
         .unwrap();
     assert!(reopened.get("data").is_some());
 }
+
+#[test]
+fn labels_defined_through_a_macro_are_not_reported_as_undefined() {
+    let undefined = |source: &str| -> usize {
+        let mut session = running_session();
+        open(&mut session, source);
+        session
+            .dispatch(
+                "textDocument/diagnostic",
+                json!({"textDocument":{"uri":fixture_uri!("/project/main.tex")}}),
+            )
+            .unwrap()["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|item| item["code"] == "undefined-ref")
+            .count()
+    };
+    let body = "\\begin{document}\n\\figlabel{plot} See Figure~\\ref{fig:plot} of \\pageref{LastPage}.\n\\end{document}\n";
+    assert_eq!(undefined(&format!("\\documentclass{{article}}\n{body}")), 1);
+    assert_eq!(
+        undefined(&format!(
+            "\\documentclass{{article}}\n\\newcommand{{\\figlabel}}[1]{{\\label{{fig:#1}}}}\n{body}"
+        )),
+        0
+    );
+}

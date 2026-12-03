@@ -701,7 +701,7 @@ warning: missing-required-argument
 
 ## `undefined-ref`
 
-Report references to labels absent from the document. The rule requires a rooted project with every include resolved to an analyzed file. It is inactive for stdin or without cross-file label resolution. No automatic fix is offered.
+Report references to labels absent from the document. The rule requires a rooted project with every include resolved to an analyzed file, and labels that are written out: a macro that passes its argument on to `\label` defines labels the rule cannot list, so nothing is reported for such a document. It is inactive for stdin or without cross-file label resolution. No automatic fix is offered.
 
 This rule is **enabled by default**.
 
@@ -741,7 +741,7 @@ warning: undefined-citation
 
 ## `unreferenced-label`
 
-Report labels with no reference in the document. The rule requires a rooted project with every include resolved to an analyzed file. It is inactive for stdin or without cross-file label resolution. No fix is offered because the author may want to add a reference or remove the label.
+Report labels with no reference in the document. The rule requires a rooted project with every include resolved to an analyzed file, and references that are written out: a macro that passes its argument on to `\ref` may reference any label. It is inactive for stdin or without cross-file label resolution. No fix is offered because the author may want to add a reference or remove the label.
 
 This rule is **enabled by default**.
 

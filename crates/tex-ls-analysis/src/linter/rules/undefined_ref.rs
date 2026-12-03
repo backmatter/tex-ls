@@ -31,6 +31,12 @@ const EXAMPLES: &[Example] = &[Example {
     source: "\\ref{sec:intro}\n",
 }];
 
+/// Labels that packages define at the end of the document: `lastpage` and
+/// `pageslts` (`\pageref{LastPage}` for "page 3 of 12"), `totpages`. The
+/// loading class or package is often not the document itself, so these keys
+/// are never judged.
+const PACKAGE_LABELS: &[&str] = &["LastPage", "LastPages", "TotPages", "VeryLastPage"];
+
 pub struct UndefinedRef;
 
 impl Rule for UndefinedRef {
@@ -44,7 +50,9 @@ impl Rule for UndefinedRef {
 
     fn description(&self) -> &'static str {
         "Report references to labels absent from the document. The rule requires a rooted project \
-         with every include resolved to an analyzed file. It is inactive for stdin or without \
+         with every include resolved to an analyzed file, and labels that are written out: a \
+         macro that passes its argument on to `\\label` defines labels the rule cannot list, so \
+         nothing is reported for such a document. It is inactive for stdin or without \
          cross-file label resolution. No automatic fix is offered."
     }
 
@@ -58,7 +66,10 @@ impl Rule for UndefinedRef {
         let Some(resolution) = ctx.resolution else {
             return;
         };
-        if !resolution.is_closed(ctx.path) || !resolution.is_root_component(ctx.path) {
+        if !resolution.is_closed(ctx.path)
+            || !resolution.is_root_component(ctx.path)
+            || !resolution.lists_every_label(ctx.path)
+        {
             return;
         }
 
@@ -66,6 +77,7 @@ impl Rule for UndefinedRef {
             ctx.model
                 .refs()
                 .iter()
+                .filter(|reference| !PACKAGE_LABELS.contains(&reference.name.as_str()))
                 .filter(|reference| !resolution.is_defined(ctx.path, &reference.name))
                 .map(|reference| Diagnostic {
                     rule: self.id(),
@@ -174,5 +186,49 @@ mod tests {
         let out = findings("\\label{a}\\cref{a,b}\n", Some(&r));
         assert_eq!(out.len(), 1);
         assert!(out[0].message.contains('b'));
+    }
+
+    #[test]
+    fn labels_defined_through_a_macro_are_not_judged() {
+        let undefined = |preamble: &str, body: &str| {
+            crate::linter::docs::demo_diagnostics(&format!(
+                "\\documentclass{{article}}\n{preamble}\\begin{{document}}\n{body}\n\\end{{document}}\n"
+            ))
+            .iter()
+            .filter(|finding| finding.rule == "undefined-ref")
+            .count()
+        };
+        assert_eq!(undefined("", "\\ref{fig:plot} \\ref{intro}"), 2);
+        // `\figlabel{plot}` defines `fig:plot`; which keys such calls produce is
+        // not something this rule reads.
+        assert_eq!(
+            undefined(
+                "\\newcommand{\\figlabel}[1]{\\label{fig:#1}}\n",
+                "\\figlabel{plot} \\ref{fig:plot} \\ref{intro}"
+            ),
+            0
+        );
+        // The last page is labelled by a package, often loaded by the class.
+        assert_eq!(undefined("", "\\pageref{LastPage} of \\pageref{intro}"), 1);
+    }
+
+    #[test]
+    fn labels_imported_from_another_document_are_not_judged() {
+        let undefined = |source: &str| {
+            crate::linter::docs::demo_diagnostics(source)
+                .iter()
+                .filter(|finding| finding.rule == "undefined-ref")
+                .count()
+        };
+        let body = "\\begin{document}\n\\ref{A-sec:intro} \\ref{local}\n\\end{document}\n";
+        assert_eq!(undefined(&format!("\\documentclass{{article}}\n{body}")), 2);
+        // xr defines `A-sec:intro` from `other.aux`; which labels that file
+        // holds is not something the sources say.
+        assert_eq!(
+            undefined(&format!(
+                "\\documentclass{{article}}\n\\usepackage{{xr}}\n\\externaldocument[A-]{{other}}\n{body}"
+            )),
+            0
+        );
     }
 }
