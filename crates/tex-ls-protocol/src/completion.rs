@@ -1111,14 +1111,14 @@ mod tests {
 
     #[test]
     fn inspected_definitions_cannot_add_command_completion_candidates() {
-        let source = r"\meaning\newcommand{\ghost}[1]{#1}\newcommand{\real}[1]{#1}\gh";
+        let source = r"\meaning\newcommand{\ghostdefinition}[1]{#1}\newcommand{\real}[1]{#1}\gh";
         let path = Path::new(fixture_path!("/completion/main.tex"));
         let mut db = IncrementalDatabase::default();
         db.apply_change(path, source, None);
         let snapshot = db.snapshot();
         let items =
             compute_tex_completion(&snapshot, &path_to_uri(path).unwrap(), path, source.len());
-        assert!(items.iter().all(|item| item.label != "ghost"));
+        assert!(items.iter().all(|item| item.label != "ghostdefinition"));
         assert!(items.iter().any(|item| item.label == "real"));
     }
 

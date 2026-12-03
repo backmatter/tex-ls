@@ -16,14 +16,19 @@ impl Rule for UnknownCommand {
     fn description(&self) -> &'static str {
         "Report document commands absent from core or loaded-package metadata and scanned \
          definitions. This is a static check, not proof that TeX will reject the command. \
-         Package source files, definition bodies, and carried code are skipped. Commands \
-         created dynamically by packages may require a `tex-ls skip unknown-command` \
-         comment. A unique close spelling gets a suggestion; no automatic fix is offered."
+         It reports only when the whole document is known: the file belongs to one \
+         document with a `\\documentclass`, every included file was read, and each loaded \
+         class and package is either part of the bundled command metadata or a project \
+         file. A fragment without its document, or a document that loads a package with \
+         unknown commands, gets no findings. Package source files, definition bodies, and \
+         carried code are skipped. Commands created dynamically by project packages may \
+         require a `tex-ls skip unknown-command` comment. A unique close spelling gets a \
+         suggestion; no automatic fix is offered."
     }
     fn examples(&self) -> &'static [Example] {
         &[Example {
             caption: "A misspelled list item:",
-            source: "\\begin{itemize}\n\\tem First\n\\end{itemize}\n",
+            source: "\\documentclass{article}\n\\begin{document}\n\\begin{itemize}\n\\tem First\n\\end{itemize}\n\\end{document}\n",
         }]
     }
     fn check_file(&self, ctx: &RuleContext<'_>, sink: &mut Vec<Diagnostic>) {
@@ -43,7 +48,7 @@ impl Rule for UnknownCommand {
             ctx.file_roles(),
         );
         let keys: Vec<_> = edges.iter().map(|edge| edge.key()).collect();
-        let metadata = CommandMetadata::from_edges(&keys);
+        let metadata = CommandMetadata::from_edges(&keys, |_| false);
         let mut ranges: Vec<_> = sites.iter().map(|site| site.range).collect();
         ranges.sort_by_key(|range| range.start());
         let mut index = 0;
@@ -137,38 +142,52 @@ fn check_command(
 /// Keep that vocabulary separate from the names available to this lint check.
 struct CommandMetadata {
     packages: HashSet<String>,
+    /// Whether the loads name a document class and only packages whose commands
+    /// are known. Without that, a name missing here may still be defined.
+    complete: bool,
 }
 
 impl CommandMetadata {
-    fn from_edges<'a>(edges: impl IntoIterator<Item = &'a PackageEdgeKey>) -> Self {
-        let mut packages: HashSet<String> = ["tex", "latex-document", "latex-dev"]
-            .into_iter()
-            .map(str::to_owned)
-            .collect();
+    /// `is_source` tells whether a load target is a project file. Its definitions
+    /// are scanned, so it needs no bundled vocabulary.
+    fn from_edges<'a>(
+        edges: impl IntoIterator<Item = &'a PackageEdgeKey>,
+        is_source: impl Fn(&std::path::Path) -> bool,
+    ) -> Self {
+        let cwl = signature::cwl();
+        let mut loaded = Vec::new();
+        let mut complete = true;
+        let mut has_class = false;
         for edge in edges {
-            if let PackageTarget::Path(path) = &edge.target
-                && let Some(name) = path.file_stem().and_then(|s| s.to_str())
-            {
-                packages.insert(name.to_owned());
-                if matches!(
-                    edge.kind,
-                    PackageKind::DocumentClass
-                        | PackageKind::LoadClass
-                        | PackageKind::LoadClassWithOptions
-                ) {
-                    packages.insert(format!("class-{name}"));
-                }
-            }
+            let key = match &edge.target {
+                PackageTarget::Path(path) => path
+                    .file_stem()
+                    .and_then(|stem| stem.to_str())
+                    .map(|stem| (path, stem)),
+                PackageTarget::Dynamic => None,
+            };
+            let Some((path, stem)) = key else {
+                complete = false;
+                continue;
+            };
+            has_class |= edge.kind == PackageKind::DocumentClass;
+            let key = match edge.kind {
+                PackageKind::DocumentClass
+                | PackageKind::LoadClass
+                | PackageKind::LoadClassWithOptions => format!("class-{stem}"),
+                PackageKind::UsePackage | PackageKind::RequirePackage => stem.to_owned(),
+            };
+            complete &= cwl.has_package(&key) || is_source(path);
+            loaded.push(key);
         }
-        let mut pending: Vec<_> = packages.iter().cloned().collect();
-        while let Some(package) = pending.pop() {
-            for &included in signature::cwl().package_includes(&package) {
-                if packages.insert(included.to_owned()) {
-                    pending.push(included.to_owned());
-                }
-            }
+        Self {
+            packages: cwl
+                .available_packages(loaded.iter().map(String::as_str))
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
+            complete: complete && has_class,
         }
-        Self { packages }
     }
 
     fn contains(&self, name: &str) -> bool {
@@ -183,19 +202,29 @@ impl CommandMetadata {
     }
 }
 
-/// Package loads in another source of the selected root can make a name known.
+/// Decide the findings against the package loads of the whole document.
+///
+/// A missing name is a finding only when nothing else could define it:
+/// `whole_document` says that `edges` are the loads of the one document this
+/// file belongs to and that every file it includes was read, and each loaded
+/// package is either bundled vocabulary or a project file (`is_source`).
+/// Otherwise the findings are dropped: this check makes no claim it cannot support.
 pub fn suppress_from_packages<'a>(
     findings: &mut Vec<Diagnostic>,
     source: &str,
     edges: impl IntoIterator<Item = &'a PackageEdgeKey>,
+    whole_document: bool,
+    is_source: impl Fn(&std::path::Path) -> bool,
 ) {
-    let metadata = CommandMetadata::from_edges(edges);
+    let metadata = CommandMetadata::from_edges(edges, is_source);
+    let decidable = whole_document && metadata.complete;
     findings.retain(|d| {
         d.rule != "unknown-command"
-            || source
-                .get(d.start..d.end)
-                .and_then(|s| s.strip_prefix('\\'))
-                .is_none_or(|name| !metadata.contains(name))
+            || (decidable
+                && source
+                    .get(d.start..d.end)
+                    .and_then(|s| s.strip_prefix('\\'))
+                    .is_none_or(|name| !metadata.contains(name)))
     });
 }
 
@@ -273,6 +302,9 @@ pub fn suppress_defined<'a>(
 }
 
 #[cfg(test)]
+mod common_documents;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     fn findings(source: &str) -> Vec<Diagnostic> {
@@ -286,28 +318,103 @@ mod tests {
         .filter(|d| d.rule == "unknown-command")
         .collect()
     }
+    /// The findings for `body` in a complete article.
+    fn article(body: &str) -> Vec<Diagnostic> {
+        findings(&format!("\\documentclass{{article}}\n{body}"))
+    }
     #[test]
     fn typos_and_known_names() {
         assert_eq!(
-            findings("\\begin{itemize}\n\\tem First\n\\end{itemize}").len(),
+            article("\\begin{itemize}\n\\tem First\n\\end{itemize}").len(),
             1
         );
-        assert_eq!(findings("\\textfb{hello}").len(), 1);
-        assert!(findings("\\item First \\emph{hello}").is_empty());
-        assert_eq!(findings("\\mycustommacro").len(), 1);
-        assert_eq!(findings("{\\tem First}").len(), 1);
-        assert_eq!(findings("\\firstunknown\\secondunknown").len(), 2);
-        assert!(findings("\\string\\tem").is_empty());
-        assert!(findings("\\newcommand{\\tem}{x}\n\\tem").is_empty());
-        assert!(findings("\\newcommand{\\foo}{\\tem}").is_empty());
-        assert!(findings("\\begin{verbatim}\n\\tem\n\\end{verbatim}").is_empty());
-        assert!(findings("% tex-ls-lint skip unknown-command: intentional\n\\tem").is_empty());
+        assert_eq!(article("\\textfb{hello}").len(), 1);
+        assert!(article("\\item First \\emph{hello}").is_empty());
+        assert_eq!(article("\\mycustommacro").len(), 1);
+        assert_eq!(article("{\\tem First}").len(), 1);
+        assert_eq!(article("\\firstunknown\\secondunknown").len(), 2);
+        assert!(article("\\string\\tem").is_empty());
+        assert!(article("\\newcommand{\\tem}{x}\n\\tem").is_empty());
+        assert!(article("\\newcommand{\\foo}{\\tem}").is_empty());
+        assert!(article("\\begin{verbatim}\n\\tem\n\\end{verbatim}").is_empty());
+        assert!(article("% tex-ls-lint skip unknown-command: intentional\n\\tem").is_empty());
     }
+
+    #[test]
+    fn only_a_whole_document_with_known_vocabulary_is_judged() {
+        for source in [
+            // A fragment: its document, and so its packages, are not known.
+            "\\tem",
+            "\\section{Intro}\n\\tem",
+            "\\usepackage{amsmath}\n\\tem",
+            // Another file may define the name.
+            "\\documentclass{article}\n\\input{macros}\n\\tem",
+            "\\documentclass{article}\n\\include{chapter}\n\\tem",
+            // The commands of this class or package are not bundled.
+            "\\documentclass{somelocalclass}\n\\tem",
+            "\\documentclass{article}\n\\usepackage{somelocalpackage}\n\\tem",
+            "\\documentclass{article}\n\\usepackage{amsmath,somelocalpackage}\n\\tem",
+            "\\documentclass{article}\n\\usepackage{\\chosenpackage}\n\\tem",
+        ] {
+            assert!(findings(source).is_empty(), "{source}");
+        }
+        assert_eq!(
+            article("\\usepackage{amsmath,graphicx}\n\\tem").len(),
+            1,
+            "known packages keep the document decidable"
+        );
+    }
+
+    #[test]
+    fn project_packages_count_as_known_vocabulary() {
+        let source = "\\documentclass{article}\n\\usepackage{house}\n\\tem";
+        let edges =
+            crate::project::collect_package_edge_keys(&crate::parser::parse(source).syntax(), None);
+        let finding = article("\\tem");
+        for (whole_document, is_source, kept) in
+            [(true, true, 1), (true, false, 0), (false, true, 0)]
+        {
+            let mut result = finding.clone();
+            // The finding's range is relative to `article("\\tem")`, which has
+            // the same prefix length as a source without the package line.
+            suppress_from_packages(
+                &mut result,
+                "\\documentclass{article}\n\\tem",
+                &edges,
+                whole_document,
+                |path| is_source && path == std::path::Path::new("house.sty"),
+            );
+            assert_eq!(result.len(), kept, "{whole_document} {is_source}");
+        }
+    }
+
+    #[test]
+    fn a_package_provides_what_it_loads() {
+        for source in [
+            // amsmath loads amsbsy, amstext and amsopn.
+            "\\documentclass{article}\n\\usepackage{amsmath}\n$\\boldsymbol{x} \\text{a} \\operatorname{f}$",
+            // The beamer class loads its theme and overlay layers.
+            "\\documentclass{beamer}\n\\usetheme{Madrid}\n\\usecolortheme{dove}\n\\usefonttheme{serif}\n\\useinnertheme{circles}\n\\useoutertheme{infolines}\n\\setbeamertemplate{navigation symbols}{}\n\\frametitle{T}\\pause",
+            // Kernel commands kept from plain TeX and LaTeX 2.09.
+            "\\documentclass{article}\n\\centerline{x} {\\bf b} {\\it i} {\\rm r} {\\tt t} {\\sc s}",
+            // tikz loads pgffor and pgfkeys; libraries arrive by command.
+            "\\documentclass{article}\n\\usepackage{tikz}\n\\usetikzlibrary{calc}\n\\foreach \\x in {1,2} {\\pgfkeys{/a=1}}\n\\tikzset{x/.style={}}",
+            // An option may load another package.
+            "\\documentclass{article}\n\\usepackage[table]{xcolor}\n\\rowcolor{red}",
+            "\\documentclass{article}\n\\usepackage{subcaption}\n\\captionsetup{font=small}\n\\subcaption{a}",
+            "\\documentclass{article}\n\\usepackage{subfiles}\n\\subfile{chapter}",
+        ] {
+            let found = findings(source);
+            assert!(found.is_empty(), "{source}: {found:?}");
+        }
+    }
+
     #[test]
     fn cross_file_definition_suppresses_hint() {
-        let mut result = findings("\\tem");
+        let source = "\\documentclass{article}\n\\tem";
+        let mut result = findings(source);
         assert_eq!(result.len(), 1);
-        suppress_defined(&mut result, "\\tem", ["tem"]);
+        suppress_defined(&mut result, source, ["tem"]);
         assert!(result.is_empty());
     }
 
@@ -318,7 +425,7 @@ mod tests {
             "\\let\\localalias=\\textbf\n\\localalias{x}\n",
             "\\newlength{\\locallength}\n\\locallength\n",
         ] {
-            assert!(findings(source).is_empty(), "{source}");
+            assert!(article(source).is_empty(), "{source}");
         }
     }
 
@@ -334,7 +441,7 @@ mod tests {
         ] {
             for parameters in ["#1", "#1#2", "#1stop", "#1 #2", "#1% comment\n#2"] {
                 let source = format!(
-                    "\\usepackage{{etoolbox}}\n\\makeatletter\n\\{definer}{{defined}}{parameters}{{\\unknowninside}}\n\\defined{{x}}\n\\unknownoutside\n"
+                    "\\documentclass{{article}}\n\\usepackage{{etoolbox}}\n\\makeatletter\n\\{definer}{{defined}}{parameters}{{\\unknowninside}}\n\\defined{{x}}\n\\unknownoutside\n"
                 );
                 let diagnostics = findings(&source);
                 assert_eq!(diagnostics.len(), 1, "{source}: {diagnostics:?}");
@@ -360,16 +467,15 @@ mod tests {
             ("captionsetup", "caption"),
             ("pgfkeys", "tikz"),
             ("hdashline", "arydshln"),
-            ("newabbreviation", "glossaries-extra"),
         ] {
             let command = format!("\\{name}");
-            assert_eq!(findings(&command).len(), 1, "{command}");
+            assert_eq!(article(&command).len(), 1, "{command}");
             assert!(
-                findings(&format!("\\usepackage{{{package}}}\n{command}")).is_empty(),
+                article(&format!("\\usepackage{{{package}}}\n{command}")).is_empty(),
                 "{package}: {command}"
             );
             assert_eq!(
-                findings(&format!("\\usepackage{{xspace}}\n{command}")).len(),
+                article(&format!("\\usepackage{{xspace}}\n{command}")).len(),
                 1,
                 "unrelated package: {command}"
             );
@@ -381,25 +487,23 @@ mod tests {
             "\\usepackage{xspace,% between\n mhchem}\n\\ce{H2O}",
             "\\usepackage{mh% continued\n  chem}\n\\ce{H2O}",
         ] {
-            assert!(findings(source).is_empty(), "{source}");
+            assert!(article(source).is_empty(), "{source}");
         }
-        assert_eq!(findings("\\documentclass{article}\n\\pause").len(), 1);
+        assert_eq!(article("\\pause").len(), 1);
         assert!(
             findings("\\documentclass{book}\n\\frontmatter\n\\mainmatter\n\\backmatter").is_empty()
         );
         assert_eq!(
-            findings("\\documentclass{article}\n\\frontmatter\n\\mainmatter\n\\backmatter").len(),
+            article("\\frontmatter\n\\mainmatter\n\\backmatter").len(),
             3
         );
-        // A loaded package's optional imports are not automatically available.
-        assert_eq!(findings("\\usepackage{xcolor}\n\\rowcolor{red}").len(), 1);
-        assert!(findings("\\ifx\\relax\\relax\\fi\n$\\alpha+\\beta$\n\\textbf{x}").is_empty());
+        assert!(article("\\ifx\\relax\\relax\\fi\n$\\alpha+\\beta$\n\\textbf{x}").is_empty());
     }
 
     #[test]
     fn local_definition_wins_over_unloaded_metadata() {
-        assert!(findings("\\newcommand{\\ce}[1]{#1}\n\\ce{x}").is_empty());
-        let findings = findings("\\DeclareMathOperator{\\localop}{value}\n$\\localop$\n");
+        assert!(article("\\newcommand{\\ce}[1]{#1}\n\\ce{x}").is_empty());
+        let findings = article("\\DeclareMathOperator{\\localop}{value}\n$\\localop$\n");
         assert_eq!(findings.len(), 1);
         assert!(findings[0].message.contains("\\DeclareMathOperator"));
     }

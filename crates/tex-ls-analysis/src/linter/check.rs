@@ -59,11 +59,23 @@ pub fn check_document(
     diagnostics.extend(lint_document_with_kind(
         path, kind, &root, &model, None, None, None,
     ));
-    super::rules::unknown_command::suppress_defined(
-        &mut diagnostics,
-        text,
-        declared.command_names(),
-    );
+    if diagnostics.iter().any(|d| d.rule == "unknown-command") {
+        super::rules::unknown_command::suppress_defined(
+            &mut diagnostics,
+            text,
+            declared.command_names(),
+        );
+        // A file checked alone is its whole document only when it includes nothing.
+        let edges = crate::project::collect_package_edge_keys(&root, path.parent());
+        let alone = crate::project::include::collect_include_edges(&root, path.parent()).is_empty();
+        super::rules::unknown_command::suppress_from_packages(
+            &mut diagnostics,
+            text,
+            &edges,
+            alone,
+            |_| false,
+        );
+    }
     diagnostics
 }
 
@@ -234,7 +246,7 @@ mod tests {
         ] {
             let diagnostics = check_document(
                 Path::new(path),
-                "\\unknownword\n",
+                "\\documentclass{article}\n\\unknownword\n",
                 kind.lex_config(),
                 &ResolvedDeclarations::default(),
             );

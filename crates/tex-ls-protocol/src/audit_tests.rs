@@ -78,7 +78,11 @@ fn key_rename_preserves_primitive_operand_arguments_and_renames_nested_uses() {
 #[test]
 fn large_ranges_offer_bounded_suppressions_with_one_file_choice() {
     for newline in ["\n", "\r\n", "\r"] {
-        let source = format!("    \\notacommand{{é😀}}{newline}").repeat(24);
+        // Only a whole document is judged for unknown commands.
+        let source = format!(
+            "\\documentclass{{article}}{newline}{}",
+            format!("    \\notacommand{{é😀}}{newline}").repeat(24)
+        );
         let (mut db, path) = database(&source);
         let uri = path_to_uri(&path).unwrap();
         for enc in [PositionEncoding::Utf8, PositionEncoding::Utf16] {
@@ -989,7 +993,7 @@ fn unknown_command_ignore_quick_fixes_apply_and_preserve_line_endings() {
     for enc in [PositionEncoding::Utf8, PositionEncoding::Utf16] {
         for newline in ["\n", "\r\n"] {
             let source = format!(
-                "😀 Intro.{newline}\\begin{{enumerate}}{newline}    \\tem test{newline}\\end{{enumerate}}{newline}{newline}\\anotherunknown text{newline}{{\\bf bold}}{newline}"
+                "\\documentclass{{article}}{newline}😀 Intro.{newline}\\begin{{enumerate}}{newline}    \\tem test{newline}\\end{{enumerate}}{newline}{newline}\\anotherunknown text{newline}{{\\bf bold}}{newline}"
             );
             let (mut db, path) = database(&source);
             let uri = path_to_uri(&path).unwrap();
@@ -1406,7 +1410,8 @@ fn diagnostic_identity_tracks_acquired_format_definitions() {
         ExternalInputKind, ExternalInputs, InstalledMetadata, Observation,
     };
     for enc in [PositionEncoding::Utf8, PositionEncoding::Utf16] {
-        let (mut db, path) = database("\\kernelcustom\n\\section{Hello}\n");
+        let (mut db, path) =
+            database("\\documentclass{article}\n\\kernelcustom\n\\section{Hello}\n");
         let kernel = path.parent().unwrap().join("texmf/latex.ltx");
         let token = db
             .begin_external_refresh(db.project_id(), ExternalInputKind::Installed)
@@ -1679,7 +1684,7 @@ fn command_rename_rejects_literal_alias_sources_but_updates_control_sequence_sou
         db.apply_change(&aliases, alias, None);
         for enc in [PositionEncoding::Utf8, PositionEncoding::Utf16] {
             let snapshot = db.snapshot();
-            let renamed = compute_rename(&snapshot, &path, Position::new(3, 3), "other", enc);
+            let renamed = compute_rename(&snapshot, &path, Position::new(3, 3), "audirenamed", enc);
             assert_eq!(renamed.is_none(), blocked, "{alias}: {renamed:?}");
             assert!(
                 !compute_goto_definition(&snapshot, &path, Position::new(3, 3), enc).is_empty(),
@@ -1701,7 +1706,7 @@ fn command_rename_rejects_literal_alias_sources_but_updates_control_sequence_sou
                 &db.snapshot(),
                 &path,
                 Position::new(3, 3),
-                "other",
+                "audirenamed",
                 PositionEncoding::Utf16
             )
             .is_some(),
@@ -1910,7 +1915,7 @@ fn document_extensions_share_unknown_command_diagnostics() {
     for extension in ["tex", "ltx", "tikz"] {
         let mut db = IncrementalDatabase::default();
         let path = PathBuf::from(fixture_path!("/audit/main.tex")).with_extension(extension);
-        db.apply_change(&path, "\\auditypo\n", None);
+        db.apply_change(&path, "\\documentclass{article}\n\\auditypo\n", None);
         let report = diagnostic_store::document_diagnostics(
             &db.snapshot(),
             &path,

@@ -482,12 +482,16 @@ pub fn latex_lint_findings(
             file.text(db),
             editor_symbols(db, file).commands.iter().map(String::as_str),
         );
+        let project = db.project_input(*file.project(db));
+        let scope = command_scope(db, file);
+        let path = file.path(db);
         crate::linter::rules::unknown_command::suppress_from_packages(
             &mut findings,
             file.text(db),
-            command_scope(db, file)
-                .iter()
-                .flat_map(|source| package_edges(db, *source)),
+            scope.iter().flat_map(|source| package_edges(db, *source)),
+            crate::project::root_views::candidate_roots(db, project, path).len() == 1
+                && crate::project::root_views::is_closed(db, project, path),
+            |target| scope.iter().any(|source| source.path(db) == target),
         );
     }
     findings

@@ -206,7 +206,7 @@ fn stdin_file_kind_controls_unknown_command_checks() {
                 "--stdin-filepath",
                 filename,
             ],
-            Some("\\projectinternalmacro\n"),
+            Some("\\documentclass{article}\n\\projectinternalmacro\n"),
         );
         let findings: serde_json::Value =
             serde_json::from_slice(&output.stdout).expect("stdout is JSON");

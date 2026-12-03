@@ -295,7 +295,9 @@ metadata, loaded-package metadata, and scanned definitions. A package's completi
 suggestions do not suppress warnings when that package is not loaded. Loads in
 included sources and unconditional package dependencies count too.
 Compilation is not required. Open `.ltx` and `.tikz` documents receive the same
-unknown-command checks as `.tex` documents. See
+unknown-command checks as `.tex` documents. Only a document known in full is
+judged: a fragment without a root, a source shared by several roots, and a document
+loading a package without bundled metadata get no unknown-command warnings. See
 [lint suppression comments](linting.md#rules) for package-generated commands that the
 static checker cannot recognize.
 

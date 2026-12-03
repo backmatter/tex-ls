@@ -338,6 +338,8 @@ pub(super) fn collect_project_diagnostics_with_bibliographies(
                     .iter()
                     .filter(|fact| scope.contains(&fact.path))
                     .flat_map(|fact| &fact.package_edges),
+                resolved.candidate_roots(path).len() == 1 && resolved.is_closed(path),
+                |target| scope.iter().any(|source| source == target),
             );
             findings
         })

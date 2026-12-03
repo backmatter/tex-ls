@@ -134,7 +134,18 @@ pub fn collect_package_edge_keys(
 /// a comma list into one edge per name; class loads produce a single edge. A
 /// missing or non-literal name argument yields one [`PackageTarget::Dynamic`] edge.
 fn package_edges_of(command: &SyntaxNode, base_dir: Option<&Path>) -> Vec<PackageEdge> {
-    let Some(kind) = command_name(command).and_then(|name| package_kind(&name)) else {
+    let Some(name) = command_name(command) else {
+        return Vec::new();
+    };
+    let name = if name == "endcsname" {
+        match spelled_out_name(command) {
+            Some(name) => name,
+            None => return Vec::new(),
+        }
+    } else {
+        name
+    };
+    let Some(kind) = package_kind(&name) else {
         return Vec::new();
     };
     let range = command.text_range();
@@ -148,7 +159,7 @@ fn package_edges_of(command: &SyntaxNode, base_dir: Option<&Path>) -> Vec<Packag
         }]
     };
 
-    let role = crate::semantic::roles::file_role(&command_name(command).unwrap()).unwrap();
+    let role = crate::semantic::roles::file_role(&name).unwrap();
     let names = crate::external::links::file_argument_names(command, role);
     let edges: Vec<PackageEdge> = names
         .into_iter()
@@ -163,6 +174,20 @@ fn package_edges_of(command: &SyntaxNode, base_dir: Option<&Path>) -> Vec<Packag
     // An all-blank list (`\usepackage{}` / `\usepackage{ , }`) resolves to
     // nothing literal; report it as one dynamic edge, mirroring `\bibliography`.
     if edges.is_empty() { dynamic() } else { edges }
+}
+
+/// The command that `\csname name\endcsname` spells out, read from the
+/// `\endcsname` that carries its arguments. `\csname usepackage\endcsname{x}`
+/// loads `x` exactly as `\usepackage{x}` does.
+fn spelled_out_name(endcsname: &SyntaxNode) -> Option<SmolStr> {
+    let mut before = std::iter::successors(endcsname.prev_sibling_or_token(), |element| {
+        element.prev_sibling_or_token()
+    })
+    .filter(|element| !matches!(element.kind(), SyntaxKind::WHITESPACE | SyntaxKind::NEWLINE));
+    let name = before.next()?.into_token()?;
+    let opener = before.next()?.into_node()?;
+    (name.kind() == SyntaxKind::WORD && command_name(&opener).as_deref() == Some("csname"))
+        .then(|| SmolStr::new(name.text()))
 }
 
 /// One literal option inside a load command's `[...]`: its whitespace-trimmed
@@ -421,6 +446,20 @@ mod tests {
         let e = edges("\\usepackage{known,invalid\nname}\n", None);
         assert_eq!(e.len(), 2);
         assert_eq!(e[1].target, PackageTarget::Dynamic);
+    }
+
+    #[test]
+    fn a_load_spelled_with_csname_is_read() {
+        let e = edges("\\csname usepackage\\endcsname{xcolor}\n", None);
+        assert_eq!(e.len(), 1);
+        assert_eq!(e[0].kind, PackageKind::UsePackage);
+        assert_eq!(
+            e[0].target,
+            PackageTarget::Path(PathBuf::from("xcolor.sty"))
+        );
+        // Any other spelled-out command is not a load.
+        assert!(edges("\\csname relax\\endcsname{xcolor}\n", None).is_empty());
+        assert!(edges("\\endcsname{xcolor}\n", None).is_empty());
     }
 
     #[test]

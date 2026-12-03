@@ -204,23 +204,26 @@ $x_2$
 
 ## `unknown-command`
 
-Report document commands absent from core or loaded-package metadata and scanned definitions. This is a static check, not proof that TeX will reject the command. Package source files, definition bodies, and carried code are skipped. Commands created dynamically by packages may require a `tex-ls skip unknown-command` comment. A unique close spelling gets a suggestion; no automatic fix is offered.
+Report document commands absent from core or loaded-package metadata and scanned definitions. This is a static check, not proof that TeX will reject the command. It reports only when the whole document is known: the file belongs to one document with a `\documentclass`, every included file was read, and each loaded class and package is either part of the bundled command metadata or a project file. A fragment without its document, or a document that loads a package with unknown commands, gets no findings. Package source files, definition bodies, and carried code are skipped. Commands created dynamically by project packages may require a `tex-ls skip unknown-command` comment. A unique close spelling gets a suggestion; no automatic fix is offered.
 
 This rule is **enabled by default**.
 
 A misspelled list item:
 
 ```tex
+\documentclass{article}
+\begin{document}
 \begin{itemize}
 \tem First
 \end{itemize}
+\end{document}
 ```
 
 ```text
 warning: unknown-command
- --> example.tex:2:1
+ --> example.tex:4:1
   |
-2 | \tem First
+4 | \tem First
   | ^^^^ Unknown command `\tem`; did you mean `\item`?
 ```
 

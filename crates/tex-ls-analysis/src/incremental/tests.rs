@@ -530,7 +530,7 @@ fn displayed_files_do_not_define_document_commands() {
     let document = lint_source(
         &mut db,
         Path::new("/project/main.tex"),
-        "\\lstinputlisting{listing.tex}\n\\includegraphics{picture.tex}\n\\bibliographystyle{plain}\n\\input{executed}\n\\fromlisting \\frompicture \\frombibstyle \\frominput\n",
+        "\\documentclass{article}\n\\lstinputlisting{listing.tex}\n\\includegraphics{picture.tex}\n\\bibliographystyle{plain}\n\\input{executed}\n\\fromlisting \\frompicture \\frombibstyle \\frominput\n",
     );
     for (name, command) in [
         ("listing.tex", "fromlisting"),

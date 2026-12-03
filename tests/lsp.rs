@@ -2189,7 +2189,7 @@ fn workspace_diagnostics_with_untitled_buffers_do_not_request_file_settings_for_
     did_open(&client, &file_uri, 1, "Plain text.\n");
     let _ = recv_diagnostics(&client);
     let untitled: Uri = "untitled:workspace-diagnostics".parse().unwrap();
-    did_open(&client, &untitled, 1, "\\tem\n");
+    did_open(&client, &untitled, 1, "\\documentclass{article}\n\\tem\n");
     let direct = recv_diagnostics_matching(&client, &untitled, |_| true);
     assert_eq!(direct.uri, untitled);
     assert!(
@@ -2273,7 +2273,8 @@ fn lsp_completion_commands_environments_and_refs() {
     let uri: Uri = fixture_uri!("/complete.tex").parse().unwrap();
 
     // The unfinished command is diagnosed while completion remains available.
-    let doc = "\\section{Intro}\n\
+    let doc = "\\documentclass{article}\n\
+        \\section{Intro}\n\
         \\label{sec:intro}\n\
         \\ref{sec:i}\n\
         \\begin{itemize}\n\
@@ -2282,15 +2283,16 @@ fn lsp_completion_commands_environments_and_refs() {
         \\sub\n";
     did_open(&client, &uri, 1, doc);
     let diags = recv_diagnostics(&client);
-    assert_eq!(diags.diagnostics.len(), 1);
-    assert_eq!(
-        serde_json::to_value(&diags.diagnostics[0]).unwrap()["code"],
-        "unknown-command"
-    );
-    assert_eq!(diags.diagnostics[0].range.start, Position::new(6, 0));
+    let unknown: Vec<_> = diags
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| serde_json::to_value(diagnostic).unwrap()["code"] == "unknown-command")
+        .collect();
+    assert_eq!(unknown.len(), 1, "{:?}", diags.diagnostics);
+    assert_eq!(unknown[0].range.start, Position::new(7, 0));
 
-    // Command names: cursor at the end of `\sub` (line 6).
-    let cmds = complete(&client, 2, &uri, Position::new(6, 4));
+    // Command names: cursor at the end of `\sub` (line 7).
+    let cmds = complete(&client, 2, &uri, Position::new(7, 4));
     let names = labels(&cmds);
     assert!(names.contains(&"subsection"), "{names:?}");
     assert!(names.contains(&"subsubsection"), "{names:?}");
@@ -2301,7 +2303,7 @@ fn lsp_completion_commands_environments_and_refs() {
     );
 
     // Completing an existing environment preserves its body and end delimiter.
-    let envs = complete(&client, 3, &uri, Position::new(3, 9));
+    let envs = complete(&client, 3, &uri, Position::new(4, 9));
     let itemize = envs
         .iter()
         .find(|i| i.label == "itemize")
@@ -2312,15 +2314,15 @@ fn lsp_completion_commands_environments_and_refs() {
         "itemize"
     );
 
-    // `\ref{sec:i|}` (line 2) completes the defined label.
-    let refs = complete(&client, 4, &uri, Position::new(2, 10));
+    // `\ref{sec:i|}` (line 3) completes the defined label.
+    let refs = complete(&client, 4, &uri, Position::new(3, 10));
     assert_eq!(labels(&refs), vec!["sec:intro"]);
     assert_eq!(refs[0].kind, Some(CompletionItemKind::Module));
 
     // Candidate filtering must retain fuzzy command matches, not only prefixes.
     did_change_full(&client, &uri, 2, &doc.replace("\\sub\n", "\\sbs\n"));
     let _ = recv_diagnostics(&client);
-    let fuzzy = complete(&client, 5, &uri, Position::new(6, 4));
+    let fuzzy = complete(&client, 5, &uri, Position::new(7, 4));
     assert!(labels(&fuzzy).contains(&"subsection"));
 
     shutdown(&client, server_thread);
