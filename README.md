@@ -2,8 +2,9 @@
 
 A language server, formatter, and linter for LaTeX and BibTeX.
 
-Get completion, go-to-definition, rename, and diagnostics in your editor.
-Format documents and check for mistakes from the command line.
+In your editor: completion, hover, go-to-definition, references, rename, an
+outline, diagnostics with quick fixes, and formatting. On the command line:
+format documents and check them for mistakes.
 
 [Editor setup](docs/guide/editor-setup.md) ·
 [Formatting](docs/guide/formatting.md) ·
@@ -80,10 +81,3 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for builds and checks,
 
 [MIT license](LICENSE). Based on [Badness](https://github.com/jolars/badness)
 by Johan Larsson.
-
-Package installation transaction directories and nested pqty-managed package
-trees are excluded from automatic source discovery. Configured TEXMF roots also
-stay out of automatic sibling scans. Package navigation still loads the package
-sources it needs. File deletion or replacement during a build does not produce a
-configuration error just because the former parent directory no longer exists.
-Invalid configuration files still produce errors.
