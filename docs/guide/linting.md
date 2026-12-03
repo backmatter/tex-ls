@@ -63,6 +63,12 @@ The editor offers quick fixes to ignore `unknown-command` for the current constr
 or the whole file. These insert suppression comments and are never included in Fix
 All or marked as preferred corrections.
 
+The editor reports `unknown-package` and `missing-file` when a `\usepackage`,
+`\documentclass`, `\input`, `\include`, or `\subfile` names something that does not
+exist. Both need to know which files the project contains, so they appear only once
+the editor has supplied a complete listing of the directories TeX would search; the
+CLI does not report them.
+
 The editor also checks definitions in acquired TeX sources that the document loads.
 Displayed listings, graphics, and BibTeX style files do not supply commands.
 The CLI checks the source files supplied to the lint invocation. Both follow

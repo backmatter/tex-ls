@@ -802,6 +802,50 @@ warning: duplicate-package
   | ^^^^^^^^^^^^^^^^^^^^ package `amsmath` is loaded more than once
 ```
 
+## `unknown-package`
+
+Report a `\usepackage`, `\RequirePackage`, `\documentclass`, or `\LoadClass` whose package or class is neither a file of the project nor a name the TeX installation or TeX Live provides. The rule needs to know which files the project contains: the language server reports it once the editor has supplied a complete listing of the directories TeX would search, and stays silent otherwise. Loads inside `\IfFileExists` or a conditional branch are not checked.
+
+This rule is **enabled by default**.
+
+A misspelled package name:
+
+```tex
+\documentclass{article}
+\usepackage{amsmth}
+```
+
+```text
+warning: unknown-package
+ --> example.tex:2:13
+  |
+2 | \usepackage{amsmth}
+  |             ^^^^^^ Package `amsmth` is not in the project and is not a TeX Live package
+```
+
+## `missing-file`
+
+Report an `\input`, `\include`, `\subfile`, or `\import` whose `.tex` file does not exist. The rule needs to know which files the project contains: the language server reports it once the editor has supplied a complete listing of the directories TeX would search, and stays silent otherwise. Files with another extension are not checked, since the build often writes them itself; neither are `\InputIfFileExists`, loads inside `\IfFileExists` or a conditional branch, and documents that change `\input@path`.
+
+This rule is **enabled by default**.
+
+A chapter that was never written:
+
+```tex
+\documentclass{book}
+\begin{document}
+\include{chapters/results}
+\end{document}
+```
+
+```text
+warning: missing-file
+ --> example.tex:3:10
+  |
+3 | \include{chapters/results}
+  |          ^^^^^^^^^^^^^^^^ Input file `chapters/results` does not exist
+```
+
 ## `missing-provides`
 
 Report a `.sty` file without `\ProvidesPackage` or a `.cls` file without `\ProvidesClass`. A declaration of the wrong kind does not satisfy the rule. Other file types are excluded. No fix is offered because the author must choose the declaration's placement, date, and version.

@@ -166,10 +166,22 @@ pub struct LinkTarget {
     pub target: PathBuf,
 }
 
+/// What a literal file argument must find for the document to build.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ReferenceKind {
+    /// A source the command reads (`\input`, `\include`, `\subfile`).
+    Source,
+    Package,
+    Class,
+    /// Assets, bibliographies, styles, and loaders that tolerate absence.
+    Other,
+}
+
 /// A literal target whose availability may still need host acquisition.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct FileReference {
     pub range: TextRange,
+    pub kind: ReferenceKind,
     pub candidates: FileCandidates,
     /// Whether TeX executes this target as source. Asset and listing links are
     /// still acquired for navigation, but cannot contribute command definitions.
@@ -257,6 +269,7 @@ pub fn file_references_with_roles(
             .collect();
             links.push(FileReference {
                 range,
+                kind: ReferenceKind::Other,
                 candidates,
                 loads_commands: true,
             });
@@ -296,6 +309,7 @@ fn collect_subfiles_parent(
     };
     out.push(FileReference {
         range: arg.range,
+        kind: ReferenceKind::Source,
         candidates: FileCandidates::new(&arg.text, &["tex"], false, base_dir),
         loads_commands: true,
     });
@@ -313,6 +327,18 @@ fn collect_command(
         kind,
         FileArgKind::Package | FileArgKind::NamedFile { suffix: ".sty", .. } | FileArgKind::Class
     );
+    use tex_ls_parser::semantic::roles::FileRoleKind;
+    let reference = match role.kind {
+        // `\InputIfFileExists` is written for a file that may not be there.
+        FileRoleKind::Source(_)
+            if command_name(command).as_deref() != Some("InputIfFileExists") =>
+        {
+            ReferenceKind::Source
+        }
+        FileRoleKind::Package => ReferenceKind::Package,
+        FileRoleKind::Class => ReferenceKind::Class,
+        _ => ReferenceKind::Other,
+    };
     let names = file_argument_spans(command, role);
     for (name, range) in names {
         let name = match kind {
@@ -339,6 +365,7 @@ fn collect_command(
         );
         out.push(FileReference {
             range,
+            kind: reference,
             candidates,
             loads_commands,
         });

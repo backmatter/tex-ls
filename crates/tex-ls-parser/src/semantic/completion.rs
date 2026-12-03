@@ -1,4 +1,5 @@
-//! Static word lists and metadata used only by completion and hover.
+//! Static word lists and metadata: what completion and hover offer, and which
+//! file names the TeX distribution is known to provide.
 
 use std::collections::HashMap;
 use std::sync::LazyLock;
@@ -10,11 +11,21 @@ use serde::Deserialize;
 // candidates.
 const PACKAGE_NAMES_TXT: &str = include_str!("../../data/package_names.txt");
 const CLASS_NAMES_TXT: &str = include_str!("../../data/class_names.txt");
+const INPUT_NAMES_TXT: &str = include_str!("../../data/input_names.txt");
 
 static PACKAGE_NAMES: LazyLock<Vec<&'static str>> =
     LazyLock::new(|| parse_name_list(PACKAGE_NAMES_TXT));
 static CLASS_NAMES: LazyLock<Vec<&'static str>> =
     LazyLock::new(|| parse_name_list(CLASS_NAMES_TXT));
+
+static INPUT_NAMES: LazyLock<Vec<&'static str>> =
+    LazyLock::new(|| parse_name_list(INPUT_NAMES_TXT));
+static DISTRIBUTED: LazyLock<[std::collections::HashSet<&'static str>; 2]> = LazyLock::new(|| {
+    [
+        PACKAGE_NAMES.iter().copied().collect(),
+        CLASS_NAMES.iter().copied().collect(),
+    ]
+});
 
 fn parse_name_list(text: &'static str) -> Vec<&'static str> {
     text.lines()
@@ -30,6 +41,21 @@ pub fn package_names() -> &'static [&'static str] {
 /// All known `.cls` class name stems, in completion-rank order.
 pub fn class_names() -> &'static [&'static str] {
     &CLASS_NAMES
+}
+
+/// Whether TeX Live distributes a package (`.sty`) of this name.
+pub fn is_distributed_package(name: &str) -> bool {
+    DISTRIBUTED[0].contains(name)
+}
+
+/// Whether TeX Live distributes a class (`.cls`) of this name.
+pub fn is_distributed_class(name: &str) -> bool {
+    DISTRIBUTED[1].contains(name)
+}
+
+/// Whether TeX Live distributes `name.tex` where `\input{name}` finds it.
+pub fn is_distributed_input(name: &str) -> bool {
+    INPUT_NAMES.binary_search(&name).is_ok()
 }
 
 const COLORS_JSON: &str = include_str!("../../data/colors.json");

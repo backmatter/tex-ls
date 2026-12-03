@@ -68,6 +68,15 @@ absent observation to remove it.
 Observations distinguish `unknown`, `absent`, `error` with a string `value`, and
 `present`. An incomplete directory listing cannot establish absence.
 
+The `unknown-package` and `missing-file` diagnostics depend on these observations.
+A `\usepackage`, `\documentclass`, `\input`, `\include`, or `\subfile` target is
+reported only when every project location TeX would search is known to hold no such
+file: publish a listing with `"complete": true` for the root directory and for each
+subdirectory the document reads from. Without that, the session reports neither
+rule. A name the project does not contain is still accepted when the `installed`
+index or the bundled TeX Live name lists provide it, so the `installed` category is
+optional for these rules.
+
 The `installed` category replaces the installed-name index:
 
 ```json
