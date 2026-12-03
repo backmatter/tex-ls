@@ -466,17 +466,23 @@ fn outline_visible(item: &OutlineItem, options: &presentation::OutlineOptions) -
                     .is_some_and(|name| options.environment_names.contains_key(name))
         }
         OutlineSymbol::Equation => {
-            if item
-                .children
-                .iter()
-                .any(|child| child.kind == OutlineSymbol::Label)
-            {
+            if equation_label(item).is_some() {
                 options.labelled_equations
             } else {
                 options.unlabelled_equations
             }
         }
     }
+}
+
+/// The label that numbers an equation: its own, or the first of its rows'.
+fn equation_label(item: &OutlineItem) -> Option<&str> {
+    item.label.as_deref().or_else(|| {
+        item.children
+            .iter()
+            .find(|child| child.kind == OutlineSymbol::Label)
+            .map(|label| label.name.as_str())
+    })
 }
 
 fn outline_presentation(
@@ -498,12 +504,8 @@ fn outline_presentation(
                 detail = aux.labels.get(item.name.as_str()).cloned();
             }
             OutlineSymbol::Float | OutlineSymbol::Theorem | OutlineSymbol::Equation => {
-                // The float's own number is exactly its child label's.
-                detail = item
-                    .children
-                    .iter()
-                    .find(|c| c.kind == OutlineSymbol::Label)
-                    .and_then(|label| aux.labels.get(label.name.as_str()).cloned());
+                // The float's own number is exactly its label's.
+                detail = equation_label(item).and_then(|label| aux.labels.get(label).cloned());
             }
             OutlineSymbol::Frame
             | OutlineSymbol::Macro
@@ -512,20 +514,25 @@ fn outline_presentation(
             | OutlineSymbol::Container => {}
         }
     }
-    if let Some(display) = item
+    let display = item
         .environment
         .as_ref()
-        .and_then(|name| options.environment_names.get(name))
-    {
-        name = if matches!(
-            item.kind,
-            OutlineSymbol::Float | OutlineSymbol::Theorem | OutlineSymbol::Container
-        ) || name == "Equation"
-        {
-            display.clone()
-        } else {
-            format!("{display}: {name}")
-        };
-    }
+        .and_then(|name| options.environment_names.get(name));
+    name = match (item.kind, display) {
+        // A labelled equation is one entry: what it is, then which one.
+        (OutlineSymbol::Equation, _) => {
+            let kind = display.map_or("Equation", String::as_str);
+            match &item.label {
+                Some(label) => format!("{kind}: {label}"),
+                None => kind.to_owned(),
+            }
+        }
+        (
+            OutlineSymbol::Float | OutlineSymbol::Theorem | OutlineSymbol::Container,
+            Some(display),
+        ) => display.clone(),
+        (_, Some(display)) => format!("{display}: {name}"),
+        (_, None) => name,
+    };
     (name, detail)
 }

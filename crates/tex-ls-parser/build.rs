@@ -1,7 +1,7 @@
 //! Build script: bake the bulk CWL signature tier into the binary as a `phf` map.
 //!
 //! `data/cwl_signatures.json` is the reviewable, generated source of truth (see
-//! `scripts/gen_cwl_signatures.py`). At ~400 KB it is too large to parse at
+//! `scripts/gen_cwl_signatures.py`). At ~2 MB it is too large to parse at
 //! runtime — decompressing+parsing it cost ~4.5 ms once per process, which
 //! dominated small-document CLI latency (see `benches/README.md`). Instead we
 //! generate, at build time, a perfect-hash `phf::Map` whose values are calls to
@@ -277,6 +277,14 @@ struct RawDb {
     environment_packages: BTreeMap<String, Vec<String>>,
     #[serde(default, rename = "packageIncludes")]
     package_includes: BTreeMap<String, Vec<String>>,
+    #[serde(default, rename = "packageOptionIncludes")]
+    package_option_includes: BTreeMap<String, Vec<String>>,
+    #[serde(default)]
+    packages: Vec<String>,
+    #[serde(default, rename = "curatedPackages")]
+    curated_packages: Vec<String>,
+    #[serde(default)]
+    definers: Vec<String>,
     #[serde(default, rename = "_comment")]
     _comment: Option<serde::de::IgnoredAny>,
     // BTreeMaps so the generated source is deterministic (sorted) across builds.
@@ -326,6 +334,7 @@ fn generate_cwl_signatures() {
         ("CWL_COMMAND_PACKAGES", &db.command_packages),
         ("CWL_ENVIRONMENT_PACKAGES", &db.environment_packages),
         ("CWL_PACKAGE_INCLUDES", &db.package_includes),
+        ("CWL_PACKAGE_OPTION_INCLUDES", &db.package_option_includes),
     ] {
         let mut map = phf_codegen::Map::new();
         for (symbol, packages) in packages {
@@ -335,6 +344,22 @@ fn generate_cwl_signatures() {
             out,
             "static {name}: phf::Map<&'static str, &'static [&'static str]> = {};",
             map.build()
+        )
+        .unwrap();
+    }
+    for (name, names) in [
+        ("CWL_PACKAGES", &db.packages),
+        ("CWL_CURATED_PACKAGES", &db.curated_packages),
+        ("CWL_DEFINERS", &db.definers),
+    ] {
+        let mut set = phf_codegen::Set::new();
+        for entry in names {
+            set.entry(entry.as_str());
+        }
+        writeln!(
+            out,
+            "static {name}: phf::Set<&'static str> = {};",
+            set.build()
         )
         .unwrap();
     }

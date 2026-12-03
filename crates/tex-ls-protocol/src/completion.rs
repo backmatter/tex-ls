@@ -97,6 +97,15 @@ fn compute_completion_impl(
     if deferred_label_details {
         completion_context::enrich_label_details(snapshot, path, &mut list.items);
     }
+    match &context {
+        Some(CompletionContext::CommandName { .. }) => {
+            completion_context::enrich_providers(snapshot, path, false, &mut list.items);
+        }
+        Some(CompletionContext::EnvironmentName { .. }) => {
+            completion_context::enrich_providers(snapshot, path, true, &mut list.items);
+        }
+        _ => {}
+    }
     let revision = snapshot
         .source_version(file)
         .expect("captured source")
@@ -379,6 +388,7 @@ fn compute_tex_completion_with_context(
                         snapshot
                             .file_refs(file)
                             .iter()
+                            .filter(|name| !tex_ls_analysis::project::labels::is_key_pattern(name))
                             .filter(|name| !resolution.is_defined(path, name))
                             .map(ToString::to_string),
                     );
@@ -1111,14 +1121,14 @@ mod tests {
 
     #[test]
     fn inspected_definitions_cannot_add_command_completion_candidates() {
-        let source = r"\meaning\newcommand{\ghost}[1]{#1}\newcommand{\real}[1]{#1}\gh";
+        let source = r"\meaning\newcommand{\ghostdefinition}[1]{#1}\newcommand{\real}[1]{#1}\gh";
         let path = Path::new(fixture_path!("/completion/main.tex"));
         let mut db = IncrementalDatabase::default();
         db.apply_change(path, source, None);
         let snapshot = db.snapshot();
         let items =
             compute_tex_completion(&snapshot, &path_to_uri(path).unwrap(), path, source.len());
-        assert!(items.iter().all(|item| item.label != "ghost"));
+        assert!(items.iter().all(|item| item.label != "ghostdefinition"));
         assert!(items.iter().any(|item| item.label == "real"));
     }
 

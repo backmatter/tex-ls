@@ -12,7 +12,8 @@ use clap::{Parser, Subcommand, ValueEnum};
 /// formatter API stays clap-free.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum WrapArg {
-    /// Greedy fill: wrap words to the line width (default).
+    /// Greedy fill: wrap words to the line width (the default once a line
+    /// width is configured).
     Reflow,
     /// Preserve acceptable authored breaks and rebalance only nearby text
     /// (revision-stable wrapping).
@@ -22,7 +23,7 @@ pub enum WrapArg {
     /// Semantic line breaks (sembr.org): keep authored breaks and add breaks at
     /// sentence boundaries.
     Semantic,
-    /// Leave authored line breaks untouched.
+    /// Leave authored line breaks untouched (the default).
     Preserve,
 }
 

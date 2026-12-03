@@ -14,7 +14,8 @@ use std::process::{Command, Output, Stdio};
 
 use tempfile::TempDir;
 
-/// Double spaces and an authored break the default `reflow` wrap would undo.
+/// Double spaces the formatter collapses, and an authored line break that only
+/// a configured width or wrap may move.
 const UNFORMATTED: &str = "\\section{Hi}\nsome    text\nmore\n";
 
 fn repo_dir() -> TempDir {
@@ -100,7 +101,7 @@ fn check_prints_a_diff_on_stdout() {
         "missing removed line, got:\n{stdout}"
     );
     assert!(
-        stdout.contains("+some text more"),
+        stdout.contains("+some text\n"),
         "missing added line, got:\n{stdout}"
     );
     assert!(
@@ -138,7 +139,7 @@ fn check_colors_on_demand() {
         "removed lines should be red, got:\n{stdout:?}"
     );
     assert!(
-        stdout.contains("\x1b[32m+some text more"),
+        stdout.contains("\x1b[32m+some text"),
         "added lines should be green, got:\n{stdout:?}"
     );
 }
@@ -203,7 +204,7 @@ fn dash_formats_stdin_to_stdout() {
     assert!(output.status.success(), "stdin should format cleanly");
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
-        "\\section{Hi}\n\nsome text more\n"
+        "\\section{Hi}\nsome text\nmore\n"
     );
     assert_eq!(String::from_utf8(output.stderr).unwrap(), "");
 }
@@ -219,8 +220,47 @@ fn piped_stdin_still_needs_no_dash() {
     assert!(output.status.success());
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
+        "\\section{Hi}\nsome text\nmore\n"
+    );
+}
+
+/// Formatting a document for the first time must not rewrap its paragraphs:
+/// line breaks move only once a width or a wrap mode is chosen.
+#[test]
+fn paragraphs_are_refilled_only_when_a_width_or_wrap_is_chosen() {
+    let dir = repo_dir();
+    let formatted = |args: &[&str]| {
+        let output = format_stdin(dir.path(), args, Some(UNFORMATTED));
+        assert!(output.status.success());
+        String::from_utf8(output.stdout).unwrap()
+    };
+
+    assert_eq!(formatted(&[]), "\\section{Hi}\nsome text\nmore\n");
+    assert_eq!(
+        formatted(&["--line-width", "80"]),
         "\\section{Hi}\n\nsome text more\n"
     );
+    assert_eq!(
+        formatted(&["--wrap", "reflow"]),
+        "\\section{Hi}\n\nsome text more\n"
+    );
+    assert_eq!(
+        formatted(&["--line-width", "80", "--wrap", "preserve"]),
+        "\\section{Hi}\nsome text\nmore\n"
+    );
+
+    std::fs::write(
+        dir.path().join("tex-ls.toml"),
+        "[format]\nline-width = 80\n",
+    )
+    .unwrap();
+    assert_eq!(formatted(&[]), "\\section{Hi}\n\nsome text more\n");
+    std::fs::write(
+        dir.path().join("tex-ls.toml"),
+        "[format]\nline-width = 80\nwrap = \"preserve\"\n",
+    )
+    .unwrap();
+    assert_eq!(formatted(&[]), "\\section{Hi}\nsome text\nmore\n");
 }
 
 #[test]

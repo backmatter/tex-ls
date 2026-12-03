@@ -81,7 +81,7 @@ impl ResponsePolicy {
             }
         }
         json!({"capabilities": capabilities,
-            "serverInfo": {"name": "tex-ls", "version": env!("CARGO_PKG_VERSION")}})
+            "serverInfo": {"name": "tex-ls", "version": env!("TEX_LS_VERSION")}})
     }
 
     fn semantic_types(&self) -> Vec<&'static str> {
@@ -361,6 +361,16 @@ impl ResponsePolicy {
                     }
                     for action in actions {
                         if let Some(action) = action.as_object_mut() {
+                            // A title is plain text in every client.
+                            if let Some(title) = action.get_mut("title") {
+                                plain_field(title);
+                            }
+                            if let Some(title) = action
+                                .get_mut("command")
+                                .and_then(|command| command.get_mut("title"))
+                            {
+                                plain_field(title);
+                            }
                             if !self.supports("/textDocument/codeAction/isPreferredSupport") {
                                 action.remove("isPreferred");
                             }
@@ -563,6 +573,28 @@ impl ResponsePolicy {
                             "message".into(),
                             json!({"kind":"markdown", "value":markdown}),
                         );
+                    } else if let Some(plain) = object
+                        .get("message")
+                        .and_then(Value::as_str)
+                        .and_then(plain_message)
+                    {
+                        // Without markup the client shows the string as written.
+                        object.insert("message".into(), plain.into());
+                    }
+                    // Related messages are plain strings in every client.
+                    for related in object
+                        .get_mut("relatedInformation")
+                        .and_then(Value::as_array_mut)
+                        .into_iter()
+                        .flatten()
+                    {
+                        if let Some(plain) = related
+                            .get("message")
+                            .and_then(Value::as_str)
+                            .and_then(plain_message)
+                        {
+                            related["message"] = plain.into();
+                        }
                     }
                     for (field, capability) in [
                         ("relatedInformation", "relatedInformation"),
@@ -594,10 +626,46 @@ impl ResponsePolicy {
     }
 }
 
+/// Rewrite a plain-text field in place when it carries Markdown code spans.
+fn plain_field(value: &mut Value) {
+    if let Some(plain) = value.as_str().and_then(plain_message) {
+        *value = plain.into();
+    }
+}
+
+/// A message for a plain-text field: each backtick-delimited source spelling
+/// becomes the spelling in typographic quotes (``Unknown command `\tem` `` reads
+/// "Unknown command ‘\tem’"). `None` when the message has no such span, so the
+/// common case allocates nothing. Spans are recognized exactly as
+/// [`diagnostic_markdown`] recognizes them; an unmatched delimiter stays literal.
+fn plain_message(message: &str) -> Option<String> {
+    let mut result = String::new();
+    let mut rest = message;
+    let mut changed = false;
+    while let Some(start) = rest.find('`') {
+        let Some(end) = rest[start + 1..].find('`').map(|end| start + 1 + end) else {
+            break;
+        };
+        let code = &rest[start + 1..end];
+        if code.is_empty() || code.contains(['\r', '\n']) || code.trim() != code {
+            result.push_str(&rest[..=end]);
+        } else {
+            result.push_str(&rest[..start]);
+            result.push('‘');
+            result.push_str(code);
+            result.push('’');
+            changed = true;
+        }
+        rest = &rest[end + 1..];
+    }
+    result.push_str(rest);
+    changed.then_some(result)
+}
+
 /// Lint messages use backticks to delimit source spellings. Escape all prose so
 /// source-derived punctuation cannot introduce links or HTML. An unmatched
-/// delimiter remains literal; clients without markup support get the original
-/// string, without a lossy Markdown round trip.
+/// delimiter remains literal; clients without markup support get plain text
+/// ([`plain_message`]).
 fn diagnostic_markdown(message: &str) -> Option<String> {
     fn escape(out: &mut String, text: &str) {
         for ch in text.chars() {
@@ -749,6 +817,53 @@ mod tests {
     }
 
     #[test]
+    fn plain_text_fields_carry_no_markdown_delimiters() {
+        for (message, plain) in [
+            ("Unknown command `\\tem`", Some("Unknown command ‘\\tem’")),
+            (
+                "`\\bf` is deprecated; use `\\bfseries`",
+                Some("‘\\bf’ is deprecated; use ‘\\bfseries’"),
+            ),
+            (
+                "`\\end` without matching `\\begin`",
+                Some("‘\\end’ without matching ‘\\begin’"),
+            ),
+            (
+                "Load package `amsmath` for `\\text`",
+                Some("Load package ‘amsmath’ for ‘\\text’"),
+            ),
+            ("plain message", None),
+            ("unmatched `source", None),
+        ] {
+            assert_eq!(plain_message(message).as_deref(), plain, "{message}");
+        }
+        let policy = ResponsePolicy::new(&json!({"capabilities":{"textDocument":{
+            "codeAction":{"codeActionLiteralSupport":{}},
+            "publishDiagnostics":{"relatedInformation":true}
+        }}}));
+        let mut actions = json!([
+            {"title":"Replace `\\bf` with `\\bfseries`", "kind":"quickfix"},
+            {"title":"Run `x`", "command":{"title":"Run `x`", "command":"c"}}
+        ]);
+        policy.response("textDocument/codeAction", None, &mut actions);
+        assert_eq!(actions[0]["title"], "Replace ‘\\bf’ with ‘\\bfseries’");
+        assert_eq!(actions[1]["command"]["title"], "Run ‘x’");
+        let mut published = json!({"diagnostics":[{
+            "range":{}, "message":"duplicate label `a`",
+            "relatedInformation":[{"location":{}, "message":"first `a` here"}]
+        }]});
+        policy.response("textDocument/publishDiagnostics", None, &mut published);
+        assert_eq!(
+            published["diagnostics"][0]["message"],
+            "duplicate label ‘a’"
+        );
+        assert_eq!(
+            published["diagnostics"][0]["relatedInformation"][0]["message"],
+            "first ‘a’ here"
+        );
+    }
+
+    #[test]
     fn diagnostic_markup_is_negotiated_on_every_report_and_action_route() {
         let message = "unknown field `a_b` in <entry>; see [literal](https://example.org)";
         let diagnostic =
@@ -792,7 +907,10 @@ mod tests {
                         Event::Start(Tag::Link { .. }) | Event::Html(_) | Event::InlineHtml(_)
                     )));
                 } else {
-                    assert_eq!(rendered, message);
+                    assert_eq!(
+                        rendered,
+                        "unknown field ‘a_b’ in <entry>; see [literal](https://example.org)"
+                    );
                 }
             }
         }

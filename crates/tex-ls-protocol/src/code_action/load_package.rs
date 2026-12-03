@@ -20,6 +20,21 @@ const PLAIN_PACKAGES: &[&str] = &[
     "amsmath", "amssymb", "amsfonts", "graphicx", "booktabs", "array",
 ];
 
+/// The vetted package that defines `name`, when it is the only curated package
+/// that does. Files imported for their names alone (a font package or a class
+/// that redefines a standard command) do not make the standard package
+/// ambiguous; `graphics` and `graphicx` for `\includegraphics` do.
+fn vetted_provider(name: &str) -> Option<&'static str> {
+    let mut curated = cwl()
+        .command_packages(name)
+        .iter()
+        .filter(|package| cwl().is_curated_package(package));
+    match (curated.next(), curated.next()) {
+        (Some(package), None) if PLAIN_PACKAGES.contains(package) => Some(*package),
+        _ => None,
+    }
+}
+
 struct Preamble {
     insertion: usize,
     sources: Vec<String>,
@@ -194,11 +209,10 @@ fn candidate_providers(
         let Some(name) = token.text().strip_prefix('\\') else {
             continue;
         };
-        if let [package] = cwl().command_packages(name)
-            && PLAIN_PACKAGES.contains(package)
-            && !result.contains(package)
+        if let Some(package) = vetted_provider(name)
+            && !result.contains(&package)
         {
-            result.push(*package);
+            result.push(package);
         }
     }
     result
@@ -365,10 +379,10 @@ pub fn actions(
         let Some(name) = raw.strip_prefix('\\') else {
             continue;
         };
-        let [package] = cwl().command_packages(name) else {
+        let Some(package) = vetted_provider(name) else {
             continue;
         };
-        if !PLAIN_PACKAGES.contains(package) || !offered.insert(*package) {
+        if !offered.insert(package) {
             continue;
         }
         let candidates = tex_ls_analysis::external::FileCandidates::new(

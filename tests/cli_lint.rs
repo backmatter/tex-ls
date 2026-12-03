@@ -56,6 +56,45 @@ fn json_path_serialization_failure_is_an_explicit_cli_error() {
     assert!(String::from_utf8_lossy(&output.stderr).contains("serialize"));
 }
 
+/// The Dart language specification labels its sections with `\LMLabel{key}`,
+/// a macro of its own package that ends in `\label{#1}`. Every `\ref` to such a
+/// label was reported as undefined.
+#[test]
+fn labels_defined_by_a_project_macro_are_not_reported_as_undefined() {
+    let dir = repo_dir();
+    for (path, source) in [
+        (
+            "wrapped.tex",
+            "\\documentclass{article}\n\\usepackage{house}\n\\begin{document}\n\\LMLabel{scope} See~\\ref{scope}.\n\\end{document}\n",
+        ),
+        (
+            "house.sty",
+            "\\ProvidesPackage{house}\n\\newcommand{\\LMLabel}[1]{%\n  \\vspace{1ex}\\label{#1}}\n",
+        ),
+    ] {
+        std::fs::write(dir.path().join(path), source).unwrap();
+    }
+    let undefined = |dir: &Path| {
+        let output = lint(
+            dir,
+            &["--output=json", "--select", "undefined-ref", "."],
+            None,
+        );
+        let findings: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        findings.as_array().unwrap().len()
+    };
+    assert_eq!(undefined(dir.path()), 0);
+
+    // Without such a macro a missing label is still reported.
+    let plain = repo_dir();
+    std::fs::write(
+        plain.path().join("plain.tex"),
+        "\\documentclass{article}\n\\begin{document}\nSee~\\ref{scope}.\n\\end{document}\n",
+    )
+    .unwrap();
+    assert_eq!(undefined(plain.path()), 1);
+}
+
 #[test]
 fn unknown_commands_respect_root_package_loads() {
     let dir = repo_dir();
@@ -206,7 +245,7 @@ fn stdin_file_kind_controls_unknown_command_checks() {
                 "--stdin-filepath",
                 filename,
             ],
-            Some("\\projectinternalmacro\n"),
+            Some("\\documentclass{article}\n\\projectinternalmacro\n"),
         );
         let findings: serde_json::Value =
             serde_json::from_slice(&output.stdout).expect("stdout is JSON");

@@ -999,3 +999,117 @@ fn closed_backing_requests_are_rejected_and_reopened_uri_retires_baselines() {
         .unwrap();
     assert!(reopened.get("data").is_some());
 }
+
+#[test]
+fn labels_defined_through_a_macro_are_not_reported_as_undefined() {
+    let undefined = |source: &str| -> usize {
+        let mut session = running_session();
+        open(&mut session, source);
+        session
+            .dispatch(
+                "textDocument/diagnostic",
+                json!({"textDocument":{"uri":fixture_uri!("/project/main.tex")}}),
+            )
+            .unwrap()["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|item| item["code"] == "undefined-ref")
+            .count()
+    };
+    let body = "\\begin{document}\n\\figlabel{plot} See Figure~\\ref{fig:plot} of \\pageref{LastPage}.\n\\end{document}\n";
+    assert_eq!(undefined(&format!("\\documentclass{{article}}\n{body}")), 1);
+    assert_eq!(
+        undefined(&format!(
+            "\\documentclass{{article}}\n\\newcommand{{\\figlabel}}[1]{{\\label{{fig:#1}}}}\n{body}"
+        )),
+        0
+    );
+}
+
+#[test]
+fn missing_files_and_unknown_packages_are_reported_once_the_file_list_is_known() {
+    let mut session = running_session();
+    open(
+        &mut session,
+        "\\documentclass{article}\n\\usepackage{amsmath,amsmth}\n\\usepackage{house}\n\\begin{document}\n\\input{intor}\n\\input{intro}\n\\include{chapters/one}\n\\input{glyphtounicode}\n\\end{document}\n",
+    );
+    let findings = |session: &mut Session| -> Vec<(String, String)> {
+        session
+            .dispatch(
+                "textDocument/diagnostic",
+                json!({"textDocument":{"uri":fixture_uri!("/project/main.tex")}}),
+            )
+            .unwrap()["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|item| {
+                let code = item["code"].as_str()?;
+                matches!(code, "unknown-package" | "missing-file").then(|| {
+                    (
+                        code.to_owned(),
+                        item["message"].as_str().unwrap().to_owned(),
+                    )
+                })
+            })
+            .collect()
+    };
+    let listing = |entries: serde_json::Value, complete: bool| {
+        json!({
+            "kind":{"state":"present","value":"directory"},
+            "directory":{"state":"present","value":{"entries":entries,"complete":complete}}
+        })
+    };
+    // The server does not know which files exist: it reports nothing.
+    assert_eq!(findings(&mut session), []);
+
+    // A partial listing cannot prove that a file is absent.
+    publish(
+        &mut session,
+        "files",
+        json!({"kind":"files", "locations":[
+            [fixture_path!("/project"), listing(json!({"main.tex":"file","intro.tex":"file"}), false)]
+        ]}),
+    );
+    assert_eq!(findings(&mut session), []);
+
+    // The complete project: only what is really missing is reported, and
+    // packages and inputs the TeX distribution provides are not.
+    publish(
+        &mut session,
+        "files",
+        json!({"kind":"files", "locations":[
+            [fixture_path!("/project"), listing(json!({"main.tex":"file","intro.tex":"file","house.sty":"file","chapters":"directory"}), true)],
+            [fixture_path!("/project/chapters"), listing(json!({"two.tex":"file"}), true)]
+        ]}),
+    );
+    assert_eq!(
+        findings(&mut session),
+        [
+            (
+                "unknown-package".to_owned(),
+                "Package ‘amsmth’ is not in the project and is not a TeX Live package".to_owned()
+            ),
+            (
+                "missing-file".to_owned(),
+                "Input file ‘intor’ does not exist".to_owned()
+            ),
+            (
+                "missing-file".to_owned(),
+                "Input file ‘chapters/one’ does not exist".to_owned()
+            ),
+        ]
+    );
+
+    // The files arrive: the findings go.
+    publish(
+        &mut session,
+        "files",
+        json!({"kind":"files", "locations":[
+            [fixture_path!("/project"), listing(json!({"main.tex":"file","intro.tex":"file","intor.tex":"file","house.sty":"file","amsmth.sty":"file","chapters":"directory"}), true)],
+            [fixture_path!("/project/chapters"), listing(json!({"one.tex":"file"}), true)]
+        ]}),
+    );
+    assert_eq!(findings(&mut session), []);
+}

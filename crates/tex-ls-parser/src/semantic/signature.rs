@@ -827,19 +827,10 @@ impl CwlDb {
     /// Completion provenance never participates in parse or formatter lookup.
     pub fn command_packages(&self, name: &str) -> &'static [&'static str] {
         CWL_COMMAND_PACKAGES.get(name).copied().unwrap_or({
-            // Curated signatures also cover a few providers outside the CWL
-            // vocabulary import. These names affect editor availability only.
+            // A curated signature whose provider is outside the CWL vocabulary
+            // import. The name affects editor availability only.
             match name {
-                "CharacterTable" | "DescribeEnv" | "DescribeMacro" | "DocInput"
-                | "StopEventually" | "code" => &["doc"],
-                "frontmatter" | "mainmatter" | "backmatter" => {
-                    &["class-book", "class-memoir", "class-scrbook"]
-                }
-                "captionsetup" => &["caption"],
-                "hdashline" => &["arydshln"],
                 "newabbreviation" => &["glossaries-extra"],
-                "pgfkeys" => &["pgfkeys"],
-                "text" => &["amstext"],
                 _ => &[],
             }
         })
@@ -851,6 +842,61 @@ impl CwlDb {
     /// Unconditional metadata dependencies, used only for editor name availability.
     pub fn package_includes(&self, name: &str) -> &'static [&'static str] {
         CWL_PACKAGE_INCLUDES.get(name).copied().unwrap_or(&[])
+    }
+
+    /// Vocabularies `name` may load: under a package option, or as a library
+    /// requested by a command. Their names may be available once `name` is loaded.
+    pub fn package_option_includes(&self, name: &str) -> &'static [&'static str] {
+        CWL_PACKAGE_OPTION_INCLUDES
+            .get(name)
+            .copied()
+            .unwrap_or(&[])
+    }
+
+    /// Every vocabulary available once `loaded` are: the kernel, the given
+    /// names (a class is `class-{name}`), and whatever they import, including
+    /// imports made only under an option and libraries requested by a command.
+    /// Those may be absent from a given document; a caller asking whether a name
+    /// can be defined wants them included.
+    pub fn available_packages<'a>(
+        &self,
+        loaded: impl IntoIterator<Item = &'a str>,
+    ) -> std::collections::HashSet<&'a str> {
+        let mut packages: std::collections::HashSet<&'a str> =
+            KERNEL_PACKAGES.iter().copied().chain(loaded).collect();
+        let mut pending: Vec<_> = packages.iter().copied().collect();
+        while let Some(package) = pending.pop() {
+            for &included in self
+                .package_includes(package)
+                .iter()
+                .chain(self.package_option_includes(package))
+            {
+                if packages.insert(included) {
+                    pending.push(included);
+                }
+            }
+        }
+        packages
+    }
+
+    /// Whether command `name` defines the command named by its first mandatory
+    /// argument (`\DeclarePairedDelimiter{\abs}…`, `\pgfmathsetmacro{\r}{2}`).
+    pub fn defines_first_argument(&self, name: &str) -> bool {
+        CWL_DEFINERS.contains(name)
+    }
+
+    /// Whether the commands of package `name` (a class is `class-{name}`) are part
+    /// of this tier. A name is known to be missing from a document only when every
+    /// package the document loads has its vocabulary here.
+    pub fn has_package(&self, name: &str) -> bool {
+        CWL_PACKAGES.contains(name)
+    }
+
+    /// Whether `name` is one of the packages chosen for this tier by hand, as
+    /// opposed to a file imported because one of them loads it or for its names
+    /// alone. A suggestion to load a package is made among these only.
+    pub fn is_curated_package(&self, name: &str) -> bool {
+        CWL_CURATED_PACKAGES.contains(name)
     }
 
     /// The signature of command `name` (without the leading `\`), if in the tier.
@@ -887,6 +933,24 @@ impl CwlDb {
     pub fn environment_sigs(&self) -> impl Iterator<Item = &'static EnvironmentSig> {
         CWL_ENVIRONMENTS.values()
     }
+}
+
+/// The CWL vocabularies every LaTeX document has: TeX primitives, the LaTeX
+/// kernel with the standard article class, and kernel commands kept for
+/// compatibility with plain TeX and LaTeX 2.09.
+pub const KERNEL_PACKAGES: &[&str] = &["tex", "latex-document", "latex-dev", "latex-l2tabu"];
+
+/// The [`CwlDb`] name of a loaded class or package file: `class-{stem}` for a
+/// `.cls`, the stem otherwise.
+pub fn package_key(path: &std::path::Path) -> Option<String> {
+    let stem = path.file_stem()?.to_str()?;
+    Some(
+        if path.extension().is_some_and(|extension| extension == "cls") {
+            format!("class-{stem}")
+        } else {
+            stem.to_owned()
+        },
+    )
 }
 
 static CWL: CwlDb = CwlDb;
@@ -1147,6 +1211,14 @@ struct RawDb {
     _environment_packages: Option<serde::de::IgnoredAny>,
     #[serde(default, rename = "packageIncludes")]
     _package_includes: Option<serde::de::IgnoredAny>,
+    #[serde(default, rename = "packageOptionIncludes")]
+    _package_option_includes: Option<serde::de::IgnoredAny>,
+    #[serde(default, rename = "packages")]
+    _packages: Option<serde::de::IgnoredAny>,
+    #[serde(default, rename = "curatedPackages")]
+    _curated_packages: Option<serde::de::IgnoredAny>,
+    #[serde(default, rename = "definers")]
+    _definers: Option<serde::de::IgnoredAny>,
     /// An optional top-level provenance header (the generated `cwl_signatures.json`
     /// carries one); accepted and discarded so `deny_unknown_fields` still rejects
     /// genuine typos elsewhere.

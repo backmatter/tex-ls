@@ -320,6 +320,7 @@ fn raw_definition_sites(
         }
         if extra.is_empty() {
             sites.extend(ordinary_definition_site(&command));
+            sites.extend(loop_variable_sites(&command));
         } else {
             sites.extend(extra.into_iter().map(|declaration| declaration.site));
         }
@@ -375,12 +376,45 @@ fn ordinary_definition_site(command: &SyntaxNode) -> Option<DefSite> {
             Some(DefKind::Command | DefKind::XparseCommand | DefKind::Def)
         ) || matches!(name.as_str(), "let" | "futurelet")
             || crate::parser::reader_facts::literal_definition_name_slots(&name) > 0
+            || super::signature::cwl().defines_first_argument(&name)
         {
             literal_command_def_site(command)
         } else {
             None
         }
     })
+}
+
+/// The variables a pgffor loop binds: every control word between `\foreach` and
+/// its `in` (`\foreach \x/\y [count=\i] in {…}`). They are defined for the loop
+/// body, which is all a name check or a jump to the definition needs.
+fn loop_variable_sites(command: &SyntaxNode) -> Vec<DefSite> {
+    if command_name(command).as_deref() != Some("foreach") {
+        return Vec::new();
+    }
+    let mut sites = Vec::new();
+    let Some(head) = command.first_token() else {
+        return sites;
+    };
+    let mut token = head.next_token();
+    // The header is short; the bound keeps a stray `\foreach` from scanning on.
+    for _ in 0..64 {
+        let Some(current) = token else { break };
+        if current.kind() == SyntaxKind::WORD && current.text() == "in" {
+            return sites;
+        }
+        if current.kind() == SyntaxKind::CONTROL_WORD {
+            sites.push(DefSite {
+                name: current.text().trim_start_matches('\\').into(),
+                kind: DefSiteKind::Command,
+                name_range: current.text_range(),
+                range: TextRange::new(command.text_range().start(), current.text_range().end()),
+            });
+        }
+        token = current.next_token();
+    }
+    // No `in` followed: this is not a loop header.
+    Vec::new()
 }
 
 /// Documentation margins and guards do not occupy a TeX definition operand.

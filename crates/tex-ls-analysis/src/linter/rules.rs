@@ -36,6 +36,7 @@ pub mod invalid_macrocode_frame;
 pub mod label_before_caption;
 pub mod makeat_macro;
 pub mod math_operator_name;
+pub mod missing_file;
 pub mod missing_nonbreaking_space;
 pub mod missing_provides;
 pub mod missing_required_argument;
@@ -113,6 +114,9 @@ pub struct RuleContext<'a> {
     /// statically-declared options), or `None` when there is no project view.
     /// Gates `unknown-option`, the load-graph analog of `resolution`.
     pub packages: Option<&'a ResolvedPackageOptions>,
+    /// File arguments the host's observations prove missing. Empty when there
+    /// is no project view or the host has not said which files exist.
+    pub(crate) missing_files: Vec<missing_file::MissingReference>,
     /// Effective text/math/unknown mode, computed once for all mode-sensitive
     /// rules, on the first request for a mode.
     mode_index: OnceLock<ModeIndex>,
@@ -167,6 +171,7 @@ impl<'a> RuleContext<'a> {
             resolution,
             citations,
             packages,
+            missing_files: Vec::new(),
             mode_index: OnceLock::new(),
             conditionals: OnceLock::new(),
             expl3_regions: OnceLock::new(),
@@ -178,6 +183,14 @@ impl<'a> RuleContext<'a> {
             file_roles: OnceLock::new(),
             suppressions: crate::directives::Suppressions::build(root),
         }
+    }
+
+    pub(crate) fn with_missing_files(
+        mut self,
+        missing: Vec<missing_file::MissingReference>,
+    ) -> Self {
+        self.missing_files = missing;
+        self
     }
 
     pub(crate) fn with_source_facts(
@@ -883,6 +896,8 @@ pub fn all_rules() -> Vec<Box<dyn Rule>> {
         Box::new(UnreferencedLabel),
         Box::new(VerbatimTrailingText),
         Box::new(DuplicatePackage),
+        Box::new(missing_file::UnknownPackage),
+        Box::new(missing_file::MissingFile),
         Box::new(MissingProvides),
         Box::new(UnknownOption),
         Box::new(RedundantScriptBraces),
@@ -975,6 +990,8 @@ pub const ALL_RULE_IDS: &[&str] = &[
     "unreferenced-label",
     "verbatim-trailing-text",
     "duplicate-package",
+    "unknown-package",
+    "missing-file",
     "missing-provides",
     "unknown-option",
     "redundant-script-braces",

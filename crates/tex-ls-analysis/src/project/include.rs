@@ -168,6 +168,19 @@ fn include_edge(command: &SyntaxNode, base_dir: Option<&Path>) -> Option<Include
     // docs), so it is dispatched before the name-only table.
     let kind = match name.as_str() {
         "documentclass" => return subfiles_parent_edge(command, base_dir),
+        // xr reads another document's labels from its `.aux`, under a prefix
+        // only TeX applies. The labels this document may reference are then
+        // more than its sources define: the same open namespace as an include
+        // we cannot follow.
+        "externaldocument" | "externalcitedocument" | "zexternaldocument" => {
+            return Some(IncludeEdge {
+                literal: None,
+                build_participation: Some(true),
+                kind: IncludeKind::Input,
+                target: IncludeTarget::Dynamic,
+                range: command.text_range(),
+            });
+        }
         _ => include_kind(&name)?,
     };
     let target = include_target(command, kind, base_dir);
@@ -621,6 +634,19 @@ mod tests {
             e[0].target,
             IncludeTarget::Path(PathBuf::from("../main.tex"))
         );
+    }
+
+    #[test]
+    fn an_external_document_opens_the_label_namespace() {
+        for source in [
+            "\\externaldocument{other}\n",
+            "\\externaldocument[A-]{other}\n",
+            "\\zexternaldocument*{other}\n",
+        ] {
+            let e = edges(source, None);
+            assert_eq!(e.len(), 1, "{source}");
+            assert_eq!(e[0].target, IncludeTarget::Dynamic, "{source}");
+        }
     }
 
     #[test]

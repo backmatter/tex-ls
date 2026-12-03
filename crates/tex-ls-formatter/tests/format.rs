@@ -786,6 +786,29 @@ fn format_invariants_units() {
     }
 }
 
+/// A scoping `{` still open at `\end{document}` (the Dart language
+/// specification ends this way): the group stops at its last content, so no
+/// layout can keep adding space before the `\end`.
+#[test]
+fn a_group_left_open_at_the_end_of_the_document_formats_stably() {
+    for case in [
+        "\\begin{document}\nIntro.\n\n{ \\def\\x{y}\ntext \\x\n\\end{document}\n",
+        "\\begin{document}\nIntro.\n\n{ % scope\n\nA\n\nB\n\n\\printindex\n\\end{document}\n",
+        // Kept verbatim because an environment is glued to its neighbour.
+        "\\begin{document}\nIntro.\n\n{ % scope\n\n\\vspace{1ex}\\begin{center}\nx\n\\end{center}\n\n\\printindex\n\\end{document}\n",
+    ] {
+        assert!(parse(case).errors.is_empty(), "{case:?}");
+        assert_format_invariants(case);
+        assert_format_invariants_with_style(
+            case,
+            FormatStyle {
+                wrap: WrapMode::Preserve,
+                ..FormatStyle::default()
+            },
+        );
+    }
+}
+
 /// In-region `BracketPolicy` audit pins beyond the
 /// `expl_bracket_attachment` fixture: the abutting-sensitive gates. Inside an
 /// expl3 region `\begin`/`\end` are plain commands (the issue-#60 carve-out),

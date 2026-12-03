@@ -11,10 +11,15 @@ What it extracts, limited to static metadata:
 
 * command/environment **names**, and
 * **argument shapes**: each top-level ``{…}`` → ``"req"``, ``[…]`` → ``"opt"``, and
-* provider names and unconditional ``#include`` dependencies for editor name checks.
+* provider names and ``#include`` dependencies for editor name checks.
 
-Dependency metadata does not change parser or formatter signatures. Dependency-only
-files connect the allowlisted vocabularies without importing additional commands.
+A package that loads another package provides that package's commands too, so the
+vocabulary of every unconditional ``#include`` reached from the allowlist is
+imported with it (``amsmath`` brings ``amsbsy``'s ``\\boldsymbol``). Imports guarded
+by ``#ifOption`` and libraries loaded by a command (``\\usetikzlibrary``) are
+recorded separately: they may be available, and are imported only when their file
+is already part of the vocabulary. ``DEPENDENCY_ONLY`` files connect vocabularies
+without contributing names.
 
 Every behavior flag (``prose``/``collapse``/``inline``/``verbatim``/``verbatimBody``/
 ``sectioning``/``math``/``align``/…) is left at its default. CWL's classification
@@ -59,8 +64,9 @@ TEXSTUDIO_REF = "dd992ba761e8f8861f09eda5f254ce538b21b423"
 # 117k commands (~560 KB gzipped, mostly obscure single-package symbols); a focused
 # subset of widely-used packages keeps the embedded data and completion noise small
 # while covering the long tail that actually shows up in documents. Expand freely —
-# add a basename here and `python3 scripts/gen_cwl_signatures.py --write`. (Document *classes* are a separate axis,
-# intentionally omitted for now: they pull in large, document-specific command sets.)
+# add a basename here and `python3 scripts/gen_cwl_signatures.py --write`.
+# Where two packages disagree about a command's arguments, these win over
+# EXTENDED and over the packages reached only through `#include`.
 ALLOWLIST = frozenset(
     # base / core LaTeX
     "tex latex-document latex-dev standardsectioning textcomp latexsym"
@@ -105,6 +111,76 @@ ALLOWLIST = frozenset(
     " pdfpages standalone import subfiles"
     # common content helpers
     " lipsum blindtext mhchem chemfig datetime2 hyphenat enumerate".split()
+)
+
+# Further vocabularies: document classes and less central packages. A document
+# that loads a package or class outside the vocabulary gets no unknown-command
+# findings, so the common ones are worth listing even when small. They add names;
+# they never change the arguments of a name an ALLOWLIST package defines.
+EXTENDED = frozenset(
+    # kernel commands kept for compatibility (\centerline, \bf, …)
+    "latex-l2tabu"
+    # document classes (the standard article class is latex-document itself)
+    " class-book class-report class-letter class-slides class-proc class-standalone"
+    " class-extarticle class-extreport class-extbook class-memoir"
+    " class-scrartcl class-scrreprt class-scrbook class-scrlttr2"
+    " class-amsart class-amsbook class-amsproc class-IEEEtran class-acmart"
+    " class-elsarticle class-revtex4-2 class-llncs class-exam class-moderncv"
+    " class-tufte-book class-tufte-handout"
+    # further math
+    " amscd amsxtra mathrsfs upgreek bbm dsfont bbold stmaryrd braket tensor mathdots empheq"
+    " thmtools ntheorem cases extarrows esvect slashed accents mleftright nicematrix"
+    " units gensymb eurosym xfrac"
+    # further tables, floats and layout
+    " tabu tabulary tabularray threeparttable ltablex xltabular hhline diagbox bigstrut"
+    " bigdelim subfigure floatrow sidecap capt-of placeins afterpage changepage"
+    " fullpage ragged2e paracol needspace flushend balance stfloats cuted lscape"
+    " pdflscape typearea scrextend scrlayer-scrpage layout showframe sectsty titling"
+    " abstract authblk tocbibind chngcntr footmisc footnote footnotehyper"
+    " tablefootnote endnotes sidenotes marginnote lineno epigraph verse quoting"
+    " hanging lettrine fancybox moreverb alltt comment listingsutf8 varwidth"
+    # further references, bibliography and language
+    " xr xr-hyper backref bookmark xurl fancyref hypcap zref bibentry chapterbib"
+    " multibib apacite polyglossia xeCJK ctex CJK CJKutf8 acro index"
+    # further graphics
+    " tikz-cd circuitikz quantikz forest pgfgantt pgfplotstable pgffor xy svg overpic"
+    " pict2e picture graphbox textpos eso-pic everypage background draftwatermark"
+    " transparent contour epstopdf qrcode animate attachfile embedfile media9"
+    # fonts and symbols
+    " lmodern mathptmx mathpazo helvet newtxtext newtxmath newpxtext newpxmath txfonts"
+    " pxfonts fourier eulervm libertine sourcesanspro sourcecodepro inconsolata zi4"
+    " bera beramono tgtermes tgpagella tgheros pifont marvosym wasysym"
+    # further programming utilities
+    " iftex ifxetex ifluatex xkeyval kvoptions xifthen xargs xpatch"
+    " letltxmacro suffix catchfile shellesc currfile doc relsize seqsplit arydshln"
+    " fmtcount numprint isodate totcount csvsimple datatool chemformula bussproofs"
+    " tipa kantlipsum mwe soulutf8 tagpdf".split()
+)
+
+# Vocabularies reached through `#include` whose names belong to the code layer
+# rather than to documents. They connect packages without contributing names.
+DEPENDENCY_ONLY = frozenset({"expl3-commands"})
+
+# Loaders whose libraries arrive through a command (`\usetikzlibrary{…}`) instead
+# of a package load. Library vocabularies count as optional imports of the loader.
+LIBRARY_PREFIXES = {
+    "tikz": "tikzlibrary",
+    "pgfplots": "pgfplotslibrary",
+    "tcolorbox": "tcolorboxlibrary",
+}
+
+# Packages whose users create commands from a name (`\SetKwInOut{Input}{…}`
+# makes `\Input`). Their own names are imported, but a document that loads one
+# is not judged: the names it creates are not modelled.
+OPEN_VOCABULARY = frozenset({"algorithm2e"})
+
+# Classes and packages without a CWL file that add no document commands to the
+# kernel vocabulary: the standard classes covered by latex-document.cwl, PSNFSS
+# font selection, and packages that only change existing behaviour.
+KERNEL_VOCABULARY = frozenset(
+    "class-article class-minimal times palatino courier charter bookman newcent"
+    " avant chancery utopia indentfirst lastpage anyfontsize flafter fixltx2e"
+    " a4wide".split()
 )
 
 
@@ -279,8 +355,7 @@ def _reconcile(variants: list[list]) -> list:
     return min(variants, key=key)
 
 
-def package_includes(text: str) -> list[str]:
-    """Read unconditional package dependencies, excluding option-only imports."""
+def _includes(text: str, optional: bool) -> list[str]:
     includes = set()
     conditional_depth = 0
     for line in text.splitlines():
@@ -289,28 +364,68 @@ def package_includes(text: str) -> list[str]:
             conditional_depth += 1
         elif line == "#endif":
             conditional_depth = max(0, conditional_depth - 1)
-        elif conditional_depth == 0 and line.startswith("#include:"):
+        elif (conditional_depth > 0) == optional and line.startswith("#include:"):
             name = line.removeprefix("#include:").strip()
             if re.fullmatch(r"[A-Za-z0-9_.-]+", name):
                 includes.add(name)
     return sorted(includes)
 
 
+_DEFINER = re.compile(r"\\([A-Za-z@]+)\*?(?:\[[^\]]*\])*\{([^}]*)\}[^#]*#([^#]*)$")
+
+
+def defined_by(line: str) -> str | None:
+    """The command of a CWL line that defines the command named by its first
+    mandatory argument: the line carries the definition flag ``d`` and that
+    argument is a command placeholder (``\\newcommand{cmd}{def}#d``)."""
+    m = _DEFINER.match(line)
+    if m is None or "d" not in m.group(3) or "S" in m.group(3):
+        return None
+    first = m.group(2)
+    return m.group(1) if first in ("cmd", "command") or first.endswith("%cmd") else None
+
+
+def package_includes(text: str) -> list[str]:
+    """Read unconditional package dependencies, excluding option-only imports."""
+    return _includes(text, optional=False)
+
+
+def optional_includes(text: str) -> list[str]:
+    """Read the imports a package performs only under some option."""
+    return _includes(text, optional=True)
+
+
+def library_files(stem: str, stems) -> list[str]:
+    """The library vocabularies among ``stems`` that ``stem`` loads by command."""
+    prefix = LIBRARY_PREFIXES.get(stem)
+    return sorted(name for name in stems if prefix and name.startswith(prefix))
+
+
 def build_db(files: dict[str, str], report: dict[str, set[str]] | None = None,
-             signature_packages: frozenset[str] | None = None) -> OrderedDict:
+             signature_packages: frozenset[str] | None = None,
+             primary: frozenset[str] | None = None) -> OrderedDict:
     """Parse every CWL file's text into the signature-DB JSON shape. ``report``, if
-    given, collects ``flags -> {names}`` for observed classifications."""
+    given, collects ``flags -> {names}`` for observed classifications. Names come
+    from ``signature_packages`` (default: every file); the argument shapes of the
+    ``primary`` files (default: every file) win over those of the others."""
     commands: dict[str, list[list[str]]] = defaultdict(list)
     environments: dict[str, list[list[str]]] = defaultdict(list)
+    secondary_commands: dict[str, list[list[str]]] = defaultdict(list)
+    secondary_environments: dict[str, list[list[str]]] = defaultdict(list)
     command_packages: dict[str, set[str]] = defaultdict(set)
     environment_packages: dict[str, set[str]] = defaultdict(set)
 
+    texts = {Path(filename).stem: text for filename, text in files.items()}
+    stems = set(texts)
+    definers: set[str] = set()
     for filename, text in files.items():
         if signature_packages is not None and Path(filename).stem not in signature_packages:
             continue
         in_keyvals = False
         for raw in text.splitlines():
             stripped = raw.lstrip()
+            if definer := defined_by(stripped):
+                definers.add(definer)
             if stripped.startswith("#keyvals:"):
                 in_keyvals = True
                 continue
@@ -326,7 +441,10 @@ def build_db(files: dict[str, str], report: dict[str, set[str]] | None = None,
                 continue  # #S: hidden from completer — drop entirely
             if report is not None and entry.flags:
                 report.setdefault(entry.flags, set()).add(entry.name)
-            bucket = commands if entry.kind == "command" else environments
+            if primary is None or Path(filename).stem in primary:
+                bucket = commands if entry.kind == "command" else environments
+            else:
+                bucket = secondary_commands if entry.kind == "command" else secondary_environments
             bucket[entry.name].append(entry.args)
             provenance = command_packages if entry.kind == "command" else environment_packages
             provenance[entry.name].add(Path(filename).stem)
@@ -338,10 +456,10 @@ def build_db(files: dict[str, str], report: dict[str, set[str]] | None = None,
         commands["ifpdf"].append([])
         command_packages["ifpdf"].update(("ifpdf", "iftex"))
 
-    def emit(bucket: dict[str, list[list[str]]]) -> OrderedDict:
+    def emit(bucket: dict[str, list[list[str]]], secondary: dict[str, list[list[str]]]) -> OrderedDict:
         out: OrderedDict = OrderedDict()
-        for name in sorted(bucket):
-            args = _reconcile(bucket[name])
+        for name in sorted(bucket.keys() | secondary.keys()):
+            args = _reconcile(bucket.get(name) or secondary[name])
             out[name] = {"args": args} if args else {}
         return out
 
@@ -351,18 +469,24 @@ def build_db(files: dict[str, str], report: dict[str, set[str]] | None = None,
                 "_comment",
                 "GENERATED by scripts/gen_cwl_signatures.py — do not edit by hand. "
                 "Mechanical facts (command/environment names, argument arity, providers and dependencies) "
-                "extracted from a curated package subset of the TeXstudio CWL corpus, "
+                "extracted from a curated package subset of the TeXstudio CWL corpus and the packages it loads, "
                 "plus the source-verified ifpdf compatibility conditional, "
                 f"at {TEXSTUDIO_REF}; no CWL source text is reproduced. Lower-precision "
                 "tier consulted under the hand-curated data/signatures.json. Run "
                 "`python3 scripts/gen_cwl_signatures.py --write` to regenerate (edit ALLOWLIST in the script to widen).",
             ),
-            ("commands", emit(commands)),
-            ("environments", emit(environments)),
+            ("commands", emit(commands, secondary_commands)),
+            ("environments", emit(environments, secondary_environments)),
             ("commandPackages", {name: sorted(command_packages[name]) for name in sorted(command_packages)}),
             ("environmentPackages", {name: sorted(environment_packages[name]) for name in sorted(environment_packages)}),
             ("packageIncludes", {Path(name).stem: includes for name, text in sorted(files.items())
                                  if (includes := package_includes(text))}),
+            ("packageOptionIncludes", {stem: includes for stem in sorted(stems) if (includes := sorted(
+                {name for name in optional_includes(texts[stem]) if name in stems}
+                | set(library_files(stem, stems))))}),
+            ("packages", sorted((stems | KERNEL_VOCABULARY) - OPEN_VOCABULARY)),
+            ("curatedPackages", sorted(stem for stem in stems if primary is None or stem in primary)),
+            ("definers", sorted(definers)),
         ]
     )
 
@@ -378,7 +502,7 @@ def _read_cwl_dir(directory: Path) -> dict[str, str]:
     """Read the allowlisted ``*.cwl`` files from ``directory``. Warns about any
     allowlisted basename that is absent (an upstream rename or a typo here)."""
     out: dict[str, str] = {}
-    for stem in sorted(ALLOWLIST):
+    for stem in sorted(ALLOWLIST | EXTENDED):
         f = directory / f"{stem}.cwl"
         if f.is_file():
             out[f.name] = f.read_text(encoding="utf-8", errors="replace")
@@ -386,8 +510,13 @@ def _read_cwl_dir(directory: Path) -> dict[str, str]:
             print(f"warning: allowlisted {stem}.cwl not found in corpus", file=sys.stderr)
     if not out:
         sys.exit(f"error: none of the {len(ALLOWLIST)} allowlisted .cwl files under {directory}")
-    # Dependencies may connect an allowlisted class to an allowlisted package
-    # through files whose command vocabulary we do not import.
+    # A loader's libraries are optional imports; read them before following
+    # dependencies so that their own imports are part of the vocabulary.
+    for stem, prefix in LIBRARY_PREFIXES.items():
+        if f"{stem}.cwl" in out:
+            for f in sorted(directory.glob(f"{prefix}*.cwl")):
+                out[f.name] = f.read_text(encoding="utf-8", errors="replace")
+    # Whatever a listed package loads unconditionally is loaded with it.
     pending = list(out.values())
     while pending:
         for stem in package_includes(pending.pop()):
@@ -397,6 +526,11 @@ def _read_cwl_dir(directory: Path) -> dict[str, str]:
                 out[path.name] = text
                 pending.append(text)
     return out
+
+
+def vocabulary_packages(files: dict[str, str]) -> frozenset[str]:
+    """The files whose names are imported: everything read except code-layer lists."""
+    return frozenset(Path(name).stem for name in files) - DEPENDENCY_ONLY
 
 
 def fetch_corpus(source: str | None, ref: str) -> dict[str, str]:
@@ -474,6 +608,36 @@ def _selftest() -> int:
                     signature_packages=frozenset({"a"}))
     eq(deps["packageIncludes"], {"a": ["b"], "b": ["c"]}, "dependency-only files retain imports")
     eq(list(deps["commands"]), ["aaa"], "dependency-only files do not add signatures")
+    eq(optional_includes("#include:base\n#ifOption:table\n#include:colortbl\n#endif\n"),
+       ["colortbl"], "option imports are read separately")
+    opts = build_db({"xcolor.cwl": "#ifOption:table\n#include:colortbl\n#include:absent\n#endif\n",
+                     "colortbl.cwl": "\\rowcolor{c}\n", "tikz.cwl": "\\draw\n",
+                     "tikzlibraryspy.cwl": "\\spy\n"})
+    eq(opts["packageOptionIncludes"], {"tikz": ["tikzlibraryspy"], "xcolor": ["colortbl"]},
+       "option imports keep known vocabularies and command-loaded libraries")
+    eq("xcolor" in opts["packages"] and "class-article" in opts["packages"], True,
+       "known packages include kernel-only vocabularies")
+    eq(vocabulary_packages({"a.cwl": "", "expl3-commands.cwl": ""}), frozenset({"a"}),
+       "code-layer lists stay dependency-only")
+    eq(defined_by("\\DeclarePairedDelimiter{cmd}{left%formula}{right%formula}#nd"),
+       "DeclarePairedDelimiter", "a flagged command placeholder defines")
+    eq(defined_by("\\newfontfamily{command}[features%keyvals]{font}#*d"), "newfontfamily",
+       "trailing arguments do not matter")
+    eq(defined_by("\\pgfmathsetmacro{macro%cmd}{expression}#*d"), "pgfmathsetmacro", "typed placeholder")
+    eq(defined_by("\\renewcommand{cmd}{def}"), None, "an unflagged line defines nothing new")
+    eq(defined_by("\\StrLen{string}[cmd]#d"), None, "only the first mandatory argument counts")
+    eq(build_db({"a.cwl": "\\mkcmd{cmd}{x}#d\n\\use{cmd}\n"})["definers"], ["mkcmd"],
+       "definers are collected")
+    eq(build_db({"main.cwl": "\\a{x}\n", "extra.cwl": "\\b{x}\n"},
+                primary=frozenset({"main"}))["curatedPackages"], ["main"],
+       "only the primary files are the curated packages")
+    eq("algorithm2e" in build_db({"algorithm2e.cwl": "\\SetKw{csname}{x}\n"})["packages"], False,
+       "open vocabularies are not judged")
+    tiers = build_db({"main.cwl": "\\cmd{a}{b}\n", "extra.cwl": "\\cmd\n\\other{a}\n"},
+                     primary=frozenset({"main"}))
+    eq(tiers["commands"], {"cmd": {"args": ["req", "req"]}, "other": {"args": ["req"]}},
+       "primary argument shapes win; other files add names")
+    eq(tiers["commandPackages"]["cmd"], ["extra", "main"], "every provider is recorded")
     ifpdf = build_db({"ifpdf.cwl": "#include:iftex\n"})
     eq(ifpdf["commands"]["ifpdf"], {}, "ifpdf conditional has no arguments")
     eq(ifpdf["commandPackages"]["ifpdf"], ["ifpdf", "iftex"], "ifpdf provider")
@@ -501,7 +665,7 @@ def main() -> int:
 
     report: dict[str, set[str]] | None = {} if args.report else None
     files = fetch_corpus(args.source, args.ref)
-    db = build_db(files, report, ALLOWLIST)
+    db = build_db(files, report, vocabulary_packages(files), ALLOWLIST)
     n_cmd, n_env = len(db["commands"]), len(db["environments"])
 
     if report is not None:

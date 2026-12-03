@@ -6,9 +6,8 @@ defaults.
 
 ```toml
 [format]
-line-width = 80
 indent-width = 2
-wrap = "reflow"
+wrap = "preserve"
 
 [lint]
 ignore = ["missing-nonbreaking-space"]
@@ -96,7 +95,8 @@ extend-exclude = ["build/"]
 ### `line-width`
 
 The maximum line width before wrapping. Accepts integers from 1 to 1000; defaults
-to `80`. The CLI flag is `--line-width`.
+to `80`. The CLI flag is `--line-width`. Setting it, in the file or with the flag,
+also fills paragraphs to that width unless [`wrap`](#wrap) says otherwise.
 
 ### `indent-width`
 
@@ -117,15 +117,18 @@ Labels and Beamer overlays do not change the hanging indent.
 
 ### `wrap`
 
-Controls paragraph line breaks. Defaults to `"reflow"` for every file type.
+Controls paragraph line breaks. Defaults to `"preserve"` for every file type, so
+formatting a document for the first time does not rewrap its prose. Once
+[`line-width`](#line-width) is configured the default is `"reflow"`. The CLI flag
+is `--wrap`.
 
 | Value | Behavior |
 | --- | --- |
+| `preserve` | Retain authored line breaks |
 | `reflow` | Fill lines up to `line-width` |
 | `stable` | Prefer authored breaks while fitting the configured width |
 | `sentence` | Put each sentence on its own line, ignoring width |
 | `semantic` | Break at sentences and retain authored line breaks |
-| `preserve` | Retain authored line breaks |
 
 Sentence boundaries use punctuation and a language-specific abbreviation list.
 Configure them with [`lang`](#lang) and

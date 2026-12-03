@@ -122,7 +122,7 @@ warning: deprecated-command
 
 ## `missing-nonbreaking-space`
 
-Report a space or single newline before a bare-number reference or bracketed citation, such as `Figure \ref{x}` or `see \cite{a}`. A tie keeps the reference with its preceding word. Self-describing references such as `\autoref` and textual citations such as `\textcite` are excluded. A same-line space has an unsafe fix to `~` because line breaking changes. A newline receives no fix; blank lines are not reported.
+Report a space between a word and a bare-number reference or bracketed citation, such as `Figure \ref{x}` or `see \cite{a}`. A tie keeps the reference with its preceding word. A reference at the start of a line, or after punctuation such as `(` or `,`, is not reported. Self-describing references such as `\autoref` and textual citations such as `\textcite` are excluded. The fix to `~` is unsafe because line breaking changes.
 
 This rule is **enabled by default**.
 
@@ -133,7 +133,7 @@ see Figure \ref{fig:plot}
 ```
 
 ```text
-warning: missing-nonbreaking-space
+help: missing-nonbreaking-space
  --> example.tex:1:11
   |
 1 | see Figure \ref{fig:plot}
@@ -204,23 +204,26 @@ $x_2$
 
 ## `unknown-command`
 
-Report document commands absent from core or loaded-package metadata and scanned definitions. This is a static check, not proof that TeX will reject the command. Package source files, definition bodies, and carried code are skipped. Commands created dynamically by packages may require a `tex-ls skip unknown-command` comment. A unique close spelling gets a suggestion; no automatic fix is offered.
+Report document commands absent from core or loaded-package metadata and scanned definitions. This is a static check, not proof that TeX will reject the command. It reports only when the whole document is known: the file belongs to one document with a `\documentclass`, every included file was read, and each loaded class and package is either part of the bundled command metadata or a project file. A fragment without its document, or a document that loads a package with unknown commands, gets no findings. Package source files, definition bodies, and carried code are skipped. Commands created dynamically by project packages may require a `tex-ls skip unknown-command` comment. A unique close spelling gets a suggestion; no automatic fix is offered.
 
 This rule is **enabled by default**.
 
 A misspelled list item:
 
 ```tex
+\documentclass{article}
+\begin{document}
 \begin{itemize}
 \tem First
 \end{itemize}
+\end{document}
 ```
 
 ```text
 warning: unknown-command
- --> example.tex:2:1
+ --> example.tex:4:1
   |
-2 | \tem First
+4 | \tem First
   | ^^^^ Unknown command `\tem`; did you mean `\item`?
 ```
 
@@ -443,7 +446,7 @@ warning: straight-quotes
  --> example.tex:1:9
   |
 1 | He said "hello world" to me.
-  |         ^^^^^^^^^^^^^ straight double quotes; use `` `` `` (opening) and `''` (closing)
+  |         ^^^^^^^^^^^^^ straight double quotes; use two backticks (opening) and two apostrophes (closing)
 ```
 
 An opening quote after a parenthesis:
@@ -457,7 +460,7 @@ warning: straight-quotes
  --> example.tex:1:2
   |
 1 | ("quoted")
-  |  ^^^^^^^^ straight double quotes; use `` `` `` (opening) and `''` (closing)
+  |  ^^^^^^^^ straight double quotes; use two backticks (opening) and two apostrophes (closing)
 ```
 
 ## `swallowed-space`
@@ -698,7 +701,7 @@ warning: missing-required-argument
 
 ## `undefined-ref`
 
-Report references to labels absent from the document. The rule requires a rooted project with every include resolved to an analyzed file. It is inactive for stdin or without cross-file label resolution. No automatic fix is offered.
+Report references to labels absent from the document. The rule requires a rooted project with every include resolved to an analyzed file, and labels that are written out: a macro that passes its argument on to `\label` defines labels the rule cannot list, so nothing is reported for such a document. It is inactive for stdin or without cross-file label resolution. No automatic fix is offered.
 
 This rule is **enabled by default**.
 
@@ -738,7 +741,7 @@ warning: undefined-citation
 
 ## `unreferenced-label`
 
-Report labels with no reference in the document. The rule requires a rooted project with every include resolved to an analyzed file. It is inactive for stdin or without cross-file label resolution. No fix is offered because the author may want to add a reference or remove the label.
+Report labels with no reference in the document. The rule requires a rooted project with every include resolved to an analyzed file, and references that are written out: a macro that passes its argument on to `\ref` may reference any label. It is inactive for stdin or without cross-file label resolution. No fix is offered because the author may want to add a reference or remove the label.
 
 This rule is **enabled by default**.
 
@@ -797,6 +800,50 @@ warning: duplicate-package
   |
 2 | \usepackage{amsmath}
   | ^^^^^^^^^^^^^^^^^^^^ package `amsmath` is loaded more than once
+```
+
+## `unknown-package`
+
+Report a `\usepackage`, `\RequirePackage`, `\documentclass`, or `\LoadClass` whose package or class is neither a file of the project nor a name the TeX installation or TeX Live provides. The rule needs to know which files the project contains: the language server reports it once the editor has supplied a complete listing of the directories TeX would search, and stays silent otherwise. Loads inside `\IfFileExists` or a conditional branch are not checked.
+
+This rule is **enabled by default**.
+
+A misspelled package name:
+
+```tex
+\documentclass{article}
+\usepackage{amsmth}
+```
+
+```text
+warning: unknown-package
+ --> example.tex:2:13
+  |
+2 | \usepackage{amsmth}
+  |             ^^^^^^ Package `amsmth` is not in the project and is not a TeX Live package
+```
+
+## `missing-file`
+
+Report an `\input`, `\include`, `\subfile`, or `\import` whose `.tex` file does not exist. The rule needs to know which files the project contains: the language server reports it once the editor has supplied a complete listing of the directories TeX would search, and stays silent otherwise. Files with another extension are not checked, since the build often writes them itself; neither are `\InputIfFileExists`, loads inside `\IfFileExists` or a conditional branch, and documents that change `\input@path`.
+
+This rule is **enabled by default**.
+
+A chapter that was never written:
+
+```tex
+\documentclass{book}
+\begin{document}
+\include{chapters/results}
+\end{document}
+```
+
+```text
+warning: missing-file
+ --> example.tex:3:10
+  |
+3 | \include{chapters/results}
+  |          ^^^^^^^^^^^^^^^^ Input file `chapters/results` does not exist
 ```
 
 ## `missing-provides`

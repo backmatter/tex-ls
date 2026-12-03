@@ -128,6 +128,18 @@ fn collect_key_command(
         };
         recognized = true;
         let Some((inner_range, inner)) = nth_group_inner(command, index) else {
+            // The key is computed (`\label{#1}` in a macro body): keep it as
+            // written, so a checker knows that not every key can be listed.
+            let patterns = match kind {
+                ArgumentRole::Label => &mut model.label_patterns,
+                ArgumentRole::Reference(_) => &mut model.ref_patterns,
+                _ => continue,
+            };
+            if let Some(group) = nth_group(command, index) {
+                let text = group.text().to_string();
+                let key = text.strip_prefix('{').unwrap_or(&text);
+                patterns.push(SmolStr::new(key.strip_suffix('}').unwrap_or(key).trim()));
+            }
             continue;
         };
         if matches!(kind, ArgumentRole::Citation(CiteCommand::Nocite))
@@ -602,6 +614,19 @@ mod tests {
              \\end{lstlisting}\n",
         );
         assert!(model.labels().is_empty());
+    }
+
+    #[test]
+    fn computed_keys_are_kept_as_patterns() {
+        let model = model(
+            "\\newcommand{\\figlabel}[1]{\\label{fig:#1}}\n\
+             \\newcommand{\\figref}[1]{Figure~\\ref{fig:#1}}\n\
+             \\label{sec:\\jobname}\\label{plain}\\ref{plain}\n",
+        );
+        assert_eq!(model.label_patterns(), ["fig:#1", "sec:\\jobname"]);
+        assert_eq!(model.ref_patterns(), ["fig:#1"]);
+        assert_eq!(model.labels().len(), 1);
+        assert_eq!(model.refs().len(), 1);
     }
 
     #[test]

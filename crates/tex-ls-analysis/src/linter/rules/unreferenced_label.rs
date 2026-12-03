@@ -47,7 +47,8 @@ impl Rule for UnreferencedLabel {
 
     fn description(&self) -> &'static str {
         "Report labels with no reference in the document. The rule requires a rooted project with \
-         every include resolved to an analyzed file. It is inactive for stdin or without \
+         every include resolved to an analyzed file, and references that are written out: a \
+         macro that passes its argument on to `\\ref` may reference any label. It is inactive for stdin or without \
          cross-file label resolution. No fix is offered because the author may want to add a \
          reference or remove the label."
     }
@@ -62,7 +63,10 @@ impl Rule for UnreferencedLabel {
         let Some(resolution) = ctx.resolution else {
             return;
         };
-        if !resolution.is_closed(ctx.path) || !resolution.is_root_component(ctx.path) {
+        if !resolution.is_closed(ctx.path)
+            || !resolution.is_root_component(ctx.path)
+            || !resolution.lists_every_reference(ctx.path)
+        {
             return;
         }
 
@@ -190,6 +194,27 @@ mod tests {
         );
         assert!(!r.is_closed(std::path::Path::new(DOC)));
         assert!(findings("\\input{x}\\label{orphan}\n", Some(&r)).is_empty());
+    }
+
+    #[test]
+    fn labels_referenced_through_a_macro_are_not_judged() {
+        let unreferenced = |preamble: &str, body: &str| {
+            crate::linter::docs::demo_diagnostics(&format!(
+                "\\documentclass{{article}}\n{preamble}\\begin{{document}}\n{body}\n\\end{{document}}\n"
+            ))
+            .iter()
+            .filter(|finding| finding.rule == "unreferenced-label")
+            .count()
+        };
+        assert_eq!(unreferenced("", "\\label{fig:plot}"), 1);
+        // `\figref{plot}` references `fig:plot`.
+        assert_eq!(
+            unreferenced(
+                "\\newcommand{\\figref}[1]{Figure~\\ref{fig:#1}}\n",
+                "\\label{fig:plot} \\figref{plot}"
+            ),
+            0
+        );
     }
 
     #[test]

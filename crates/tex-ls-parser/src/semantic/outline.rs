@@ -63,6 +63,9 @@ pub struct OutlineItem {
     /// Display name: a section title, an environment name, or a label key.
     pub name: String,
     pub environment: Option<String>,
+    /// The key of the one `\label` that names this item. Such a label is this
+    /// item, so it is not repeated among the children.
+    pub label: Option<String>,
     pub kind: OutlineSymbol,
     /// The full extent of the symbol (a section spans to where it closes).
     pub range: TextRange,
@@ -120,6 +123,7 @@ fn doc_raw(assoc: DocAssociation) -> Raw {
             range: assoc.range,
             selection_range: assoc.name_range,
             children: Vec::new(),
+            label: None,
         },
     }
 }
@@ -181,6 +185,7 @@ fn collect_command(command: &SyntaxNode, out: &mut Vec<Raw>, operands: &Primitiv
                 range: command.text_range(),
                 selection_range,
                 children: nest_sections(collect(command, operands), command.text_range().end()),
+                label: None,
             },
         });
         return;
@@ -205,6 +210,7 @@ fn collect_command(command: &SyntaxNode, out: &mut Vec<Raw>, operands: &Primitiv
                 range: command.text_range(),
                 selection_range: selection,
                 children: Vec::new(),
+                label: None,
             },
         });
     } else if name == "label" {
@@ -223,6 +229,7 @@ fn collect_command(command: &SyntaxNode, out: &mut Vec<Raw>, operands: &Primitiv
                         range,
                         selection_range: range,
                         children: Vec::new(),
+                        label: None,
                     },
                 });
             }
@@ -278,6 +285,7 @@ fn collect_environment(env: &SyntaxNode, out: &mut Vec<Raw>, operands: &Primitiv
                     .as_ref()
                     .map_or(env.text_range(), |begin| begin.syntax().text_range()),
                 children: nest_sections(collect(env, operands), env.text_range().end()),
+                label: None,
             },
         });
         return;
@@ -312,6 +320,7 @@ fn collect_environment(env: &SyntaxNode, out: &mut Vec<Raw>, operands: &Primitiv
             // Inner labels and nested outline environments belong to this
             // container; nest its body independently against the environment's end.
             children: nest_sections(collect(env, operands), env.text_range().end()),
+            label: None,
         },
     });
 }
@@ -675,18 +684,29 @@ fn collect_equation(
     out: &mut Vec<Raw>,
     operands: &PrimitiveOperandContexts,
 ) {
-    let children = nest_sections(collect(node, operands), node.text_range().end());
-    let label = children
+    let mut children = nest_sections(collect(node, operands), node.text_range().end());
+    // One label names the equation itself. Several (the rows of an `align`)
+    // stay as children, each listed once.
+    let mut labels = children
         .iter()
-        .find(|child| child.kind == OutlineSymbol::Label);
+        .enumerate()
+        .filter(|(_, child)| child.kind == OutlineSymbol::Label)
+        .map(|(index, _)| index);
+    let own = match (labels.next(), labels.next()) {
+        (Some(index), None) => Some(children.remove(index)),
+        _ => None,
+    };
     out.push(Raw {
         level: None,
         item: OutlineItem {
-            name: label.map_or_else(|| "Equation".into(), |label| label.name.clone()),
+            name: "Equation".into(),
             environment: environment.map(str::to_owned),
             kind: OutlineSymbol::Equation,
             range: node.text_range(),
-            selection_range: label.map_or(node.text_range(), |label| label.selection_range),
+            selection_range: own
+                .as_ref()
+                .map_or(node.text_range(), |label| label.selection_range),
+            label: own.map(|label| label.name),
             children,
         },
     });
@@ -764,6 +784,7 @@ fn collect_items(
                 range: TextRange::new(start, end),
                 selection_range: item.text_range(),
                 children: nest_sections(children, end),
+                label: None,
             },
         });
     }
@@ -930,6 +951,30 @@ mod tests {
         assert_eq!(items[0].children.len(), 1);
         assert_eq!(items[0].children[0].kind, OutlineSymbol::Label);
         assert_eq!(items[0].children[0].name, "fig:x");
+    }
+
+    #[test]
+    fn a_labelled_equation_lists_its_label_once() {
+        let items = outline_of("\\begin{equation}\nx\\label{eq:x}\n\\end{equation}\n");
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].kind, OutlineSymbol::Equation);
+        assert_eq!(items[0].name, "Equation");
+        assert_eq!(items[0].label.as_deref(), Some("eq:x"));
+        assert!(items[0].children.is_empty(), "{:?}", items[0].children);
+
+        // Each row of an `align` keeps its own label, listed once.
+        let items =
+            outline_of("\\begin{align}\na\\label{eq:a}\\\\\nb\\label{eq:b}\n\\end{align}\n");
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].label, None);
+        let labels: Vec<_> = items[0].children.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(labels, ["eq:a", "eq:b"]);
+
+        let items = outline_of("\\begin{equation}\nx\n\\end{equation}\n");
+        assert_eq!(
+            (items[0].label.as_ref(), items[0].children.len()),
+            (None, 0)
+        );
     }
 
     #[test]

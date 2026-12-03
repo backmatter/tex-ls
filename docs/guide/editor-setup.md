@@ -102,7 +102,9 @@ Supply `initializationOptions` or `workspace/didChangeConfiguration` as a bare
 object or under a `tex-ls` key. `lineWidth` and `indentWidth` are formatter
 fallbacks: explicitly configured `[format] line-width` and `indent-width` take
 precedence individually. Otherwise the formatting request's tab size overrides
-`indentWidth`. A build-only config preserves editor formatting preferences. See the
+`indentWidth`. Paragraph line breaks stay as written unless `lineWidth`,
+`[format] line-width`, or `[format] wrap` is set; a width asks for paragraphs
+filled to it. A build-only config preserves editor formatting preferences. See the
 [configuration reference](../reference/configuration.md) for project settings.
 
 ### TEXMF discovery
@@ -269,6 +271,19 @@ navigation does not add diagnostics for that source to the Problems panel. Local
 package files still receive diagnostics.
 
 Completion, hover, and argument hints use definitions from those same sources.
+Command completion lists names that start with what was typed before any looser
+match, so `\sec` always offers `\section` and the document's own macros. Each
+item's detail names the class or package that provides the command: the one the
+document loaded, or the packages to choose from when none is loaded. For clients
+with snippet support, accepting a command inserts its mandatory arguments as tab
+stops (`\frac{$1}{$2}`, `\includegraphics[$1]{$2}`) and accepting an environment
+name at the end of a `\begin{` line inserts the matching `\end` and the
+environment's mandatory arguments.
+An unclosed `\begin{name}` offers a preferred **Add missing `\end{name}`** quick
+fix. The environment rewrite menu lists at most eight alternatives with the same
+argument shape, starred or unstarred twin first, and is not offered for `document`.
+A labelled equation appears in the outline once, as `Equation: label`; a display
+with several labelled rows lists each label below it.
 Files displayed by listing commands or linked as graphics remain navigable, but
 their contents do not define commands for the document.
 Supported declarations include `\NewCommandCopy` and its variants,
@@ -295,7 +310,9 @@ metadata, loaded-package metadata, and scanned definitions. A package's completi
 suggestions do not suppress warnings when that package is not loaded. Loads in
 included sources and unconditional package dependencies count too.
 Compilation is not required. Open `.ltx` and `.tikz` documents receive the same
-unknown-command checks as `.tex` documents. See
+unknown-command checks as `.tex` documents. Only a document known in full is
+judged: a fragment without a root, a source shared by several roots, and a document
+loading a package without bundled metadata get no unknown-command warnings. See
 [lint suppression comments](linting.md#rules) for package-generated commands that the
 static checker cannot recognize.
 

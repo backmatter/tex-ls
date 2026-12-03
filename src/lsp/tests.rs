@@ -582,7 +582,41 @@ fn resolve_settings_falls_back_to_editor_without_config() {
         resolved.style.indent_width,
         FormatStyle::default().indent_width
     );
-    assert!(resolved.wrap_override.is_none());
+    // A width chosen in the editor asks for paragraphs filled to it.
+    assert_eq!(resolved.wrap, WrapMode::Reflow);
+}
+
+#[test]
+fn authored_line_breaks_are_kept_until_a_width_or_wrap_is_configured() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut state = state_with_editor(EditorSettings::default());
+    let resolved = state.resolve_settings(&file_uri_in(dir.path()));
+    assert_eq!(resolved.wrap, WrapMode::Preserve);
+    assert_eq!(resolved.format_style(4).wrap, WrapMode::Preserve);
+
+    // A config file that says nothing about layout changes nothing.
+    std::fs::write(
+        dir.path().join("tex-ls.toml"),
+        "[lint]
+ignore = []
+",
+    )
+    .expect("write config");
+    let mut state = state_with_editor(EditorSettings::default());
+    let resolved = state.resolve_settings(&file_uri_in(dir.path()));
+    assert_eq!(resolved.wrap, WrapMode::Preserve);
+
+    std::fs::write(
+        dir.path().join("tex-ls.toml"),
+        "[format]
+line-width = 72
+",
+    )
+    .expect("write config");
+    let mut state = state_with_editor(EditorSettings::default());
+    let resolved = state.resolve_settings(&file_uri_in(dir.path()));
+    assert_eq!(resolved.wrap, WrapMode::Reflow);
+    assert_eq!(resolved.style.line_width, 72);
 }
 
 #[test]
@@ -595,7 +629,7 @@ fn resolve_settings_wrap_override_from_config() {
     .expect("write config");
     let mut state = state_with_editor(EditorSettings::default());
     let resolved = state.resolve_settings(&file_uri_in(dir.path()));
-    assert_eq!(resolved.wrap_override, Some(WrapMode::Preserve));
+    assert_eq!(resolved.wrap, WrapMode::Preserve);
 }
 
 #[test]
@@ -608,7 +642,7 @@ fn resolve_settings_stable_wrap_from_config() {
     .expect("write config");
     let mut state = state_with_editor(EditorSettings::default());
     let resolved = state.resolve_settings(&file_uri_in(dir.path()));
-    assert_eq!(resolved.wrap_override, Some(WrapMode::Stable));
+    assert_eq!(resolved.wrap, WrapMode::Stable);
 }
 
 #[test]

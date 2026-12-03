@@ -14,7 +14,6 @@ use std::path::{Path, PathBuf};
 
 use smol_str::SmolStr;
 
-use crate::linter::check::lint_document;
 use crate::linter::diagnostic::{Diagnostic, Fix};
 use crate::linter::fix::apply_fixes;
 use crate::linter::render::{OutputMode, render_findings};
@@ -129,7 +128,20 @@ pub fn demo_diagnostics_with(
     }];
     let resolved_citations = ResolvedCitations::build(&cite_facts, &graph, &bib_keys);
 
-    lint_document(
+    // The snippet and its companions are the whole project, and nothing is
+    // installed beyond what TeX Live is known to provide.
+    let directory = path.parent().unwrap_or(Path::new(""));
+    let missing = crate::linter::rules::missing_file::missing_references(
+        &crate::external::links::file_references(&root, Some(directory), Some(directory), &[]),
+        |candidate| {
+            candidate != path
+                && !companions
+                    .iter()
+                    .any(|(companion, _)| directory.join(companion) == candidate)
+        },
+        |_, _| false,
+    );
+    let ctx = crate::linter::rules::RuleContext::new(
         &path,
         &root,
         &model,
@@ -137,6 +149,8 @@ pub fn demo_diagnostics_with(
         Some(&resolved_citations),
         Some(&resolved_packages),
     )
+    .with_missing_files(missing);
+    crate::linter::check::lint_document_context(&ctx)
 }
 
 /// The language-agnostic inputs for one rule's reference section: the rule's

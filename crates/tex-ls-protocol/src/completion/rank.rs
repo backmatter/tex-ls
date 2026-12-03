@@ -37,7 +37,19 @@ pub(crate) struct MatchQuery {
     tokens: Vec<String>,
 }
 
-pub(crate) type RankKey = (bool, u8, usize, String, String);
+/// How well the typed text matches, before anything else is considered: a name
+/// that is, or starts with, what was typed is never displaced by a looser match.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum MatchClass {
+    Exact,
+    Prefix,
+    Loose,
+}
+
+/// Match class, relevance tier, match score, then the label for a stable order.
+/// The class comes first so that the result limit cuts loose matches, however
+/// relevant their source, before it cuts `\section` for `\sec`.
+pub(crate) type RankKey = (MatchClass, u8, usize, String, String);
 
 struct Ranked<T> {
     key: RankKey,
@@ -126,13 +138,14 @@ impl MatchQuery {
     pub(crate) fn rank_key(&self, label: &str, search: &str, priority: u8) -> Option<RankKey> {
         let score = self.score_text(search)?;
         let lowercase = label.to_lowercase();
-        Some((
-            lowercase != self.query,
-            priority,
-            score,
-            lowercase,
-            label.to_owned(),
-        ))
+        let class = if lowercase == self.query {
+            MatchClass::Exact
+        } else if lowercase.starts_with(&self.query) {
+            MatchClass::Prefix
+        } else {
+            MatchClass::Loose
+        };
+        Some((class, priority, score, lowercase, label.to_owned()))
     }
 
     pub(crate) fn score_text(&self, text: &str) -> Option<usize> {
@@ -198,14 +211,15 @@ pub(crate) fn rank_exhaustive(
             let lowercase = item.label.to_lowercase();
             let score = matcher.score_item(&item)?;
             let priority = relevance.get(&item.label).copied().unwrap_or(1);
+            let class = if lowercase == matcher.query {
+                MatchClass::Exact
+            } else if lowercase.starts_with(&matcher.query) {
+                MatchClass::Prefix
+            } else {
+                MatchClass::Loose
+            };
             Some((
-                (
-                    lowercase != matcher.query,
-                    priority,
-                    score,
-                    lowercase,
-                    item.label.clone(),
-                ),
+                (class, priority, score, lowercase, item.label.clone()),
                 item,
             ))
         })
@@ -270,6 +284,36 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_prefix_match_outranks_loose_matches_and_survives_the_limit() {
+        // 300 names from loaded packages that only contain the letters s, e, c
+        // in order, against one kernel name that starts with them.
+        let mut items: Vec<_> = (0..300)
+            .map(|i| CompletionItem {
+                label: format!("usedpackage{i:03}c"),
+                ..Default::default()
+            })
+            .collect();
+        let mut relevance: HashMap<String, u8> =
+            items.iter().map(|item| (item.label.clone(), 0)).collect();
+        for (label, tier) in [("section", 1), ("secnumdepth", 2), ("sec", 3)] {
+            relevance.insert(label.into(), tier);
+            items.push(CompletionItem {
+                label: label.into(),
+                ..Default::default()
+            });
+        }
+        let list = rank(items, "sec", &relevance, 100, false);
+        assert!(list.is_incomplete);
+        assert_eq!(
+            list.items[..4]
+                .iter()
+                .map(|item| item.label.as_str())
+                .collect::<Vec<_>>(),
+            ["sec", "section", "secnumdepth", "usedpackage000c"]
+        );
     }
 
     #[test]

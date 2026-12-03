@@ -554,6 +554,72 @@ mod tests {
     }
 
     #[test]
+    fn a_plain_group_may_stay_open_at_the_end_of_the_document() {
+        use crate::syntax::SyntaxKind;
+        // TeX ends the job at `\end{document}` and only warns about the group
+        // ("\end occurred inside a group at level 1"); the Dart language
+        // specification leaves a scoping brace open this way.
+        for input in [
+            "\\begin{document}\nIntro.\n\n{ \\def\\x{y}\ntext \\x\n\\end{document}\n",
+            "\\begin{document}\nIntro. { a { b\n\\end{document}\ntrailing text\n",
+        ] {
+            let parse = parse(input);
+            assert!(parse.errors.is_empty(), "{input}: {:?}", parse.errors);
+            let document = parse
+                .syntax()
+                .descendants()
+                .find(|n| n.kind() == SyntaxKind::ENVIRONMENT)
+                .expect("the document environment");
+            assert!(
+                document.children().any(|n| n.kind() == SyntaxKind::END),
+                "{input}: `\\end{{document}}` closes the environment"
+            );
+            // The open group stops at its last content; the line break before
+            // `\end{document}` belongs to the document body.
+            for group in parse
+                .syntax()
+                .descendants()
+                .filter(|n| n.kind() == SyntaxKind::GROUP)
+            {
+                let text = group.text().to_string();
+                assert_eq!(text.trim_end(), text, "{input}");
+            }
+            assert_eq!(reconstruct(input), input);
+        }
+    }
+
+    #[test]
+    fn nothing_is_read_after_the_document_ends() {
+        // The Dart language specification keeps notes after `\end{document}`,
+        // and they quote that very command. TeX never reads them. A file
+        // pulled in by `\input` may likewise close its parent's `document`.
+        for input in [
+            "\\begin{document}\nBody.\n\\end{document}\n\n[Text after \\end{document} is ignored]\n",
+            "Last chapter.\n\\end{document}\n",
+        ] {
+            let parse = parse(input);
+            assert!(parse.errors.is_empty(), "{input}: {:?}", parse.errors);
+            assert_eq!(reconstruct(input), input);
+        }
+        // Any other environment still needs its `\begin`.
+        assert!(!parse("Text.\n\\end{itemize}\n").errors.is_empty());
+    }
+
+    #[test]
+    fn an_open_group_is_still_an_error_elsewhere() {
+        for input in [
+            // Not the document's end: `\end{itemize}` cannot close a group.
+            "\\begin{document}\n\\begin{itemize}\n\\item {a\n\\end{itemize}\n\\end{document}\n",
+            // An argument that never ends is a runaway argument in TeX.
+            "\\begin{document}\n\\textbf{a\n\\end{document}\n",
+            "{ a\n",
+        ] {
+            assert!(!parse(input).errors.is_empty(), "{input}");
+            assert_eq!(reconstruct(input), input);
+        }
+    }
+
+    #[test]
     fn reader_overrides_apply_only_after_the_definition() {
         use crate::syntax::SyntaxKind;
         for source in [

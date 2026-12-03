@@ -474,7 +474,8 @@ pub fn latex_lint_findings(
             db.project_input(*file.project(db)),
         )),
     )
-    .with_source_facts(definition_sites(db, file), file_operand_contexts(db, file));
+    .with_source_facts(definition_sites(db, file), file_operand_contexts(db, file))
+    .with_missing_files(missing_files(db, file));
     let mut findings = crate::linter::check::lint_document_context(&ctx);
     if findings.iter().any(|d| d.rule == "unknown-command") {
         crate::linter::rules::unknown_command::suppress_defined(
@@ -482,15 +483,57 @@ pub fn latex_lint_findings(
             file.text(db),
             editor_symbols(db, file).commands.iter().map(String::as_str),
         );
+        let project = db.project_input(*file.project(db));
+        let scope = command_scope(db, file);
+        let path = file.path(db);
         crate::linter::rules::unknown_command::suppress_from_packages(
             &mut findings,
             file.text(db),
-            command_scope(db, file)
-                .iter()
-                .flat_map(|source| package_edges(db, *source)),
+            scope.iter().flat_map(|source| package_edges(db, *source)),
+            crate::project::root_views::candidate_roots(db, project, path).len() == 1
+                && crate::project::root_views::is_closed(db, project, path),
+            |target| scope.iter().any(|source| source.path(db) == target),
         );
     }
     findings
+}
+
+/// File arguments the host's observations prove missing; see
+/// [`crate::linter::rules::missing_file`]. An unobserved location is never proof.
+fn missing_files(
+    db: &dyn IncrementalDb,
+    file: SourceInput,
+) -> Vec<crate::linter::rules::missing_file::MissingReference> {
+    use crate::external::{LocationKind, Observation};
+    let project = db.project_input(*file.project(db));
+    // Nothing can be proven absent before the host has described a location,
+    // and resolving a file's references is cross-file work.
+    if project.locations(db).is_empty() {
+        return Vec::new();
+    }
+    let mut missing = crate::linter::rules::missing_file::missing_references(
+        file_references(db, file),
+        |path| {
+            matches!(
+                super::external_inputs::observed_location_kind(db, project, path),
+                Observation::Absent | Observation::Present(LocationKind::Directory)
+            )
+        },
+        |stem, extensions| match project.installed(db).as_ref() {
+            Observation::Present(metadata) => metadata.index.resolve(stem, extensions).is_some(),
+            _ => false,
+        },
+    );
+    // `\input@path` moves the search to places this analysis does not model.
+    if !missing.is_empty()
+        && command_scope(db, file)
+            .iter()
+            .chain(std::iter::once(&file))
+            .any(|source| source.text(db).contains("input@path"))
+    {
+        missing.clear();
+    }
+    missing
 }
 
 /// BibTeX's current rules depend only on the local syntax and semantic model.

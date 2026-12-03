@@ -792,8 +792,14 @@ slices are copied once per file, preserving equal-position insertion order.
 CLI lint fixes currently affect one file per finding; project resolution still
 supplies cross-file diagnostics. CLI linting carries the source kind separately
 from its reporting path, so stdin retains the `--stdin-filepath` classification.
-Unknown-command checks use core metadata and packages loaded by the selected root,
-including unconditional package dependencies recorded in CWL metadata. Completion
+Unknown-command checks use core metadata and the class and packages loaded by the
+selected root, closed over the package dependencies recorded in CWL metadata:
+unconditional ones, and those a load's options select. The generated CWL tier
+carries command names for every file in that closure, argument shapes for a primary
+allowlist, the set of packages with complete vocabulary, and the commands whose
+first argument defines a command. Findings are reported only for a whole document:
+one candidate root, a closed include namespace, a `\documentclass`, no dynamic load,
+and vocabulary or project sources for every loaded class and package. Completion
 can offer names from other packages without suppressing their diagnostics.
 The typesetting check rejects compiler errors and compares extracted PDF text and
 rendered pages.

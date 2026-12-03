@@ -202,7 +202,7 @@ fn pair(open: usize, close: usize) -> Diagnostic {
             Edit::new(open, open + 1, "``"),
             Edit::new(close, close + 1, "''"),
         ],
-        "Replace the straight quotes with `` `` `` and `''`",
+        "Replace the straight quotes with LaTeX quotation marks",
     );
     Diagnostic {
         rule: StraightQuotes.id(),
@@ -210,7 +210,9 @@ fn pair(open: usize, close: usize) -> Diagnostic {
         path: PathBuf::new(),
         start: open,
         end: close + 1,
-        message: "straight double quotes; use `` `` `` (opening) and `''` (closing)".to_owned(),
+        message:
+            "straight double quotes; use two backticks (opening) and two apostrophes (closing)"
+                .to_owned(),
         fix: Some(fix),
         related: Vec::new(),
     }
@@ -232,13 +234,13 @@ fn solo(start: usize, opening: bool) -> Diagnostic {
         start,
         end,
         message: format!(
-            "straight double quote; use `` `` `` (opening) or `''` (closing) -- inferred {kind} here"
+            "straight double quote; use two backticks (opening) or two apostrophes (closing) -- inferred {kind} here"
         ),
         fix: Some(Fix::unsafe_(
             start,
             end,
             replacement,
-            format!("Replace `\"` with `{replacement}` ({kind} quote)"),
+            format!("Replace the straight quote with a LaTeX {kind} quote"),
         )),
         related: Vec::new(),
     }

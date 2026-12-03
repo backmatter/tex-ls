@@ -479,7 +479,7 @@ impl Analysis {
     }
 }
 
-pub(super) fn observed_location_kind(
+pub(in crate::incremental) fn observed_location_kind(
     db: &dyn IncrementalDb,
     project: ProjectInput,
     path: &Path,

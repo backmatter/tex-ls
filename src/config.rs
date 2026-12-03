@@ -611,7 +611,7 @@ mod tests {
             path,
             dir.path().canonicalize().unwrap().join(CONFIG_FILE_NAME)
         );
-        assert_eq!(config.format.line_width, 70);
+        assert_eq!(config.format.line_width, Some(70));
     }
 
     #[test]
@@ -624,7 +624,7 @@ mod tests {
         fs::remove_dir_all(dir.path().join("build")).unwrap();
         let (found, resolved) = ConfigLoader::discover(&removed).unwrap().unwrap();
         assert_eq!(found, config.canonicalize().unwrap());
-        assert_eq!(resolved.format.line_width, 71);
+        assert_eq!(resolved.format.line_width, Some(71));
         fs::write(dir.path().join("build"), "replaced directory").unwrap();
         assert!(ConfigLoader::discover(&removed).unwrap().is_some());
         fs::write(&config, "[format]\nunknown-option = true\n").unwrap();
@@ -668,7 +668,7 @@ mod tests {
             .expect("discover")
             .expect("found");
         assert_eq!(path, repo.canonicalize().unwrap().join(CONFIG_FILE_NAME));
-        assert_eq!(config.format.line_width, 70);
+        assert_eq!(config.format.line_width, Some(70));
     }
 
     #[test]
@@ -697,7 +697,7 @@ mod tests {
 
         let (config, source) =
             ConfigLoader::resolve(Some(&explicit), false, dir.path()).expect("resolve");
-        assert_eq!(config.format.line_width, 40);
+        assert_eq!(config.format.line_width, Some(40));
         assert_eq!(source, ConfigSource::Explicit(explicit.clone()));
     }
 
@@ -710,7 +710,7 @@ mod tests {
         )
         .unwrap();
         let (config, source) = ConfigLoader::resolve(None, false, dir.path()).expect("resolve");
-        assert_eq!(config.format.line_width, 50);
+        assert_eq!(config.format.line_width, Some(50));
         assert!(matches!(source, ConfigSource::Discovered(_)));
     }
 
@@ -738,7 +738,7 @@ mod tests {
         let (config, source) =
             ConfigLoader::resolve_with_fallbacks(None, false, &repo, None, Some(&global))
                 .expect("resolve");
-        assert_eq!(config.format.line_width, 66);
+        assert_eq!(config.format.line_width, Some(66));
         assert_eq!(source, ConfigSource::Global(global.clone()));
         // Global config has no project location: excludes anchor at the caller.
         assert_eq!(source.exclude_root(&repo), repo.as_path());
@@ -753,7 +753,7 @@ mod tests {
         let (config, source) =
             ConfigLoader::resolve_with_fallbacks(None, false, &repo, None, Some(&global))
                 .expect("resolve");
-        assert_eq!(config.format.line_width, 50);
+        assert_eq!(config.format.line_width, Some(50));
         assert!(matches!(source, ConfigSource::Discovered(_)));
     }
 
@@ -801,7 +801,7 @@ mod tests {
         let (config, source) =
             ConfigLoader::resolve_with_fallbacks(None, false, &repo, Some(&env), Some(&global))
                 .expect("resolve");
-        assert_eq!(config.format.line_width, 44);
+        assert_eq!(config.format.line_width, Some(44));
         assert_eq!(source, ConfigSource::Env(env.clone()));
         // Env config has no project location: excludes anchor at the caller.
         assert_eq!(source.exclude_root(&repo), repo.as_path());
@@ -816,7 +816,7 @@ mod tests {
         let (config, source) =
             ConfigLoader::resolve_with_fallbacks(None, false, &repo, Some(&env), None)
                 .expect("resolve");
-        assert_eq!(config.format.line_width, 50);
+        assert_eq!(config.format.line_width, Some(50));
         assert!(matches!(source, ConfigSource::Discovered(_)));
     }
 
@@ -830,7 +830,7 @@ mod tests {
         let (config, source) =
             ConfigLoader::resolve_with_fallbacks(Some(&explicit), false, &repo, Some(&env), None)
                 .expect("resolve");
-        assert_eq!(config.format.line_width, 40);
+        assert_eq!(config.format.line_width, Some(40));
         assert_eq!(source, ConfigSource::Explicit(explicit.clone()));
     }
 

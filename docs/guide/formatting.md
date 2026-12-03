@@ -14,6 +14,19 @@ requires files and prints a diff and summary to stdout. Add `--quiet` for just
 filenames and the summary. `--color always|never` overrides terminal detection;
 `NO_COLOR` disables automatic color.
 
+## Paragraphs
+
+By default the formatter keeps the line breaks inside a paragraph as written and
+normalizes spacing and indentation around them, so a first run produces a small
+diff. To fill paragraphs, choose a width or a wrap mode:
+
+```sh
+tex-ls format --line-width 80 paper.tex   # fill to 80 columns
+tex-ls format --wrap sentence paper.tex   # one sentence per line
+```
+
+The same choices are `line-width` and `wrap` under `[format]`.
+
 ## Style options
 
 CLI flags such as `--line-width`, `--indent-width`, `--item-indent`, and `--wrap`

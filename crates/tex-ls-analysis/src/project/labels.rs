@@ -26,7 +26,22 @@ use crate::project::graph::IncludeGraph;
 use crate::semantic::SemanticModel;
 use crate::syntax::{SyntaxKind, SyntaxNode};
 
-/// The distinct label names defined in `model`, sorted and deduped—the per-file
+/// Whether a key is computed rather than written out: it holds a macro
+/// parameter or a command (`fig:#1`, `sec:\jobname`). Such a key stands for
+/// labels that cannot be listed, and never names one itself.
+pub fn is_key_pattern(name: &str) -> bool {
+    name.contains(['#', '\\'])
+}
+
+/// Whether macros of a package or class source may create labels or references.
+fn is_package_source(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| matches!(extension, "sty" | "cls"))
+}
+
+/// The distinct label names defined in `model`, sorted and deduped, followed in
+/// the same order by its computed keys ([`is_key_pattern`])—the per-file
 /// label input to [`ResolvedLabels::build`]. Shared by the CLI
 /// (one-shot, non-salsa) and the `crate::incremental::file_labels` firewall so
 /// both feed identical data into the resolver.
@@ -35,6 +50,7 @@ pub fn document_label_names(model: &SemanticModel) -> Vec<SmolStr> {
         .labels()
         .iter()
         .map(|label| label.name.clone())
+        .chain(model.label_patterns().iter().cloned())
         .collect();
     names.sort_unstable();
     names.dedup();
@@ -48,7 +64,12 @@ pub fn document_label_names(model: &SemanticModel) -> Vec<SmolStr> {
 /// lint, which asks whether a label definition is targeted *anywhere* in the
 /// namespace.
 pub fn document_ref_names(model: &SemanticModel) -> Vec<SmolStr> {
-    let mut names: Vec<SmolStr> = model.refs().iter().map(|r| r.name.clone()).collect();
+    let mut names: Vec<SmolStr> = model
+        .refs()
+        .iter()
+        .map(|r| r.name.clone())
+        .chain(model.ref_patterns().iter().cloned())
+        .collect();
     names.sort_unstable();
     names.dedup();
     names
@@ -98,6 +119,32 @@ struct Component {
     /// Whether any member is a document root (`\documentclass` /
     /// `\begin{document}`). `undefined-ref` fires only inside a rooted namespace.
     rooted: bool,
+    /// Whether a member defines labels through computed keys
+    /// ([`is_key_pattern`]), so `defs` is not every label of the document.
+    label_patterns: bool,
+    /// The same for references and `refs`.
+    ref_patterns: bool,
+}
+
+impl Component {
+    fn define(&mut self, name: &SmolStr, path: &Path) {
+        if is_key_pattern(name) {
+            self.label_patterns = true;
+        } else {
+            self.defs
+                .entry(name.clone())
+                .or_default()
+                .push(path.to_path_buf());
+        }
+    }
+
+    fn reference(&mut self, name: &SmolStr) {
+        if is_key_pattern(name) {
+            self.ref_patterns = true;
+        } else {
+            self.refs.insert(name.clone());
+        }
+    }
 }
 
 /// The resolved cross-file label model over a set of analyzed files.
@@ -110,6 +157,9 @@ pub struct ResolvedLabels {
     scopes: Vec<Vec<PathBuf>>,
     roots: HashMap<PathBuf, Vec<PathBuf>>,
     components: Vec<Arc<Component>>,
+    /// Whether a package or class source of the project computes label keys,
+    /// and whether one computes reference keys. Any document may load it.
+    package_patterns: (bool, bool),
 }
 
 impl ResolvedLabels {
@@ -158,14 +208,22 @@ impl ResolvedLabels {
                 let comp = &mut components[id];
                 comp.rooted |= *is_root;
                 for name in names {
-                    comp.defs
-                        .entry(name.clone())
-                        .or_default()
-                        .push(path.clone());
+                    comp.define(name, path);
                 }
-                comp.refs.extend(refs.iter().cloned());
+                for name in refs {
+                    comp.reference(name);
+                }
             }
         }
+        let package_patterns = files
+            .iter()
+            .filter(|(path, _, _, _)| is_package_source(path))
+            .fold((false, false), |found, (_, names, refs, _)| {
+                (
+                    found.0 || names.iter().any(|name| is_key_pattern(name)),
+                    found.1 || refs.iter().any(|name| is_key_pattern(name)),
+                )
+            });
 
         // An unresolved include (dynamic or out-of-set) opens its component: the
         // real label universe may be larger than what we analyzed.
@@ -187,6 +245,7 @@ impl ResolvedLabels {
             scopes: partition.scopes.clone(),
             roots: partition.roots.clone(),
             components: components.into_iter().map(Arc::new).collect(),
+            package_patterns,
         }
     }
 
@@ -258,6 +317,29 @@ impl ResolvedLabels {
             .is_some_and(|&id| self.components[id].closed)
     }
 
+    /// Whether every label of `file`'s document is written out. A macro that
+    /// passes its argument on to `\label`, in the document or in a package or
+    /// class of the project, defines labels that cannot be listed; then a key
+    /// defined nowhere proves nothing. Gates `undefined-ref`.
+    pub fn lists_every_label(&self, file: &Path) -> bool {
+        !self.package_patterns.0
+            && self
+                .component_of
+                .get(file)
+                .is_some_and(|&id| !self.components[id].label_patterns)
+    }
+
+    /// The mirror of [`lists_every_label`](Self::lists_every_label) for
+    /// references (`\newcommand{\figref}[1]{Figure~\ref{fig:#1}}`). Gates
+    /// `unreferenced-label`.
+    pub fn lists_every_reference(&self, file: &Path) -> bool {
+        !self.package_patterns.1
+            && self
+                .component_of
+                .get(file)
+                .is_some_and(|&id| !self.components[id].ref_patterns)
+    }
+
     /// Whether `file`'s namespace contains a document root. Gates `undefined-ref`
     /// so a bare fragment opened standalone is never flagged.
     pub fn is_root_component(&self, file: &Path) -> bool {
@@ -278,7 +360,25 @@ pub(crate) fn resolved_labels(db: &dyn IncrementalDb, context: ProjectInput) -> 
         file: None,
     });
 
+    let representatives = super::root_views::representatives(db, context);
+    let package_patterns = representatives
+        .iter()
+        .flat_map(|&representative| super::root_views::members(db, representative))
+        .filter(|member| is_package_source(member.path(db)))
+        .fold((false, false), |found, member| {
+            (
+                found.0
+                    || file_labels(db, *member)
+                        .iter()
+                        .any(|name| is_key_pattern(name)),
+                found.1
+                    || file_refs(db, *member)
+                        .iter()
+                        .any(|name| is_key_pattern(name)),
+            )
+        });
     ResolvedLabels {
+        package_patterns,
         scopes: super::root_views::include_components(db, context)
             .scopes
             .clone(),
@@ -288,7 +388,7 @@ pub(crate) fn resolved_labels(db: &dyn IncrementalDb, context: ProjectInput) -> 
         component_of: super::root_views::include_components(db, context)
             .component_of
             .clone(),
-        components: super::root_views::representatives(db, context)
+        components: representatives
             .into_iter()
             .map(|representative| component_labels(db, representative).clone())
             .collect(),
@@ -311,13 +411,11 @@ fn component_labels(
     for &member in super::root_views::members(db, representative) {
         component.rooted |= *file_is_document_root(db, member);
         for name in file_labels(db, member) {
-            component
-                .defs
-                .entry(name.clone())
-                .or_default()
-                .push(member.path(db).clone());
+            component.define(name, member.path(db));
         }
-        component.refs.extend(file_refs(db, member).iter().cloned());
+        for name in file_refs(db, member) {
+            component.reference(name);
+        }
     }
     Arc::new(component)
 }
@@ -529,6 +627,53 @@ mod tests {
             r.definers(Path::new("/p/two.tex"), "intro"),
             &[PathBuf::from("/p/two.tex")]
         );
+    }
+
+    #[test]
+    fn computed_keys_leave_a_document_unlisted() {
+        let files = |package: &[&str]| {
+            let g = graph(&[
+                ("/p/one.tex", &[]),
+                ("/p/two.tex", &[]),
+                ("/p/house.sty", &[]),
+            ]);
+            ResolvedLabels::build(
+                &[
+                    (
+                        PathBuf::from("/p/one.tex"),
+                        names(&["fig:#1", "intro"]),
+                        names(&["intro"]),
+                        true,
+                    ),
+                    (
+                        PathBuf::from("/p/two.tex"),
+                        names(&["intro"]),
+                        names(&["sec:\\name"]),
+                        true,
+                    ),
+                    (
+                        PathBuf::from("/p/house.sty"),
+                        names(package),
+                        names(&[]),
+                        false,
+                    ),
+                ],
+                &g,
+            )
+        };
+        let (one, two) = (Path::new("/p/one.tex"), Path::new("/p/two.tex"));
+        let r = files(&[]);
+        // A computed key opens only the document that holds it, and is never a
+        // label or a reference itself.
+        assert!(!r.lists_every_label(one) && r.lists_every_reference(one));
+        assert!(r.lists_every_label(two) && !r.lists_every_reference(two));
+        assert!(r.is_defined(one, "intro") && !r.is_defined(one, "fig:#1"));
+        assert!(!r.is_referenced(two, "sec:\\name"));
+        assert_eq!(r.label_names(one).collect::<Vec<_>>(), ["intro"]);
+        // A project package may be loaded by any document.
+        let r = files(&["#1"]);
+        assert!(!r.lists_every_label(one) && !r.lists_every_label(two));
+        assert!(r.lists_every_reference(one));
     }
 
     #[test]
