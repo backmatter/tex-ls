@@ -446,7 +446,7 @@ warning: straight-quotes
  --> example.tex:1:9
   |
 1 | He said "hello world" to me.
-  |         ^^^^^^^^^^^^^ straight double quotes; use `` `` `` (opening) and `''` (closing)
+  |         ^^^^^^^^^^^^^ straight double quotes; use two backticks (opening) and two apostrophes (closing)
 ```
 
 An opening quote after a parenthesis:
@@ -460,7 +460,7 @@ warning: straight-quotes
  --> example.tex:1:2
   |
 1 | ("quoted")
-  |  ^^^^^^^^ straight double quotes; use `` `` `` (opening) and `''` (closing)
+  |  ^^^^^^^^ straight double quotes; use two backticks (opening) and two apostrophes (closing)
 ```
 
 ## `swallowed-space`

@@ -286,7 +286,7 @@
         }
       },
       "request": true,
-      "expectedActionTitle": "Load package `amsmath` for `\\dfrac`"
+      "expectedActionTitle": "Load package ‘amsmath’ for ‘\\dfrac’"
     },
     {
       "method": "textDocument/codeAction",
@@ -312,7 +312,7 @@
         }
       },
       "request": true,
-      "expectedActionTitle": "Load package `amsmath` for `\\dfrac`"
+      "expectedActionTitle": "Load package ‘amsmath’ for ‘\\dfrac’"
     },
     {
       "method": "tex-ls/beginExternalRefresh",
@@ -371,7 +371,7 @@
         }
       },
       "request": true,
-      "excludedActionTitle": "Load package `amsmath` for `\\dfrac`"
+      "excludedActionTitle": "Load package ‘amsmath’ for ‘\\dfrac’"
     },
     {
       "method": "tex-ls/beginExternalRefresh",
@@ -434,7 +434,7 @@
         }
       },
       "request": true,
-      "expectedActionTitle": "Load package `amsmath` for `\\dfrac`"
+      "expectedActionTitle": "Load package ‘amsmath’ for ‘\\dfrac’"
     },
     {
       "method": "tex-ls/beginExternalRefresh",
@@ -507,7 +507,7 @@
         }
       },
       "request": true,
-      "excludedActionTitle": "Load package `amsmath` for `\\dfrac`"
+      "excludedActionTitle": "Load package ‘amsmath’ for ‘\\dfrac’"
     },
     {
       "method": "tex-ls/beginExternalRefresh",
@@ -579,7 +579,7 @@
         }
       },
       "request": true,
-      "expectedActionTitle": "Load package `amsmath` for `\\dfrac`"
+      "expectedActionTitle": "Load package ‘amsmath’ for ‘\\dfrac’"
     }
   ]
 }
