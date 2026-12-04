@@ -589,6 +589,45 @@ mod tests {
     }
 
     #[test]
+    fn a_brace_right_after_begin_document_is_body_text() {
+        use crate::syntax::SyntaxKind;
+        // `document` takes no argument, so this `{` opens a body group, and that
+        // group may stay open until `\end{document}` like any other.
+        for input in [
+            "\\begin{document}\n{\\bfseries Title\n\nBody.\n\\end{document}\n",
+            "\\begin{document}{\\bfseries Title\n\\end{document}\n",
+            "\\begin{document}[draft] text\n\\end{document}\n",
+        ] {
+            let parse = parse(input);
+            assert!(parse.errors.is_empty(), "{input}: {:?}", parse.errors);
+            let begin = parse
+                .syntax()
+                .descendants()
+                .find(|n| n.kind() == SyntaxKind::BEGIN)
+                .expect("the document opener");
+            assert_eq!(begin.text().to_string(), "\\begin{document}", "{input}");
+            assert_eq!(reconstruct(input), input);
+        }
+        // A closed group right after the opener is body content as well.
+        let closed = parse("\\begin{document}\n{\\bfseries Title}\n\\end{document}\n");
+        assert!(closed.errors.is_empty());
+        let begin = closed
+            .syntax()
+            .descendants()
+            .find(|n| n.kind() == SyntaxKind::BEGIN)
+            .expect("the document opener");
+        assert_eq!(begin.text().to_string(), "\\begin{document}");
+        // Other environments keep their arguments.
+        let tabular = parse("\\begin{tabular}{ll}\na & b\n\\end{tabular}\n");
+        let begin = tabular
+            .syntax()
+            .descendants()
+            .find(|n| n.kind() == SyntaxKind::BEGIN)
+            .expect("the tabular opener");
+        assert_eq!(begin.text().to_string(), "\\begin{tabular}{ll}");
+    }
+
+    #[test]
     fn nothing_is_read_after_the_document_ends() {
         // The Dart language specification keeps notes after `\end{document}`,
         // and they quote that very command. TeX never reads them. A file
