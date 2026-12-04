@@ -372,12 +372,13 @@ fn record_classification_work(nodes: usize, copied_bytes: usize) {
     let _ = (nodes, copied_bytes);
 }
 
-/// A command-name context when `token` is a control word (or a lone `\`) the
-/// cursor sits within or just after.
+/// A command-name context when the cursor sits within or just after the
+/// control word `token`, or right after the backslash of the control symbol
+/// `token`.
 fn command_name_context(token: &SyntaxToken, offset: TextSize) -> Option<CompletionContext> {
+    let range = token.text_range();
     match token.kind() {
         SyntaxKind::CONTROL_WORD => {
-            let range = token.text_range();
             // The cursor must be after the leading `\` and within/at the word.
             if offset <= range.start() || offset > range.end() {
                 return None;
@@ -388,10 +389,12 @@ fn command_name_context(token: &SyntaxToken, offset: TextSize) -> Option<Complet
                 prefix: typed.trim_start_matches('\\').to_string(),
             })
         }
-        // A lone `\` just typed (no letters yet): offer every command name.
-        SyntaxKind::CONTROL_SYMBOL
-            if token.text() == "\\" && offset == token.text_range().end() =>
-        {
+        // A `\` with no letters after it yet. It lexes as a lone control symbol
+        // at the end of the file, and together with the next character (a line
+        // break, space, digit or punctuation) everywhere else. Right after the
+        // backslash a name is being typed, so offer every command name; after
+        // the second character the symbol itself is written (`\\`, `\,`).
+        SyntaxKind::CONTROL_SYMBOL if offset == range.start() + TextSize::of('\\') => {
             Some(CompletionContext::CommandName {
                 prefix: String::new(),
             })
@@ -1210,6 +1213,52 @@ mod tests {
                 prefix: String::new()
             }
         );
+    }
+
+    /// Classify the `|` cursor in `marked`.
+    fn classify_marked(marked: &str) -> CompletionContext {
+        let offset = marked.find('|').expect("a `|` cursor");
+        classify(&marked.replacen('|', "", 1), offset)
+    }
+
+    #[test]
+    fn backslash_before_a_non_letter_offers_all_commands() {
+        // A `\` and the line break, space, digit or punctuation after it lex as
+        // one control symbol. The cursor between them is still typing a name.
+        for marked in [
+            "\\|\n",
+            "\\|\r\n",
+            "\\|\r",
+            "\\| x",
+            "\\|\tx",
+            "\\|1",
+            "\\|,",
+            "\\|{x}",
+            "\\|\\",
+            "$a\\|=b$",
+            "\\begin{document}\n\\|\n\\end{document}\n",
+        ] {
+            assert_eq!(
+                classify_marked(marked),
+                CompletionContext::CommandName {
+                    prefix: String::new()
+                },
+                "{marked:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_written_control_symbol_offers_no_commands() {
+        // After its second character the symbol is written: `\\` breaks a line,
+        // `\,` is a thin space and `\` before a line break is a control space.
+        for marked in ["\\\\|", "a\\\\|\n", "\\,| x", "\\%|", "\\\n|x"] {
+            assert_eq!(
+                classify_marked(marked),
+                CompletionContext::None,
+                "{marked:?}"
+            );
+        }
     }
 
     #[test]

@@ -271,6 +271,8 @@ navigation does not add diagnostics for that source to the Problems panel. Local
 package files still receive diagnostics.
 
 Completion, hover, and argument hints use definitions from those same sources.
+Typing `\` opens the command list, also at the end of a line and before a space
+or punctuation.
 Command completion lists names that start with what was typed before any looser
 match, so `\sec` always offers `\section` and the document's own macros. Each
 item's detail names the class or package that provides the command: the one the

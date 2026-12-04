@@ -122,6 +122,53 @@ fn a_short_prefix_keeps_the_names_that_start_with_it() {
 }
 
 #[test]
+fn a_backslash_before_a_line_break_space_or_symbol_offers_commands() {
+    // A `\` typed at the end of a line, or before a space or punctuation, lexes
+    // as the first half of a control symbol. It still opens the command list.
+    for marked in [
+        "\\documentclass{article}\n\\begin{document}\n\\|\n\\end{document}\n",
+        "\\documentclass{article}\r\n\\begin{document}\r\n\\|\r\n\\end{document}\r\n",
+        "\\documentclass{article}\n\\begin{document}\nSee \\| here.\n\\end{document}\n",
+        "\\documentclass{article}\n\\begin{document}\nSee \\|, here.\n\\end{document}\n",
+    ] {
+        let (db, path, _, position) = document(marked);
+        let list = compute_completion(
+            &db.snapshot(),
+            &path_to_uri(&path).unwrap(),
+            &path,
+            ENC,
+            position,
+        );
+        // More names exist than one reply carries, so the editor asks again
+        // as the name grows.
+        assert!(list.is_incomplete, "{marked:?}");
+        assert_eq!(
+            list.items.len(),
+            crate::completion::rank::RESULT_LIMIT,
+            "{marked:?}"
+        );
+        for item in &list.items {
+            assert_eq!(
+                item.kind,
+                Some(lsp_types::CompletionItemKind::Function),
+                "{marked:?}: {}",
+                item.label
+            );
+            // The name goes in at the cursor and keeps what follows the `\`.
+            let Some(lsp_types::CompletionItemTextEdit::TextEdit(edit)) = &item.text_edit else {
+                panic!("{marked:?}: {} has no text edit", item.label);
+            };
+            assert_eq!(
+                edit.range,
+                Range::new(position, position),
+                "{marked:?}: {}",
+                item.label
+            );
+        }
+    }
+}
+
+#[test]
 fn completion_names_the_package_that_provides_a_command() {
     let source = "\\documentclass{beamer}\n\\usepackage{amsmath,graphicx}\n\\begin{document}\n\\|\n\\end{document}\n";
     for (prefix, label, detail) in [
