@@ -42,7 +42,7 @@
 //! CRLF entries ensure that line-ending predicates do not silently disable
 //! incremental reparsing for Windows-authored files.
 
-#![allow(dead_code)] // each test binary uses only part of this module.
+#![allow(dead_code)] // each test module uses only part of this module.
 
 use tex_ls_parser::declarations::ResolvedDeclarations;
 use tex_ls_parser::parser::{

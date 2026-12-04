@@ -11,7 +11,7 @@
 //! diffs the tallies against `tests/reparse_baselines/`. Directly:
 //!
 //! ```sh
-//! cargo test --release -p tex-ls-parser --test reparse_corpus_sweep -- --ignored --nocapture
+//! cargo test --release -p tex-ls-parser --test all -- --ignored --exact reparse_corpus_sweep::reparse_corpus_sweep --nocapture
 //! ```
 //!
 //! # What it asserts, and what it records
@@ -55,8 +55,7 @@
 //! path or a directory listing order, so the recorded tallies are a property of the
 //! pinned corpora and not of the machine that swept them.
 
-#[path = "support/reparse_harness.rs"]
-mod reparse_harness;
+use crate::support::reparse_harness;
 
 use std::fs;
 use std::path::{Path, PathBuf};

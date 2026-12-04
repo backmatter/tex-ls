@@ -42,7 +42,7 @@ page images in `target/typeset-stability/`.
 Optional parser and corpus checks:
 
 ```sh
-TEX_LS_PROPERTY_CASES=4096 cargo test -p tex-ls-parser --test property_losslessness
+TEX_LS_PROPERTY_CASES=4096 cargo test -p tex-ls-parser --test all property_losslessness::
 bash scripts/fetch_gate_corpora.sh
 cargo build --release --locked
 bash scripts/check_gate_baselines.sh
@@ -72,7 +72,7 @@ Edit curated signatures directly.
 New lint rules belong in `crates/tex-ls-analysis/src/linter/rules/` or its BibTeX
 counterpart. Register their metadata and add positive and negative cases. Regenerate
 rule references with `cargo run --locked --example docgen`. Update the configuration
-schema with `UPDATE_EXPECTED=1 cargo test --test config_schema`.
+schema with `UPDATE_EXPECTED=1 cargo test --test all config_schema`.
 
 Retain upstream attribution and licenses. Contributions use the project's MIT license.
 

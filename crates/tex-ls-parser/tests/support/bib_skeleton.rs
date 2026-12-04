@@ -19,7 +19,7 @@
 //!    the structure both parsers should agree on — and drops value internals, cite-key
 //!    text, junk, and comments.
 
-#![allow(dead_code)] // each test binary uses only part of this module.
+#![allow(dead_code)] // each test module uses only part of this module.
 
 use tex_ls_parser::bib;
 use texlab_syntax::bibtex;

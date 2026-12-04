@@ -20,8 +20,7 @@
 //! [`the_harness_reaches_the_reparse_entry_point`] is the pointwise half of the same
 //! idea: it pins that the harness is calling the thing it claims to check.
 
-#[path = "support/reparse_harness.rs"]
-mod reparse_harness;
+use crate::support::reparse_harness;
 
 use std::fs;
 use std::path::Path;

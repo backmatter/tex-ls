@@ -13,6 +13,12 @@ documentation = "https://github.com/backmatter/tex-ls/tree/main/crates/tex-ls-pa
 authors.workspace = true
 keywords = ["latex", "bibtex", "parser", "cst"]
 categories = ["parsing", "parser-implementations", "text-processing"]
+# Integration tests link into one binary; see `tests/all.rs`.
+autotests = false
+
+[[test]]
+name = "all"
+path = "tests/all.rs"
 
 [dependencies]
 phf = "0.14.0"

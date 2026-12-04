@@ -16,7 +16,7 @@
 //! punctuation, document/paragraph wrappers, name groups) is dropped, because that
 //! is exactly where the two tokenizations legitimately diverge.
 
-#![allow(dead_code)] // each test binary uses only part of this module.
+#![allow(dead_code)] // each test module uses only part of this module.
 
 /// One node in the common skeleton. A document projects to a `Vec<Atom>` forest.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -4,7 +4,7 @@
 //! `tex-ls.schema.json` artifact synchronized, and checks representative
 //! configuration shapes with the same validator editors consume.
 //!
-//! Run `UPDATE_EXPECTED=1 cargo test --test config_schema` after an intentional
+//! Run `UPDATE_EXPECTED=1 cargo test --test all config_schema` after an intentional
 //! schema change, and review the generated diff before committing it.
 
 use std::fs;
@@ -79,7 +79,7 @@ fn generate_schema_json() -> Value {
             "description".to_string(),
             Value::String(
                 "Schema for tex-ls.toml. Generated from the host Config types; \
-                 do not hand-edit—run `UPDATE_EXPECTED=1 cargo test --test \
+                 do not hand-edit—run `UPDATE_EXPECTED=1 cargo test --test all \
                  config_schema` instead."
                     .to_string(),
             ),
@@ -126,7 +126,7 @@ fn schema_is_in_sync_with_config_types() {
 
     let on_disk = fs::read_to_string(&path).unwrap_or_else(|error| {
         panic!(
-            "missing {}: {error}. Run `UPDATE_EXPECTED=1 cargo test --test \
+            "missing {}: {error}. Run `UPDATE_EXPECTED=1 cargo test --test all \
              config_schema` to create it.",
             path.display()
         )
@@ -136,7 +136,7 @@ fn schema_is_in_sync_with_config_types() {
         on_disk,
         generated,
         "{} is out of date with the host Config types. Run `UPDATE_EXPECTED=1 \
-         cargo test --test config_schema` to regenerate it.",
+         cargo test --test all config_schema` to regenerate it.",
         path.display()
     );
 }

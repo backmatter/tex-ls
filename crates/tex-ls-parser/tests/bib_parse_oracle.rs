@@ -15,8 +15,7 @@
 //! parsers), so this stays a true green regression guard. A clean corpus file that
 //! legitimately makes the two disagree should be recorded, not papered over.
 
-#[path = "support/bib_skeleton.rs"]
-mod bib_skeleton;
+use crate::support::bib_skeleton;
 
 use std::fs;
 use std::path::Path;
