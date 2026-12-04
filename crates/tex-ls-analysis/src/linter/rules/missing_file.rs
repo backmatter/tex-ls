@@ -154,8 +154,10 @@ impl Rule for UnknownPackage {
          package or class is neither a file of the project nor a name the TeX installation or \
          TeX Live provides. The rule needs to know which files the project contains: the \
          language server reports it once the editor has supplied a complete listing of the \
-         directories TeX would search, and stays silent otherwise. Loads inside `\\IfFileExists` \
-         or a conditional branch are not checked."
+         directories TeX would search, and stays silent otherwise. The CLI reads the file \
+         system for files it lints from disk, and accepts any name TeX's own search \
+         (`TEXINPUTS`, `kpsewhich`) finds. Loads inside `\\IfFileExists` or a conditional \
+         branch are not checked."
     }
 
     fn examples(&self) -> &'static [Example] {
@@ -195,7 +197,9 @@ impl Rule for MissingFile {
         "Report an `\\input`, `\\include`, `\\subfile`, or `\\import` whose `.tex` file does not \
          exist. The rule needs to know which files the project contains: the language server \
          reports it once the editor has supplied a complete listing of the directories TeX \
-         would search, and stays silent otherwise. Files with another extension are not \
+         would search, and stays silent otherwise. The CLI reads the file system for files it \
+         lints from disk, and accepts any file TeX's own search (`TEXINPUTS`, `kpsewhich`) \
+         finds. Files with another extension are not \
          checked, since the build often writes them itself; neither are `\\InputIfFileExists`, \
          loads inside `\\IfFileExists` or a conditional branch, and documents that change \
          `\\input@path`."

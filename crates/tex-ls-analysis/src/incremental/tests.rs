@@ -807,6 +807,55 @@ fn lint_query_observes_declared_alias_changes() {
 }
 
 #[test]
+fn wrappers_defined_in_another_file_define_labels() {
+    let mut db = Database::default();
+    let macros = Path::new("/project/macros.tex");
+    lint_source(
+        &mut db,
+        macros,
+        "\\newcommand{\\figlabel}[1]{\\label{fig:#1}}\n% notes\n",
+    );
+    let main = lint_source(
+        &mut db,
+        Path::new("/project/main.tex"),
+        "\\documentclass{article}\n\\input{macros}\n\\begin{document}\n\\figlabel{a} \\ref{fig:a} \\ref{fig:b}\n\\end{document}\n",
+    );
+    let undefined = |db: &Database| {
+        latex_lint_findings(db, main)
+            .iter()
+            .filter(|finding| finding.rule == "undefined-ref")
+            .map(|finding| finding.message.clone())
+            .collect::<Vec<_>>()
+    };
+    let found = undefined(&db);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].contains("fig:b"));
+
+    // A comment edit leaves the wrapper, and so the main file's model, standing.
+    lint_source(
+        &mut db,
+        macros,
+        "\\newcommand{\\figlabel}[1]{\\label{fig:#1}}\n% more notes\n",
+    );
+    db.clear_query_log();
+    assert_eq!(undefined(&db).len(), 1);
+    assert!(
+        !db.query_log()
+            .iter()
+            .any(|entry| entry.kind == QueryKind::SemanticModel
+                && entry.file == Some(*main.identity(&db)))
+    );
+
+    // A definition that cannot be read leaves the document unchecked.
+    lint_source(
+        &mut db,
+        macros,
+        "\\newcommand{\\figlabel}[1]{\\label{fig:#1:x}}\n",
+    );
+    assert!(undefined(&db).is_empty());
+}
+
+#[test]
 fn bib_cache_observes_patches_replacements_and_eviction() {
     let mut db = Database::default();
     let path = PathBuf::from("/project/references.bib");

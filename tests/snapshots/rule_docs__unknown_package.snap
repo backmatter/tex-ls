@@ -4,7 +4,7 @@ expression: render_rule_doc(rule.as_ref())
 ---
 ## `unknown-package`
 
-Report a `\usepackage`, `\RequirePackage`, `\documentclass`, or `\LoadClass` whose package or class is neither a file of the project nor a name the TeX installation or TeX Live provides. The rule needs to know which files the project contains: the language server reports it once the editor has supplied a complete listing of the directories TeX would search, and stays silent otherwise. Loads inside `\IfFileExists` or a conditional branch are not checked.
+Report a `\usepackage`, `\RequirePackage`, `\documentclass`, or `\LoadClass` whose package or class is neither a file of the project nor a name the TeX installation or TeX Live provides. The rule needs to know which files the project contains: the language server reports it once the editor has supplied a complete listing of the directories TeX would search, and stays silent otherwise. The CLI reads the file system for files it lints from disk, and accepts any name TeX's own search (`TEXINPUTS`, `kpsewhich`) finds. Loads inside `\IfFileExists` or a conditional branch are not checked.
 
 This rule is **enabled by default**.
 

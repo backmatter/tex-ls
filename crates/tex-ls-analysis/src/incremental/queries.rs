@@ -358,6 +358,89 @@ pub fn file_labels(db: &dyn IncrementalDb, file: SourceInput) -> Vec<SmolStr> {
     document_label_names(semantic_model(db, file))
 }
 
+/// The file's xr label imports ([`crate::project::labels::document_label_imports`]),
+/// resolved against its directory like its includes.
+#[salsa::tracked(returns(ref))]
+pub fn file_label_imports(
+    db: &dyn IncrementalDb,
+    file: SourceInput,
+) -> Vec<crate::project::labels::LabelImport> {
+    db.record_query(QueryLogEntry {
+        kind: QueryKind::FileLabelImports,
+        file: Some(*file.identity(db)),
+    });
+    crate::project::labels::document_label_imports(
+        &parsed_tree_root(db, file),
+        file.path(db).parent(),
+    )
+}
+
+/// The label and reference wrappers a file defines
+/// ([`tex_ls_parser::semantic::define::wrappers`]). Equal values backdate, so
+/// prose edits leave every other file's semantic model standing.
+#[salsa::tracked(returns(ref))]
+pub fn file_key_wrappers(
+    db: &dyn IncrementalDb,
+    file: SourceInput,
+) -> Vec<(SmolStr, Option<tex_ls_parser::declarations::CommandDecl>)> {
+    db.record_query(QueryLogEntry {
+        kind: QueryKind::FileKeyWrappers,
+        file: Some(*file.identity(db)),
+    });
+    if !file_kind_or_tex(file.path(db)).is_latex() {
+        return Vec::new();
+    }
+    tex_ls_parser::semantic::define::wrappers::file_wrappers(&parsed_tree_root(db, file))
+}
+
+/// The wrappers every definition in the project agrees on.
+#[salsa::tracked(returns(ref))]
+pub fn project_key_wrappers(
+    db: &dyn IncrementalDb,
+    project: ProjectInput,
+) -> std::collections::BTreeMap<SmolStr, tex_ls_parser::declarations::CommandDecl> {
+    db.record_query(QueryLogEntry {
+        kind: QueryKind::ProjectKeyWrappers,
+        file: None,
+    });
+    let mut sources: Vec<_> = crate::project::root_views::project_sources(db, project)
+        .iter()
+        .filter(|(path, _)| file_kind_or_tex(path).is_latex())
+        .collect();
+    sources.sort_by(|a, b| a.0.cmp(b.0));
+    tex_ls_parser::semantic::define::wrappers::agreed_wrappers(
+        sources
+            .into_iter()
+            .flat_map(|(_, source)| file_key_wrappers(db, *source)),
+    )
+}
+
+/// Command names a file uses with a brace argument that no built-in owns, and
+/// the wrappers it defines: the names a project wrapper could give meaning to.
+#[salsa::tracked(returns(ref))]
+pub(super) fn file_wrapper_candidates(
+    db: &dyn IncrementalDb,
+    file: SourceInput,
+) -> std::collections::BTreeSet<SmolStr> {
+    let root = parsed_tree_root(db, file);
+    let mut names: std::collections::BTreeSet<SmolStr> = root
+        .descendants()
+        .filter(|node| node.kind() == crate::syntax::SyntaxKind::COMMAND)
+        .filter(|node| {
+            node.children()
+                .any(|child| child.kind() == crate::syntax::SyntaxKind::GROUP)
+        })
+        .filter_map(|node| tex_ls_parser::ast::command_name(&node))
+        .filter(|name| !tex_ls_parser::declarations::is_builtin_command_name(name))
+        .collect();
+    names.extend(
+        file_key_wrappers(db, file)
+            .iter()
+            .map(|(name, _)| name.clone()),
+    );
+    names
+}
+
 /// The file's distinct `\ref`-family key names, sorted — a range-free projection
 /// of [`semantic_model`], the reference mirror of [`file_labels`].
 ///

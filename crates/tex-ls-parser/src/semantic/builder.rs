@@ -50,7 +50,25 @@ pub fn build_with_declarations_and_operands(
     let mut model = SemanticModel::default();
     let signatures = Signatures::new(declared.as_db());
     let contexts = super::context::TokenListContexts::new(root);
+    // Wrapper definitions whose meaning the declarations carry: their computed
+    // key is explained by the uses, and an unbraced definition's head is no use.
+    let wrappers: Vec<_> = if declared.command_names().next().is_some() {
+        super::define::wrappers::scan_wrapper_definitions(root)
+            .into_iter()
+            .filter(|def| {
+                def.decl.is_some() && declared.command_decl(&def.name) == def.decl.as_ref()
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let explained: Vec<TextRange> = wrappers.iter().map(|def| def.body).collect();
+    let ended = document_end(root);
     for node in root.descendants() {
+        // TeX stops reading at `\end{document}`; nodes come in source order.
+        if ended.is_some_and(|end| node.text_range().start() >= end) {
+            break;
+        }
         if contexts.contains(node.text_range()) {
             continue;
         }
@@ -82,8 +100,16 @@ pub fn build_with_declarations_and_operands(
                 .insert(SmolStr::new(name.as_str()));
         }
 
-        if collect_key_command(&mut model, &command, &name, declared) {
+        if wrappers
+            .iter()
+            .any(|def| def.head == Some(command.text_range()))
+        {
             continue;
+        }
+        if collect_key_command(&mut model, &command, &name, declared, &explained) {
+            continue;
+        } else if name == "hyperref" {
+            collect_hyperref_target(&mut model, &command, &explained);
         } else if pkgmeta::provides_kind(&name).is_some() {
             // Package/class self-identification — first `\Provides…` wins (a file
             // identifies itself once).
@@ -110,12 +136,78 @@ pub fn build_with_declarations_and_operands(
     model
 }
 
+/// Where TeX stops reading the file: after the first `\end{document}` that is
+/// not inside a group (`\StopEventually{\end{document}}` or a definition
+/// body only mention it). A file read by `\input` may end its parent's
+/// document, so the `\begin` need not be in this file. A `.dtx` file is read
+/// again by its driver's `\DocInput`, so its driver's `\end{document}` ends
+/// nothing.
+fn document_end(root: &SyntaxNode) -> Option<TextSize> {
+    let end = root
+        .descendants()
+        .filter(|node| node.kind() == SyntaxKind::END)
+        .find(|end| {
+            crate::ast::environment_name(end).as_deref() == Some("document")
+                && !end.ancestors().any(|node| node.kind() == SyntaxKind::GROUP)
+        })?;
+    let docstrip = root
+        .descendants_with_tokens()
+        .any(|element| matches!(element.kind(), SyntaxKind::DOC_MARGIN | SyntaxKind::GUARD));
+    (!docstrip).then(|| end.text_range().end())
+}
+
+/// `\hyperref[key]{text}` links to a label like `\ref` does. The other form,
+/// `\hyperref{url}{category}{name}{text}`, names no label.
+fn collect_hyperref_target(
+    model: &mut SemanticModel,
+    command: &SyntaxNode,
+    explained: &[TextRange],
+) {
+    let Some(optional) = command
+        .children()
+        .take_while(|node| node.kind() != SyntaxKind::GROUP)
+        .find(|node| node.kind() == SyntaxKind::OPTIONAL)
+    else {
+        return;
+    };
+    let text = optional.text().to_string();
+    let Some(inner) = text
+        .strip_prefix('[')
+        .and_then(|rest| rest.strip_suffix(']'))
+    else {
+        return;
+    };
+    let key = inner.trim();
+    if key.is_empty() {
+        return;
+    }
+    if key.contains(['#', '\\']) {
+        if !explained
+            .iter()
+            .any(|body| body.contains_range(command.text_range()))
+        {
+            model.ref_patterns.push(SmolStr::new(key));
+        }
+        return;
+    }
+    let offset = 1 + (inner.len() - inner.trim_start().len());
+    let start = optional.text_range().start() + TextSize::from(offset as u32);
+    model.refs.push(LabelRef {
+        name: SmolStr::new(key),
+        command: crate::semantic::label::RefCommand::Ref,
+        range: command.text_range(),
+        key_range: TextRange::at(start, TextSize::from(key.len() as u32)),
+        resolved: false,
+    });
+}
+
 /// Extract semantic keys according to the shared role of each required argument.
 fn collect_key_command(
     model: &mut SemanticModel,
     command: &SyntaxNode,
     name: &str,
     declared: &ResolvedDeclarations,
+    explained: &[TextRange],
 ) -> bool {
     let mut recognized = false;
     for index in 0..command
@@ -130,6 +222,12 @@ fn collect_key_command(
         let Some((inner_range, inner)) = nth_group_inner(command, index) else {
             // The key is computed (`\label{#1}` in a macro body): keep it as
             // written, so a checker knows that not every key can be listed.
+            if explained
+                .iter()
+                .any(|body| body.contains_range(command.text_range()))
+            {
+                continue;
+            }
             let patterns = match kind {
                 ArgumentRole::Label => &mut model.label_patterns,
                 ArgumentRole::Reference(_) => &mut model.ref_patterns,
@@ -158,6 +256,18 @@ fn collect_key_command(
         for (key, key_range) in key_spans(&inner, inner_range, split) {
             let prefix = declared.command_key_prefix(name);
             if !prefix.is_empty() && !crate::declarations::is_literal_key_suffix(key) {
+                // The wrapper builds a key this model cannot spell. Record it as
+                // computed (the trailing `#` marks it so), so the document's
+                // labels or references are not taken to be listed in full.
+                match kind {
+                    ArgumentRole::Label => {
+                        model.label_patterns.push(format!("{prefix}{key}#").into())
+                    }
+                    ArgumentRole::Reference(_) => {
+                        model.ref_patterns.push(format!("{prefix}{key}#").into())
+                    }
+                    _ => {}
+                }
                 continue;
             }
             let key = if prefix.is_empty() {
@@ -568,6 +678,35 @@ mod tests {
         assert_eq!(model.citations()[0].name, "real-cite");
         assert_eq!(model.glossary_uses().len(), 1);
         assert_eq!(model.glossary_uses()[0].key, "real-glossary");
+    }
+
+    #[test]
+    fn nothing_after_the_document_end_is_collected() {
+        let ended = model(
+            "\\begin{document}\n\\label{a}\\ref{a}\n\\end{document}\n\
+             Notes: \\label{a} quotes \\label{b} and \\ref{c}.\n",
+        );
+        let labels: Vec<_> = ended.labels.iter().map(|l| l.name.as_str()).collect();
+        let refs: Vec<_> = ended.refs.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(labels, ["a"]);
+        assert_eq!(refs, ["a"]);
+        // Only a mention: `\StopEventually{\end{document}}` ends nothing.
+        let mention = model("\\StopEventually{\\end{document}}\n\\label{a}\n");
+        assert_eq!(mention.labels.len(), 1);
+    }
+
+    #[test]
+    fn hyperref_with_a_label_is_a_reference() {
+        let src = "\\label{a}\\hyperref[ a ]{Text} \\hyperref{url}{cat}{name}{Text}\n";
+        let refs = model(src).refs;
+        assert_eq!(refs.len(), 1);
+        assert_eq!(refs[0].name, "a");
+        let start = usize::from(refs[0].key_range.start());
+        assert_eq!(&src[start..usize::from(refs[0].key_range.end())], "a");
+        // A computed target cannot be listed.
+        let computed = model("\\hyperref[sec:#1]{Text}\n");
+        assert!(computed.refs.is_empty());
+        assert_eq!(computed.ref_patterns(), ["sec:#1"]);
     }
 
     #[test]

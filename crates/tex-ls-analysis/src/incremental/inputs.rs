@@ -80,12 +80,36 @@ pub(super) fn parse_declarations_of(
     file.declarations(db).parse_tier()
 }
 
+/// The project's declarations plus the label and reference wrappers its
+/// macros define, restricted to names this file uses or defines. A file that
+/// uses no command a wrapper could be does not depend on other files.
 #[salsa::tracked(returns(ref))]
 pub(super) fn semantic_declarations_of(
     db: &dyn IncrementalDb,
     file: SourceInput,
 ) -> ResolvedDeclarations {
-    file.declarations(db).semantic_tier()
+    let declared = file.declarations(db).semantic_tier();
+    let candidates = super::queries::file_wrapper_candidates(db, file);
+    if candidates.is_empty() {
+        return declared;
+    }
+    let project = db.project_input(*file.project(db));
+    let mut wrappers = super::queries::project_key_wrappers(db, project).clone();
+    // A file outside the project membership still defines its own wrappers.
+    let local = super::queries::file_key_wrappers(db, file);
+    for (name, decl) in local {
+        match decl {
+            Some(decl) if !wrappers.contains_key(name) => {
+                wrappers.insert(name.clone(), decl.clone());
+            }
+            Some(decl) if wrappers.get(name) == Some(decl) => {}
+            _ => {
+                wrappers.remove(name);
+            }
+        }
+    }
+    wrappers.retain(|name, _| candidates.contains(name));
+    declared.with_inferred_commands(&wrappers)
 }
 
 /// Positive aliases are an equality projection of explicit observations. Errors

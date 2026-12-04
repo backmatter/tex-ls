@@ -332,6 +332,11 @@ macros or change argument attachment, arity, or layout. Match the wrapper's acce
 keys, even if it calls a different command internally. Empty entries, invalid names,
 unknown targets, and reclassification of built-in commands are errors.
 
+A project macro whose body passes one mandatory argument to a label or reference
+command behind a literal prefix needs no declaration:
+`\newcommand{\figlabel}[1]{\label{fig:#1}}` is read as `like = "label"`,
+`prefix = "fig:"`. A `[commands]` entry for the same name takes precedence.
+
 ## `[environments]`
 
 Declares custom environments and command aliases for their delimiters. This section

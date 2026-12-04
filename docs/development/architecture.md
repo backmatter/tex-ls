@@ -638,6 +638,21 @@ one definition and complete coverage of every scope loading it.
 Declared key wrappers select a braced argument and optional literal prefix.
 They change semantic identities, never parse arity. Per-occurrence prefix proofs
 translate canonical rename identities back into authored suffixes.
+Project macro definitions supply the same wrappers implicitly
+(`semantic/define/wrappers.rs`): a `\newcommand`, undelimited `\def`/`\gdef`, or
+`m`/`o`/`O`/`s` xparse command whose body holds exactly one computed key spelled
+`<literal prefix>#<n>`, with `#<n>` a mandatory brace argument. A name is inferred
+only when every definition in the project agrees; explicit declarations win.
+A file's semantic declarations depend on the project's wrappers only when it uses
+or defines a non-built-in command with a brace argument, so a file without such
+commands still builds its model without parsing other files. The body's computed
+key is then explained by the uses; every other computed key still leaves its
+namespace unlisted, which keeps `undefined-ref` and `unreferenced-label` silent.
+xr's `\externaldocument[prefix]{file}` is a label import, not an include: a
+reference under the prefix is looked up in the imported document's namespace when
+that document is analysed and lists its labels, and is not judged otherwise. The
+importing namespace's references count for the imported document's
+`unreferenced-label`.
 
 Completion caches file-role and bibliography search facts per source revision;
 cursor prefixes remain request-specific. The ranker counts every match and retains
