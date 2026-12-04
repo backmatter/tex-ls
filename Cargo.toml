@@ -105,6 +105,14 @@ harness = false
 name = "lsp_memory"
 harness = false
 
+# Line tables keep backtraces useful while making debug builds and links far
+# cheaper than full debug info; dependencies need none.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 [profile.release]
 strip = "symbols"
 
