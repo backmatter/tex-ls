@@ -376,29 +376,39 @@ fn record_classification_work(nodes: usize, copied_bytes: usize) {
 /// control word `token`, or right after the backslash of the control symbol
 /// `token`.
 fn command_name_context(token: &SyntaxToken, offset: TextSize) -> Option<CompletionContext> {
+    let name = command_name_span(token, offset)?;
+    let start = token.text_range().start();
+    Some(CompletionContext::CommandName {
+        prefix: token.text()[usize::from(name.start() - start)..usize::from(offset - start)]
+            .to_string(),
+    })
+}
+
+/// The command name a completion at byte `offset` replaces: the letters of the
+/// control word the cursor sits within or just after, or an empty range right
+/// after the backslash of a control symbol. The lexer decides where a name
+/// ends, so `\alpha` in `$\alpha_i$` stops before `_` unless expl3 syntax makes
+/// `_` a letter. `None` when no command name is being typed at `offset`.
+pub fn command_name_range(root: &SyntaxNode, offset: usize) -> Option<rowan::TextRange> {
+    let offset = TextSize::new(offset.min(u32::MAX as usize) as u32);
+    let token = tex_ls_parser::syntax::token_at_offset(root, offset).left_biased()?;
+    command_name_span(&token, offset)
+}
+
+fn command_name_span(token: &SyntaxToken, offset: TextSize) -> Option<rowan::TextRange> {
     let range = token.text_range();
+    let name = range.start() + TextSize::of('\\');
     match token.kind() {
-        SyntaxKind::CONTROL_WORD => {
-            // The cursor must be after the leading `\` and within/at the word.
-            if offset <= range.start() || offset > range.end() {
-                return None;
-            }
-            let rel = usize::from(offset - range.start());
-            let typed = token.text().get(..rel).unwrap_or(token.text());
-            Some(CompletionContext::CommandName {
-                prefix: typed.trim_start_matches('\\').to_string(),
-            })
+        // The cursor must be after the leading `\` and within/at the word.
+        SyntaxKind::CONTROL_WORD if name <= offset && offset <= range.end() => {
+            Some(rowan::TextRange::new(name, range.end()))
         }
         // A `\` with no letters after it yet. It lexes as a lone control symbol
         // at the end of the file, and together with the next character (a line
         // break, space, digit or punctuation) everywhere else. Right after the
         // backslash a name is being typed, so offer every command name; after
         // the second character the symbol itself is written (`\\`, `\,`).
-        SyntaxKind::CONTROL_SYMBOL if offset == range.start() + TextSize::of('\\') => {
-            Some(CompletionContext::CommandName {
-                prefix: String::new(),
-            })
-        }
+        SyntaxKind::CONTROL_SYMBOL if offset == name => Some(rowan::TextRange::empty(offset)),
         _ => None,
     }
 }

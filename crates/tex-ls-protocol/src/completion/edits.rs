@@ -73,10 +73,16 @@ pub(super) fn attach_with_context(
     } else {
         None
     };
+    // A TeX command name ends where the lexer ends it, which depends on catcodes
+    // (`\makeatletter`, expl3 syntax): accepting `\sum` in `$\s|_{i=1}$` keeps
+    // the subscript, and a name typed before `été` keeps the word.
+    let tex_command = (file_kind_for(path) != FileKind::Bib && command)
+        .then(|| {
+            tex_ls_analysis::completion::command_name_range(&snapshot.parsed_tree(file), offset)
+        })
+        .flatten();
     let allowed = |ch: char| {
-        if command {
-            ch.is_alphabetic() || "@_:".contains(ch)
-        } else if key {
+        if key {
             !",{}[]\\\n\r".contains(ch)
         } else if environment {
             ch.is_alphanumeric() || "@_:*-.".contains(ch)
@@ -122,6 +128,9 @@ pub(super) fn attach_with_context(
         (usize::from(range.start()), usize::from(range.end()))
     });
     let (start, end) = bib_dependency.map_or((start, end), |(range, _)| {
+        (usize::from(range.start()), usize::from(range.end()))
+    });
+    let (start, end) = tex_command.map_or((start, end), |range| {
         (usize::from(range.start()), usize::from(range.end()))
     });
     let (start, end) = match context {
@@ -587,6 +596,58 @@ mod tests {
                     apply(&source, &value, "replace", enc),
                     "😀 \\section{Title}"
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn command_edits_replace_only_the_name_the_lexer_reads() {
+        for (marked, label, expected) in [
+            // A subscript, a colon or a word after the name is not part of it.
+            ("$x\\|_i$", "alpha", "$x\\alpha_i$"),
+            ("$x\\a|_i$", "alpha", "$x\\alpha_i$"),
+            ("$\\|_{i=1}^n$", "sum", "$\\sum_{i=1}^n$"),
+            ("$\\s|_{i=1}^n$", "sum", "$\\sum_{i=1}^n$"),
+            ("$a\\co|:b$", "colon", "$a\\colon:b$"),
+            ("😀 l'\\|été", "alpha", "😀 l'\\alphaété"),
+            // The rest of the control word is the name being replaced.
+            ("\\sec|tionobsolete{Title}", "section", "\\section{Title}"),
+            // `@`, `_` and `:` are letters under `\makeatletter` and expl3 syntax.
+            (
+                "\\makeatletter\n\\@gob|blex y",
+                "@gobble",
+                "\\makeatletter\n\\@gobble y",
+            ),
+            (
+                "\\ExplSyntaxOn\n\\tl_se|x:Nn y",
+                "tl_set:Nn",
+                "\\ExplSyntaxOn\n\\tl_set:Nn y",
+            ),
+        ] {
+            let offset = marked.find('|').unwrap();
+            let source = marked.replacen('|', "", 1);
+            let path = Path::new(fixture_path!("/completion/main.tex"));
+            let mut db = IncrementalDatabase::default();
+            db.apply_change(path, source.as_str(), None);
+            for enc in [PositionEncoding::Utf8, PositionEncoding::Utf16] {
+                let mut items = vec![CompletionItem {
+                    label: label.into(),
+                    kind: Some(CompletionItemKind::Function),
+                    ..Default::default()
+                }];
+                attach(&db.snapshot(), path, offset, enc, &mut items);
+                for rich in [false, true] {
+                    let mut value = serde_json::to_value(&items[0]).unwrap();
+                    ResponsePolicy::new(&json!({"capabilities":{"textDocument":{"completion":{"completionItem":{"insertReplaceSupport":rich}}}}}))
+                        .response("completionItem/resolve", None, &mut value);
+                    for choice in ["insert", "replace"] {
+                        assert_eq!(
+                            apply(&source, &value, choice, enc),
+                            expected,
+                            "{marked:?} {enc:?}"
+                        );
+                    }
+                }
             }
         }
     }

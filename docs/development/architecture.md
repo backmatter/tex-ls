@@ -721,6 +721,8 @@ The action is not preferred or part of Fix All.
 Completion owns context classification, edits, citation traversal, ranking, and
 resolution under `tex-ls-protocol/src/completion`. Public compatibility exports keep
 existing caller paths. Feature modules import their dependencies explicitly.
+A command edit replaces the control word the lexer reads, so catcodes decide where a
+name ends.
 
 Protocol documentation cards are shared by hover, completion resolve, and signature
 help. Signature presentation lives in `presentation/signatures.rs`; feature handlers
