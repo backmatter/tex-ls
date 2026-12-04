@@ -73,7 +73,15 @@ pub fn demo_diagnostics_with(
     let path = path.to_path_buf();
     let root =
         SyntaxNode::new_root(parse_with_flavor(source, file_kind_or_tex(&path).lex_config()).green);
-    let model = SemanticModel::build(&root);
+    // The snippet's own label and reference wrappers, as a project's would be.
+    let wrappers = tex_ls_parser::semantic::define::wrappers::agreed_wrappers(
+        &tex_ls_parser::semantic::define::wrappers::file_wrappers(&root),
+    );
+    let model = SemanticModel::build_with_declarations(
+        &root,
+        &tex_ls_parser::declarations::ResolvedDeclarations::default()
+            .with_inferred_commands(&wrappers),
+    );
 
     let mut option_facts: Vec<PackageOptionFacts> = package_option_facts(&path, &root, &model)
         .into_iter()
@@ -109,7 +117,9 @@ pub fn demo_diagnostics_with(
         document_ref_names(&model),
         true,
     )];
-    let resolved_labels = ResolvedLabels::build(&labels, &graph);
+    let imports = crate::project::labels::document_label_imports(&root, path.parent());
+    let resolved_labels =
+        ResolvedLabels::build(&labels, &graph).with_imports([(path.as_path(), imports.as_slice())]);
 
     let bib_targets = collect_bib_resource_targets(&root, None);
     let mut bib_keys: HashMap<PathBuf, Vec<SmolStr>> = HashMap::new();

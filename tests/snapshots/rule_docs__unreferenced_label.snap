@@ -4,7 +4,7 @@ expression: render_rule_doc(rule.as_ref())
 ---
 ## `unreferenced-label`
 
-Report labels with no reference in the document. The rule requires a rooted project with every include resolved to an analyzed file, and references that are written out: a macro that passes its argument on to `\ref` may reference any label. It is inactive for stdin or without cross-file label resolution. No fix is offered because the author may want to add a reference or remove the label.
+Report labels with no reference in the document. The rule requires a rooted project with every include resolved to an analyzed file. A project macro that passes an argument to `\ref` behind a literal prefix (`\newcommand{\figref}[1]{Figure~\ref{fig:#1}}`) references a label at each use; a macro whose keys cannot be read that way leaves the document unchecked. References from a project document that imports this one with xr `\externaldocument` count. It is inactive for stdin or without cross-file label resolution. No fix is offered because the author may want to add a reference or remove the label.
 
 This rule is **enabled by default**.
 

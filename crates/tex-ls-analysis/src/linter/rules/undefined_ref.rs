@@ -14,6 +14,11 @@
 //!   `\begin{document}`). A bare chapter fragment opened on its own, whose labels
 //!   live in the main document, is therefore never flagged.
 //!
+//! A third gate requires the labels to be listed: a computed key that no
+//! wrapper definition explains (see `tex_ls_parser::semantic::define::wrappers`)
+//! keeps the rule silent. A key under an xr `\externaldocument` prefix is looked
+//! up in the imported document ([`ResolvedLabels::is_imported`](crate::project::ResolvedLabels::is_imported)).
+//!
 //! Inert when no [`ResolvedLabels`] is available (stdin, or the language server
 //! today). Labels defined by packages/classes are still out of reach and remain a
 //! known false-positive source; `Severity::Warning` keeps that conservative.
@@ -50,10 +55,14 @@ impl Rule for UndefinedRef {
 
     fn description(&self) -> &'static str {
         "Report references to labels absent from the document. The rule requires a rooted project \
-         with every include resolved to an analyzed file, and labels that are written out: a \
-         macro that passes its argument on to `\\label` defines labels the rule cannot list, so \
-         nothing is reported for such a document. It is inactive for stdin or without \
-         cross-file label resolution. No automatic fix is offered."
+         with every include resolved to an analyzed file. A project macro that passes an argument \
+         to `\\label` or `\\ref` behind a literal prefix (`\\newcommand{\\figlabel}[1]{\\label{fig:#1}}`) \
+         defines or references labels at each use; a macro whose keys cannot be read that way \
+         (a suffix, two computed keys, delimited parameters) leaves the document unchecked. \
+         Labels an xr `\\externaldocument[prefix]{file}` imports are looked up in that \
+         document when the project contains it, and are not judged otherwise. The rule is \
+         inactive for stdin or without cross-file label resolution. No automatic fix is \
+         offered."
     }
 
     fn examples(&self) -> &'static [Example] {
@@ -79,6 +88,7 @@ impl Rule for UndefinedRef {
                 .iter()
                 .filter(|reference| !PACKAGE_LABELS.contains(&reference.name.as_str()))
                 .filter(|reference| !resolution.is_defined(ctx.path, &reference.name))
+                .filter(|reference| !resolution.is_imported(ctx.path, &reference.name))
                 .map(|reference| Diagnostic {
                     rule: self.id(),
                     severity: self.default_severity(),
@@ -188,47 +198,98 @@ mod tests {
         assert!(out[0].message.contains('b'));
     }
 
-    #[test]
-    fn labels_defined_through_a_macro_are_not_judged() {
-        let undefined = |preamble: &str, body: &str| {
-            crate::linter::docs::demo_diagnostics(&format!(
-                "\\documentclass{{article}}\n{preamble}\\begin{{document}}\n{body}\n\\end{{document}}\n"
-            ))
-            .iter()
+    fn undefined_in(source: &str) -> Vec<String> {
+        crate::linter::docs::demo_diagnostics(source)
+            .into_iter()
             .filter(|finding| finding.rule == "undefined-ref")
-            .count()
-        };
-        assert_eq!(undefined("", "\\ref{fig:plot} \\ref{intro}"), 2);
-        // `\figlabel{plot}` defines `fig:plot`; which keys such calls produce is
-        // not something this rule reads.
-        assert_eq!(
-            undefined(
-                "\\newcommand{\\figlabel}[1]{\\label{fig:#1}}\n",
-                "\\figlabel{plot} \\ref{fig:plot} \\ref{intro}"
-            ),
-            0
-        );
-        // The last page is labelled by a package, often loaded by the class.
-        assert_eq!(undefined("", "\\pageref{LastPage} of \\pageref{intro}"), 1);
+            .map(|finding| finding.message)
+            .collect()
+    }
+
+    fn document(preamble: &str, body: &str) -> String {
+        format!(
+            "\\documentclass{{article}}\n{preamble}\\begin{{document}}\n{body}\n\\end{{document}}\n"
+        )
     }
 
     #[test]
-    fn labels_imported_from_another_document_are_not_judged() {
-        let undefined = |source: &str| {
-            crate::linter::docs::demo_diagnostics(source)
-                .iter()
-                .filter(|finding| finding.rule == "undefined-ref")
-                .count()
-        };
-        let body = "\\begin{document}\n\\ref{A-sec:intro} \\ref{local}\n\\end{document}\n";
-        assert_eq!(undefined(&format!("\\documentclass{{article}}\n{body}")), 2);
-        // xr defines `A-sec:intro` from `other.aux`; which labels that file
-        // holds is not something the sources say.
+    fn labels_defined_through_a_wrapper_are_known() {
         assert_eq!(
-            undefined(&format!(
-                "\\documentclass{{article}}\n\\usepackage{{xr}}\n\\externaldocument[A-]{{other}}\n{body}"
-            )),
-            0
+            undefined_in(&document("", "\\ref{fig:plot} \\ref{intro}")).len(),
+            2
+        );
+        // `\figlabel{plot}` defines `fig:plot`, so only `intro` is undefined.
+        let found = undefined_in(&document(
+            "\\newcommand{\\figlabel}[1]{\\label{fig:#1}}\n",
+            "\\figlabel{plot} \\ref{fig:plot} \\ref{intro}",
+        ));
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].contains("intro"));
+        // A reference wrapper is checked like `\ref`.
+        let found = undefined_in(&document(
+            "\\newcommand\\figref[1]{Figure~\\ref{fig:#1}}\n\\def\\seclabel#1{\\label{sec:#1}}\n",
+            "\\section{A}\\seclabel{a} \\figref{missing} \\ref{sec:a}",
+        ));
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].contains("fig:missing"));
+        // The last page is labelled by a package, often loaded by the class.
+        assert_eq!(
+            undefined_in(&document("", "\\pageref{LastPage} of \\pageref{intro}")).len(),
+            1
+        );
+    }
+
+    #[test]
+    fn wrappers_that_cannot_be_read_still_silence_the_rule() {
+        for preamble in [
+            // A suffix after the parameter.
+            "\\newcommand{\\figlabel}[1]{\\label{#1:fig}}\n",
+            // Two computed keys in one body.
+            "\\newcommand{\\both}[1]{\\label{#1}\\label{x:#1}}\n",
+            // A delimited parameter.
+            "\\def\\figlabel#1.{\\label{fig:#1}}\n",
+            // Two definitions that disagree.
+            "\\newcommand{\\figlabel}[1]{\\label{fig:#1}}\\renewcommand{\\figlabel}[1]{\\label{f:#1}}\n",
+        ] {
+            assert!(
+                undefined_in(&document(
+                    preamble,
+                    "\\figlabel{plot} \\ref{fig:plot} \\ref{intro}"
+                ))
+                .is_empty(),
+                "{preamble}"
+            );
+        }
+        // A use whose key is computed.
+        assert!(
+            undefined_in(&document(
+                "\\newcommand{\\figlabel}[1]{\\label{fig:#1}}\n",
+                "\\figlabel{\\jobname} \\ref{intro}"
+            ))
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn labels_imported_from_another_document_are_judged_by_prefix() {
+        let body = "\\begin{document}\n\\ref{A-sec:intro} \\ref{local}\n\\end{document}\n";
+        assert_eq!(
+            undefined_in(&format!("\\documentclass{{article}}\n{body}")).len(),
+            2
+        );
+        // xr defines `A-…` from `other.aux`. The other document is not part of
+        // this snippet, so only the key outside the prefix is judged.
+        let found = undefined_in(&format!(
+            "\\documentclass{{article}}\n\\usepackage{{xr}}\n\\externaldocument[A-]{{other}}\n{body}"
+        ));
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].contains("local"));
+        // Without a prefix any key may come from the other document.
+        assert!(
+            undefined_in(&format!(
+                "\\documentclass{{article}}\n\\usepackage{{xr}}\n\\externaldocument{{other}}\n{body}"
+            ))
+            .is_empty()
         );
     }
 }

@@ -2529,7 +2529,11 @@ impl<'t> Parser<'t> {
         } else {
             BracketPolicy::Greedy
         };
-        if !macrocode_frame {
+        // `document` takes no argument: a `{` or `[` right after
+        // `\begin{document}` is body text (`\begin{document}{\bfseries …`), so a
+        // brace left open there is an open body group, not an argument.
+        let takes_no_arguments = name.as_deref() == Some("document");
+        if !macrocode_frame && !takes_no_arguments {
             let builtin_args = name
                 .as_deref()
                 .and_then(|name| builtin().environment(name))

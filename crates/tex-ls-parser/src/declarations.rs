@@ -459,6 +459,28 @@ impl ResolvedDeclarations {
         }
     }
 
+    /// The declaration of a command alias, declared or inferred.
+    pub fn command_decl(&self, name: &str) -> Option<&CommandDecl> {
+        self.commands.get(name)
+    }
+
+    /// These declarations plus key wrappers inferred from project macro
+    /// definitions ([`crate::semantic::define::wrappers`]). A command the
+    /// project declares keeps its declaration.
+    pub fn with_inferred_commands<'a>(
+        &self,
+        inferred: impl IntoIterator<Item = (&'a SmolStr, &'a CommandDecl)>,
+    ) -> Self {
+        let mut merged = self.clone();
+        for (name, decl) in inferred {
+            merged
+                .commands
+                .entry(name.clone())
+                .or_insert_with(|| decl.clone());
+        }
+        merged
+    }
+
     /// Literal implicit text for a declared key wrapper, empty for built-ins.
     pub fn command_key_prefix(&self, name: &str) -> &str {
         self.commands
@@ -606,7 +628,13 @@ pub enum DeclarationErrorKind {
 /// `\ref`, which is exactly what this gate exists to prevent.
 /// Token-list and one-token printing commands retain their parser ownership,
 /// independently of whether the layout signature database lists them.
-fn is_builtin_command(name: &str) -> bool {
+/// Whether `name` is a built-in command a project declaration may not
+/// redefine: a curated signature or a key command.
+pub fn is_builtin_command_name(name: &str) -> bool {
+    is_builtin_command(name)
+}
+
+pub(crate) fn is_builtin_command(name: &str) -> bool {
     matches!(name, "detokenize" | "string")
         || builtin().command(name).is_some()
         || ref_command(name).is_some()

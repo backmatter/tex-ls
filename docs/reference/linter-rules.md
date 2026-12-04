@@ -701,7 +701,7 @@ warning: missing-required-argument
 
 ## `undefined-ref`
 
-Report references to labels absent from the document. The rule requires a rooted project with every include resolved to an analyzed file, and labels that are written out: a macro that passes its argument on to `\label` defines labels the rule cannot list, so nothing is reported for such a document. It is inactive for stdin or without cross-file label resolution. No automatic fix is offered.
+Report references to labels absent from the document. The rule requires a rooted project with every include resolved to an analyzed file. A project macro that passes an argument to `\label` or `\ref` behind a literal prefix (`\newcommand{\figlabel}[1]{\label{fig:#1}}`) defines or references labels at each use; a macro whose keys cannot be read that way (a suffix, two computed keys, delimited parameters) leaves the document unchecked. Labels an xr `\externaldocument[prefix]{file}` imports are looked up in that document when the project contains it, and are not judged otherwise. The rule is inactive for stdin or without cross-file label resolution. No automatic fix is offered.
 
 This rule is **enabled by default**.
 
@@ -741,7 +741,7 @@ warning: undefined-citation
 
 ## `unreferenced-label`
 
-Report labels with no reference in the document. The rule requires a rooted project with every include resolved to an analyzed file, and references that are written out: a macro that passes its argument on to `\ref` may reference any label. It is inactive for stdin or without cross-file label resolution. No fix is offered because the author may want to add a reference or remove the label.
+Report labels with no reference in the document. The rule requires a rooted project with every include resolved to an analyzed file. A project macro that passes an argument to `\ref` behind a literal prefix (`\newcommand{\figref}[1]{Figure~\ref{fig:#1}}`) references a label at each use; a macro whose keys cannot be read that way leaves the document unchecked. References from a project document that imports this one with xr `\externaldocument` count. It is inactive for stdin or without cross-file label resolution. No fix is offered because the author may want to add a reference or remove the label.
 
 This rule is **enabled by default**.
 
@@ -804,7 +804,7 @@ warning: duplicate-package
 
 ## `unknown-package`
 
-Report a `\usepackage`, `\RequirePackage`, `\documentclass`, or `\LoadClass` whose package or class is neither a file of the project nor a name the TeX installation or TeX Live provides. The rule needs to know which files the project contains: the language server reports it once the editor has supplied a complete listing of the directories TeX would search, and stays silent otherwise. Loads inside `\IfFileExists` or a conditional branch are not checked.
+Report a `\usepackage`, `\RequirePackage`, `\documentclass`, or `\LoadClass` whose package or class is neither a file of the project nor a name the TeX installation or TeX Live provides. The rule needs to know which files the project contains: the language server reports it once the editor has supplied a complete listing of the directories TeX would search, and stays silent otherwise. The CLI reads the file system for files it lints from disk, and accepts any name TeX's own search (`TEXINPUTS`, `kpsewhich`) finds. Loads inside `\IfFileExists` or a conditional branch are not checked.
 
 This rule is **enabled by default**.
 
@@ -825,7 +825,7 @@ warning: unknown-package
 
 ## `missing-file`
 
-Report an `\input`, `\include`, `\subfile`, or `\import` whose `.tex` file does not exist. The rule needs to know which files the project contains: the language server reports it once the editor has supplied a complete listing of the directories TeX would search, and stays silent otherwise. Files with another extension are not checked, since the build often writes them itself; neither are `\InputIfFileExists`, loads inside `\IfFileExists` or a conditional branch, and documents that change `\input@path`.
+Report an `\input`, `\include`, `\subfile`, or `\import` whose `.tex` file does not exist. The rule needs to know which files the project contains: the language server reports it once the editor has supplied a complete listing of the directories TeX would search, and stays silent otherwise. The CLI reads the file system for files it lints from disk, and accepts any file TeX's own search (`TEXINPUTS`, `kpsewhich`) finds. Files with another extension are not checked, since the build often writes them itself; neither are `\InputIfFileExists`, loads inside `\IfFileExists` or a conditional branch, and documents that change `\input@path`.
 
 This rule is **enabled by default**.
 

@@ -8,12 +8,15 @@ use std::{
     path::{Path, PathBuf},
 };
 use tex_ls_analysis::{
-    linter::{Diagnostic, lint_document_with_kind},
+    linter::{Diagnostic, lint_document_with_missing_files, rules::missing_file::MissingReference},
     project::{
         CiteFileFacts, FileFacts, IncludeGraph, PackageOptionFacts, ResolvedCitations,
         ResolvedLabels, ResolvedPackageOptions, collect_bib_resource_targets,
         collect_include_edge_keys,
-        labels::{document_label_names, document_ref_names, is_document_root},
+        labels::{
+            LabelImport, document_label_imports, document_label_names, document_ref_names,
+            is_document_root,
+        },
         package_option_facts,
     },
     source::FileKind,
@@ -45,6 +48,8 @@ struct TexAnalysis {
     model: SemanticModel,
     facts: FileFacts,
     label_input: (PathBuf, Vec<SmolStr>, Vec<SmolStr>, bool),
+    /// xr label imports (`\externaldocument`).
+    label_imports: Vec<LabelImport>,
     cite_fact: CiteFileFacts,
     /// The file's declared-option surface when it is a `.sty`, feeding the
     /// cross-file package-option model (`unknown-option`).
@@ -55,11 +60,35 @@ struct TexAnalysis {
 /// no environment access), so [`super::run_lint`] maps it over all files with rayon. The
 /// resolver-feeding facts use the same pure helpers the salsa queries do, so CLI
 /// and LSP agree.
+/// A `.tex`-family source parsed ahead of model building, with the key
+/// wrappers it defines (see [`tex_ls_parser::semantic::define::wrappers`]).
+struct ParsedSource {
+    parsed: tex_ls_parser::parser::Parse,
+    wrappers: Vec<(SmolStr, Option<tex_ls_parser::declarations::CommandDecl>)>,
+}
+
+fn parse_source(
+    content: &str,
+    kind: FileKind,
+    declared: &ResolvedDeclarations,
+) -> Option<ParsedSource> {
+    if kind == FileKind::Bib {
+        return None;
+    }
+    let parsed = parse_with_declarations(content, kind.lex_config(), declared);
+    let wrappers = tex_ls_parser::semantic::define::wrappers::file_wrappers(&SyntaxNode::new_root(
+        parsed.green.clone(),
+    ));
+    Some(ParsedSource { parsed, wrappers })
+}
+
 fn analyze_source(
     path: &Path,
     content: &str,
     kind: FileKind,
+    parsed: Option<ParsedSource>,
     declared: &ResolvedDeclarations,
+    semantic: &ResolvedDeclarations,
 ) -> FileAnalysis {
     match kind {
         FileKind::Bib => {
@@ -97,7 +126,10 @@ fn analyze_source(
         | FileKind::Cls
         | FileKind::Dtx
         | FileKind::Ins => {
-            let parsed = parse_with_declarations(content, kind.lex_config(), declared);
+            let parsed = match parsed {
+                Some(parsed) => parsed.parsed,
+                None => parse_with_declarations(content, kind.lex_config(), declared),
+            };
             let diagnostics: Vec<Diagnostic> = parsed
                 .errors
                 .iter()
@@ -105,7 +137,7 @@ fn analyze_source(
                 .collect();
             let green = parsed.green;
             let root = SyntaxNode::new_root(green.clone());
-            let model = SemanticModel::build_with_declarations(&root, declared);
+            let model = SemanticModel::build_with_declarations(&root, semantic);
             let facts = FileFacts {
                 include_only: tex_ls_parser::semantic::roles::include_only(&root),
                 path: path.to_path_buf(),
@@ -117,6 +149,7 @@ fn analyze_source(
                 document_ref_names(&model),
                 is_document_root(&root),
             );
+            let label_imports = document_label_imports(&root, path.parent());
             let cite_fact = CiteFileFacts {
                 case_sensitive: tex_ls_analysis::project::citations::citation_case_sensitive(&root),
                 path: path.to_path_buf(),
@@ -138,6 +171,7 @@ fn analyze_source(
                 model,
                 facts,
                 label_input,
+                label_imports,
                 cite_fact,
                 option_facts,
             }))
@@ -150,12 +184,26 @@ pub(super) fn collect_project_diagnostics_with_bibliographies(
     sources: &[(PathBuf, String, FileKind)],
     declared: &ResolvedDeclarations,
     supplemental: &SupplementalBibliographies,
+    on_disk: bool,
 ) -> Vec<Diagnostic> {
     // Phase 1 — parse + analyze every source in parallel. Each task is pure and
     // returns only `Send` data (`analyze_source`); rayon preserves input order.
+    // Macros that pass an argument on to `\label` or `\ref` are read from every
+    // source first, so their uses count as labels and references everywhere.
+    let parsed: Vec<Option<ParsedSource>> = sources
+        .par_iter()
+        .map(|(_, content, kind)| parse_source(content, *kind, declared))
+        .collect();
+    let wrappers = tex_ls_parser::semantic::define::wrappers::agreed_wrappers(
+        parsed.iter().flatten().flat_map(|source| &source.wrappers),
+    );
+    let semantic = declared.with_inferred_commands(&wrappers);
     let analyses: Vec<FileAnalysis> = sources
         .par_iter()
-        .map(|(path, content, kind)| analyze_source(path, content, *kind, declared))
+        .zip(parsed)
+        .map(|((path, content, kind), parsed)| {
+            analyze_source(path, content, *kind, parsed, declared, &semantic)
+        })
         .collect();
 
     let mut diagnostics: Vec<Diagnostic> = Vec::new();
@@ -164,6 +212,7 @@ pub(super) fn collect_project_diagnostics_with_bibliographies(
     let mut supplemental_models = Vec::new();
     let mut facts: Vec<FileFacts> = Vec::new();
     let mut label_inputs = Vec::new();
+    let mut label_imports: Vec<(PathBuf, Vec<LabelImport>)> = Vec::new();
     let mut cite_facts: Vec<CiteFileFacts> = Vec::new();
     let mut option_facts: Vec<PackageOptionFacts> = Vec::new();
     // Cite keys per analyzed `.bib` path, feeding the cross-file citation resolver.
@@ -190,9 +239,11 @@ pub(super) fn collect_project_diagnostics_with_bibliographies(
                     model,
                     facts: f,
                     label_input,
+                    label_imports: imports,
                     cite_fact,
                     option_facts: o,
                 } = *tex;
+                label_imports.push((path.clone(), imports));
                 diagnostics.extend(d);
                 facts.push(f);
                 label_inputs.push(label_input);
@@ -219,7 +270,11 @@ pub(super) fn collect_project_diagnostics_with_bibliographies(
     // Phase 2 — cross-file resolution: a serial barrier (needs the whole analyzed
     // set) over the collected facts. Pure graph work, no re-parsing.
     let graph = IncludeGraph::build(&facts, None);
-    let resolved = ResolvedLabels::build(&label_inputs, &graph);
+    let resolved = ResolvedLabels::build(&label_inputs, &graph).with_imports(
+        label_imports
+            .iter()
+            .map(|(path, imports)| (path.as_path(), imports.as_slice())),
+    );
     let resolved_citations = ResolvedCitations::build_with_aliases(
         &cite_facts,
         &graph,
@@ -306,11 +361,39 @@ pub(super) fn collect_project_diagnostics_with_bibliographies(
         )
         .collect();
     let command_packages = tex_ls_analysis::project::PackageGraph::build(&package_facts);
+    // Where each document's sources resolve their file arguments, per root.
+    let contexts: HashMap<&Path, std::collections::BTreeMap<PathBuf, Vec<PathBuf>>> = analyzed
+        .iter()
+        .filter_map(|(path, _, _, _)| match resolved.candidate_roots(path) {
+            [root] => Some(root.as_path()),
+            _ => None,
+        })
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .map(|root| (root, graph.root_contexts(root)))
+        .collect();
+    let texts: HashMap<&Path, &str> = sources
+        .iter()
+        .map(|(path, text, _)| (path.as_path(), text.as_str()))
+        .collect();
     let lint_results: Vec<Vec<Diagnostic>> = analyzed
         .par_iter()
         .map(|(path, kind, green, model)| {
             let root = SyntaxNode::new_root(green.clone());
-            let mut findings = lint_document_with_kind(
+            let scope =
+                tex_ls_analysis::name_refs::macro_namespace(&resolved, &command_packages, path);
+            // `\input@path` moves the search to places this analysis does not model.
+            let missing = if !on_disk
+                || scope.iter().chain(std::iter::once(path)).any(|source| {
+                    texts
+                        .get(source.as_path())
+                        .is_some_and(|text| text.contains("input@path"))
+                }) {
+                Vec::new()
+            } else {
+                missing_files(path, &root, &resolved, &contexts, &texts)
+            };
+            let mut findings = lint_document_with_missing_files(
                 path,
                 *kind,
                 &root,
@@ -318,9 +401,8 @@ pub(super) fn collect_project_diagnostics_with_bibliographies(
                 Some(&resolved),
                 Some(&resolved_citations),
                 Some(&resolved_packages),
+                missing,
             );
-            let scope =
-                tex_ls_analysis::name_refs::macro_namespace(&resolved, &command_packages, path);
             tex_ls_analysis::linter::rules::unknown_command::suppress_defined(
                 &mut findings,
                 &green.to_string(),
@@ -348,4 +430,77 @@ pub(super) fn collect_project_diagnostics_with_bibliographies(
         diagnostics.extend(result);
     }
     diagnostics
+}
+
+/// The file arguments of `path` that provably name nothing, for `missing-file`
+/// and `unknown-package`. The command line reads the file system itself: a
+/// target is missing when its directory can be read in full and does not hold
+/// it, no analysed source is that file, and neither the bundled TeX Live
+/// metadata nor TeX's own search (`TEXINPUTS`, `kpsewhich`) finds the name.
+/// A source shared by several roots is not judged, as in the language server.
+fn missing_files(
+    path: &Path,
+    root: &SyntaxNode,
+    resolved: &ResolvedLabels,
+    contexts: &HashMap<&Path, std::collections::BTreeMap<PathBuf, Vec<PathBuf>>>,
+    texts: &HashMap<&Path, &str>,
+) -> Vec<MissingReference> {
+    let [compilation_root] = resolved.candidate_roots(path) else {
+        return Vec::new();
+    };
+    let Some(bases) = contexts
+        .get(compilation_root.as_path())
+        .and_then(|contexts| contexts.get(path))
+    else {
+        return Vec::new();
+    };
+    let directory = |path: &Path| match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent.to_path_buf(),
+        _ => PathBuf::from("."),
+    };
+    let working_dir = directory(compilation_root);
+    let root_directory = compilation_root.parent().unwrap_or(Path::new(""));
+    let mut references = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for base in bases {
+        for reference in tex_ls_analysis::external::links::file_references(
+            root,
+            Some(base),
+            Some(root_directory),
+            &[],
+        ) {
+            if seen.insert(reference.clone()) {
+                references.push(reference);
+            }
+        }
+    }
+    tex_ls_analysis::linter::rules::missing_file::missing_references(
+        &references,
+        |candidate| {
+            if texts.contains_key(candidate) {
+                return false;
+            }
+            let probe = if candidate.as_os_str().is_empty() {
+                Path::new(".")
+            } else {
+                candidate
+            };
+            match std::fs::metadata(probe) {
+                // A directory is not the file TeX looks for.
+                Ok(metadata) => metadata.is_dir(),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    match std::fs::read_dir(directory(candidate)) {
+                        Ok(entries) => entries.into_iter().all(|entry| entry.is_ok()),
+                        Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+                    }
+                }
+                Err(_) => false,
+            }
+        },
+        |stem, extensions| {
+            extensions.iter().any(|extension| {
+                tex_ls::texmf::tex_search_finds(&format!("{stem}.{extension}"), &working_dir)
+            })
+        },
+    )
 }

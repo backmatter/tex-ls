@@ -158,8 +158,11 @@ pub(super) fn run_lint(
     // Build project resolution before linting. The CLI and incremental queries
     // share the label, citation, and dependency extraction helpers.
     let supplemental = supplemental_bibliographies(&sources, declared);
+    // Files read from disk sit in directories the file system can list; stdin
+    // has no directory, so nothing can be proven missing for it.
+    let on_disk = paths.is_some();
     let mut diagnostics =
-        collect_project_diagnostics_with_bibliographies(&sources, declared, &supplemental);
+        collect_project_diagnostics_with_bibliographies(&sources, declared, &supplemental, on_disk);
 
     // Drop findings from rules the config/CLI deselected. Parse diagnostics
     // (`rule == "parse"`) are always kept (see `RuleSelection::is_active`).

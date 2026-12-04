@@ -143,6 +143,26 @@ pub fn lint_document_with_kind(
     lint_with(registry(), &ctx)
 }
 
+/// Like [`lint_document_with_kind`], for a host that has proven which file
+/// arguments name nothing ([`crate::linter::rules::missing_file::missing_references`]),
+/// so `unknown-package` and `missing-file` can report them.
+#[allow(clippy::too_many_arguments)]
+pub fn lint_document_with_missing_files(
+    path: &Path,
+    kind: FileKind,
+    root: &SyntaxNode,
+    model: &SemanticModel,
+    resolution: Option<&ResolvedLabels>,
+    citations: Option<&ResolvedCitations>,
+    packages: Option<&ResolvedPackageOptions>,
+    missing: Vec<crate::linter::rules::missing_file::MissingReference>,
+) -> Vec<Diagnostic> {
+    let mut ctx = RuleContext::new(path, root, model, resolution, citations, packages)
+        .with_missing_files(missing);
+    ctx.file_kind = kind;
+    lint_with(registry(), &ctx)
+}
+
 pub(crate) fn lint_document_context(ctx: &RuleContext<'_>) -> Vec<Diagnostic> {
     lint_with(registry(), ctx)
 }

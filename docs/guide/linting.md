@@ -63,11 +63,27 @@ The editor offers quick fixes to ignore `unknown-command` for the current constr
 or the whole file. These insert suppression comments and are never included in Fix
 All or marked as preferred corrections.
 
-The editor reports `unknown-package` and `missing-file` when a `\usepackage`,
-`\documentclass`, `\input`, `\include`, or `\subfile` names something that does not
-exist. Both need to know which files the project contains, so they appear only once
-the editor has supplied a complete listing of the directories TeX would search; the
-CLI does not report them.
+`unknown-package` and `missing-file` report a `\usepackage`, `\documentclass`,
+`\input`, `\include`, or `\subfile` that names something that does not exist. Both
+need to know which files the project contains. The editor reports them once it has
+supplied a complete listing of the directories TeX would search. The CLI reads the
+file system for files it lints from disk, not for standard input: a target is missing
+when its directory can be read and does not hold it, and neither the bundled TeX Live
+names nor TeX's own search finds it. That search covers `TEXINPUTS` and, through
+`kpsewhich`, the installed TeX trees, so a package or input found there is never
+reported.
+
+`undefined-ref` and `unreferenced-label` read project macros that pass an argument
+on to `\label` or a `\ref` command behind a literal prefix, such as
+`\newcommand{\figlabel}[1]{\label{fig:#1}}` or `\def\figref#1{Figure~\ref{fig:#1}}`.
+Each `\figlabel{plot}` defines `fig:plot` and each `\figref{plot}` references it.
+A macro whose keys cannot be read this way (a text after the parameter, several
+computed keys, delimited parameters, conflicting definitions) leaves the document
+unchecked. Labels imported with xr's `\externaldocument[prefix]{file}` are looked
+up in that document when the project contains it; keys under an import whose
+document is not part of the project are not judged. `\hyperref[key]{text}` counts as
+a reference to `key`. Text after `\end{document}` is never read by TeX, so labels and
+references written there count for nothing.
 
 The editor also checks definitions in acquired TeX sources that the document loads.
 Displayed listings, graphics, and BibTeX style files do not supply commands.

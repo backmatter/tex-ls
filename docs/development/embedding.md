@@ -75,7 +75,8 @@ file: publish a listing with `"complete": true` for the root directory and for e
 subdirectory the document reads from. Without that, the session reports neither
 rule. A name the project does not contain is still accepted when the `installed`
 index or the bundled TeX Live name lists provide it, so the `installed` category is
-optional for these rules.
+optional for these rules. The native CLI makes the same proof from the file system,
+with TeX's own search (`TEXINPUTS`, `kpsewhich`) in place of the `installed` index.
 
 The `installed` category replaces the installed-name index:
 

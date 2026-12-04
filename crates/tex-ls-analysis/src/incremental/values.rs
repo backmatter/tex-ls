@@ -61,6 +61,12 @@ pub enum QueryKind {
     /// A file's sorted, distinct `\ref`-key set (`file_refs`) — the reference
     /// firewall the cross-file label resolver consumes for `unreferenced-label`.
     FileRefs,
+    /// A file's xr label imports (`file_label_imports`).
+    FileLabelImports,
+    /// The label and reference wrappers a file defines (`file_key_wrappers`).
+    FileKeyWrappers,
+    /// The wrappers the project's definitions agree on (`project_key_wrappers`).
+    ProjectKeyWrappers,
     /// A file's sorted, distinct glossary/acronym key set
     /// (`file_glossary_keys`) — the firewall glossary key completion consumes.
     FileGlossaryKeys,
