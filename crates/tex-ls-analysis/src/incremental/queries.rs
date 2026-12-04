@@ -1104,6 +1104,10 @@ pub struct EditorSymbols {
     pub signatures: SignatureDb,
     pub commands: rustc_hash::FxHashSet<String>,
     pub environments: rustc_hash::FxHashSet<String>,
+    /// The commands and environments last defined by the format (`latex.ltx`):
+    /// the kernel, which the document and its loads have not redefined.
+    pub format_commands: rustc_hash::FxHashSet<String>,
+    pub format_environments: rustc_hash::FxHashSet<String>,
 }
 
 #[salsa::tracked(returns(ref))]
@@ -1213,9 +1217,12 @@ pub fn editor_symbols(db: &dyn IncrementalDb, origin: SourceInput) -> EditorSymb
         .map(|file| (file.path(db).clone(), *file))
         .collect();
     let mut roots = Vec::new();
+    let mut format = None;
     if let Observation::Present(metadata) = project.installed(db).as_ref()
         && let Some(path) = metadata.index.by_name.get("latex.ltx")
     {
+        let actual = super::inputs::file_alias_target(db, project, path).unwrap_or(path);
+        format = members.get(actual).copied();
         roots.push(path.clone());
     }
     let loaders = crate::name_refs::macro_roots(
@@ -1281,7 +1288,13 @@ pub fn editor_symbols(db: &dyn IncrementalDb, origin: SourceInput) -> EditorSymb
         else {
             unreachable!("only declarations are collected")
         };
+        let from_format = Some(root) == format;
         if *kind == crate::semantic::DefSiteKind::Command {
+            if from_format {
+                result.format_commands.insert(name.to_string());
+            } else {
+                result.format_commands.remove(name.as_str());
+            }
             let signature = alias.as_ref().and_then(|target| {
                 result.signatures.command(target).cloned().or_else(|| {
                     (!result.commands.contains(target.as_str()))
@@ -1306,6 +1319,11 @@ pub fn editor_symbols(db: &dyn IncrementalDb, origin: SourceInput) -> EditorSymb
                 result.signatures.insert_command(name.clone(), signature);
             }
         } else {
+            if from_format {
+                result.format_environments.insert(name.to_string());
+            } else {
+                result.format_environments.remove(name.as_str());
+            }
             result.environments.insert(name.to_string());
             result.signatures.remove_environment(name);
             result.signatures.merge_from(

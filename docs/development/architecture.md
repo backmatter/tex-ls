@@ -165,6 +165,8 @@ the selected root's resolved sources. Include edges and declarations are visited
 aliases copy the signature known at their declaration. Completion, completion resolve,
 hover, argument hints, and unknown-command checks use this view. Names with unproved
 arity remain known without invented argument slots and block rename collisions.
+The view keeps apart the names the format defines last, which completion ranks with
+the kernel rather than with the project.
 Traversal through a shared source uses the selected root's include context.
 Acquisition collects dependency requests from every candidate root of a shared
 source; individual feature requests retain their root context.
@@ -721,6 +723,10 @@ The action is not preferred or part of Fix All.
 Completion owns context classification, edits, citation traversal, ranking, and
 resolution under `tex-ls-protocol/src/completion`. Public compatibility exports keep
 existing caller paths. Feature modules import their dependencies explicitly.
+A command edit replaces the control word the lexer reads, so catcodes decide where a
+name ends. Command ranking counts the vocabularies the kernel imports as kernel, not
+as loaded packages, and moves a name the lexer would split at the cursor, at an `@`,
+`_` or `:` that is not a letter there, after every other name with the same match.
 
 Protocol documentation cards are shared by hover, completion resolve, and signature
 help. Signature presentation lives in `presentation/signatures.rs`; feature handlers
