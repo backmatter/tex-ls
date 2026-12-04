@@ -17,7 +17,7 @@ use tex_ls_parser::{
     ast::{AstNode, Environment},
     semantic::{
         LabelContext, SignatureDb,
-        signature::{KERNEL_PACKAGES, builtin, cwl, package_key},
+        signature::{builtin, cwl, package_key},
     },
     syntax::{SyntaxKind, SyntaxNode},
 };
@@ -239,13 +239,21 @@ pub(super) fn prepare_with_context(
         let environment = matches!(context, CompletionContext::EnvironmentName { .. });
         let loaded = loaded_packages(snapshot, path);
         let available = cwl().available_packages(loaded.iter().map(String::as_str));
+        let kernel_vocabularies = kernel_vocabularies();
         let symbols = snapshot.editor_symbols(file);
         for item in items.iter() {
             let name = item.label.as_str();
-            let project = if environment {
-                symbols.environments.contains(name)
+            // The format (`latex.ltx`) defines the kernel, not the project.
+            let (project, format) = if environment {
+                (
+                    symbols.environments.contains(name),
+                    symbols.format_environments.contains(name),
+                )
             } else {
-                symbols.commands.contains(name)
+                (
+                    symbols.commands.contains(name),
+                    symbols.format_commands.contains(name),
+                )
             };
             let providers = if environment {
                 cwl().environment_packages(name)
@@ -254,17 +262,19 @@ pub(super) fn prepare_with_context(
             };
             // The kernel vocabularies are always available; only a package
             // the document chose ranks as loaded.
-            let loaded = providers
-                .iter()
-                .any(|package| !KERNEL_PACKAGES.contains(package) && available.contains(*package));
-            let kernel = providers
-                .iter()
-                .any(|package| KERNEL_PACKAGES.contains(package))
+            let loaded = providers.iter().any(|package| {
+                !kernel_vocabularies.contains(package) && available.contains(*package)
+            });
+            let kernel = format
+                || providers
+                    .iter()
+                    .any(|package| kernel_vocabularies.contains(package))
                 || if environment {
                     builtin().environment(name).is_some()
                 } else {
                     builtin().command(name).is_some()
                 };
+            let project = project && !format;
             relevance.insert(
                 item.label.clone(),
                 if project || loaded {
@@ -275,6 +285,20 @@ pub(super) fn prepare_with_context(
                     2
                 },
             );
+        }
+        // Before the names observed in the project: a document that already
+        // uses `\begin` must not demote it to an undeclared name.
+        if matches!(context, CompletionContext::CommandName { .. }) {
+            for name in ["begin", "end"] {
+                if !items.iter().any(|item| item.label == name) {
+                    items.push(CompletionItem {
+                        label: name.into(),
+                        kind: Some(CompletionItemKind::Function),
+                        ..Default::default()
+                    });
+                    relevance.insert(name.into(), 1);
+                }
+            }
         }
         let mut seen: HashSet<_> = items.iter().map(|item| item.label.clone()).collect();
         for member in &members {
@@ -332,18 +356,6 @@ pub(super) fn prepare_with_context(
                 relevance.insert(item.label.clone(), 0);
             }
         }
-        if matches!(context, CompletionContext::CommandName { .. }) {
-            for name in ["begin", "end"] {
-                if !items.iter().any(|item| item.label == name) {
-                    items.push(CompletionItem {
-                        label: name.into(),
-                        kind: Some(CompletionItemKind::Function),
-                        ..Default::default()
-                    });
-                    relevance.insert(name.into(), 1);
-                }
-            }
-        }
         add_glyphs(items, Some(&symbols.signatures));
         if matches!(context, CompletionContext::CommandName { .. })
             && snapshot.file_text(file)[offset..].trim().is_empty()
@@ -365,6 +377,23 @@ pub(super) fn prepare_with_context(
                     insert_text_format: Some(InsertTextFormat::Snippet),
                     ..Default::default()
                 });
+            }
+        }
+        if matches!(context, CompletionContext::CommandName { .. }) {
+            // A name the lexer splits at the cursor (`\@author` outside
+            // `\makeatletter`, `\tl_set:Nn` outside expl3 code) is not that
+            // command here. It follows every name matched as well that is,
+            // keeping its order among the other split names.
+            let letters =
+                tex_ls_analysis::completion::CommandLetters::at(&root, offset, file_kind_for(path));
+            let split: HashSet<_> = items
+                .iter()
+                .map(|item| item.label.as_str())
+                .filter(|name| letters.split(name))
+                .collect();
+            for name in split {
+                let tier = relevance.get(name).copied().unwrap_or(1);
+                relevance.insert(name.to_owned(), tier + SPLIT_TIERS);
             }
         }
     }
@@ -394,6 +423,18 @@ fn set_label_details(
         item.label,
         item.detail.as_deref().unwrap_or("")
     ));
+}
+
+/// Relevance tiers a command name the lexer splits at the cursor moves down
+/// by, past every tier a name it reads whole is given.
+const SPLIT_TIERS: u8 = 4;
+
+/// The [`cwl`] vocabularies every document has: the kernel's, with the ones
+/// they import (expl3, tagpdf, the PDF management).
+fn kernel_vocabularies() -> &'static HashSet<&'static str> {
+    static KERNEL: std::sync::LazyLock<HashSet<&'static str>> =
+        std::sync::LazyLock::new(|| cwl().available_packages(std::iter::empty()));
+    &KERNEL
 }
 
 /// The classes and packages loaded by `path`'s document, as [`cwl`] names
@@ -453,7 +494,8 @@ pub(super) fn provider(
         }
         cwl().command_packages(name)
     };
-    if providers.is_empty() || providers.iter().any(|p| KERNEL_PACKAGES.contains(p)) {
+    let kernel = kernel_vocabularies();
+    if providers.is_empty() || providers.iter().any(|p| kernel.contains(p)) {
         return None;
     }
     let display = |key: &str| match key.strip_prefix("class-") {

@@ -413,6 +413,70 @@ fn command_name_span(token: &SyntaxToken, offset: TextSize) -> Option<rowan::Tex
     }
 }
 
+/// Whether `@`, and `_` and `:`, are letters at a position, so a control word
+/// there reads them as part of its name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CommandLetters {
+    /// `@`: in a package or class source and after `\makeatletter`.
+    pub at: bool,
+    /// `_` and `:`: after `\ExplSyntaxOn` or a `\ProvidesExpl…` declaration.
+    pub expl: bool,
+}
+
+impl CommandLetters {
+    /// The letters at byte `offset` of a `kind` source. Like the lexer, this
+    /// follows the toggles written as control words before `offset`, and
+    /// `\begingroup` or `\bgroup` saves them for `\endgroup` or `\egroup` to
+    /// restore. A `.dtx` switches catcodes between its documentation and its
+    /// code, so there every one of these characters counts as a letter.
+    pub fn at(root: &SyntaxNode, offset: usize, kind: crate::source::FileKind) -> Self {
+        use crate::parser::lexer::{ExplToggle, LatexFlavor, expl_toggle};
+        if kind == crate::source::FileKind::Dtx {
+            return Self {
+                at: true,
+                expl: true,
+            };
+        }
+        let offset = TextSize::new(offset.min(u32::MAX as usize) as u32);
+        let mut letters = Self {
+            at: kind.latex_flavor() == LatexFlavor::Package,
+            expl: false,
+        };
+        let mut saved = Vec::new();
+        for token in root
+            .descendants_with_tokens()
+            .filter_map(|element| element.into_token())
+            .take_while(|token| token.text_range().end() <= offset)
+            .filter(|token| token.kind() == SyntaxKind::CONTROL_WORD)
+        {
+            match token.text() {
+                "\\makeatletter" => letters.at = true,
+                "\\makeatother" => letters.at = false,
+                "\\begingroup" | "\\bgroup" => saved.push(letters),
+                "\\endgroup" | "\\egroup" => letters = saved.pop().unwrap_or(letters),
+                text => {
+                    if let Some(toggle) = expl_toggle(text) {
+                        letters.expl = toggle == ExplToggle::On;
+                    }
+                }
+            }
+        }
+        letters
+    }
+
+    /// Whether the lexer splits the command `name` here, at an `@`, `_` or `:`
+    /// that is not a letter (`\@author` outside `\makeatletter`). A control
+    /// symbol (`\@`, `\_`) is never split.
+    pub fn split(self, name: &str) -> bool {
+        name.chars().nth(1).is_some()
+            && name.chars().any(|character| match character {
+                '@' => !self.at,
+                '_' | ':' => !self.expl,
+                _ => false,
+            })
+    }
+}
+
 /// A group context when `token` sits inside a `NAME_GROUP` (environment name) or
 /// a command's `GROUP` argument (label key or file path).
 fn group_context(
@@ -1269,6 +1333,74 @@ mod tests {
                 "{marked:?}"
             );
         }
+    }
+
+    #[test]
+    fn command_letters_are_the_ones_the_lexer_reads() {
+        use crate::source::FileKind;
+        for (marked, kind) in [
+            ("|", FileKind::Tex),
+            ("|", FileKind::Sty),
+            ("|", FileKind::Cls),
+            ("|", FileKind::CodeTex),
+            ("\\makeatletter\n|", FileKind::Tex),
+            ("\\makeatletter\n\\makeatother\n|", FileKind::Tex),
+            ("\\makeatother\n|", FileKind::Sty),
+            ("\\begingroup\\makeatletter\n| \\endgroup", FileKind::Tex),
+            ("\\begingroup\\makeatletter\\endgroup\n|", FileKind::Tex),
+            ("\\bgroup\\makeatother\\egroup\n|", FileKind::Sty),
+            ("\\ExplSyntaxOn\n|", FileKind::Tex),
+            ("\\ExplSyntaxOn\n\\ExplSyntaxOff\n|", FileKind::Tex),
+            ("\\ProvidesExplPackage{p}{}{}{}\n|", FileKind::Sty),
+            ("\\begingroup\\ExplSyntaxOn\\endgroup\n|", FileKind::Tex),
+            ("\\makeatletter\\ExplSyntaxOn\n|", FileKind::Tex),
+            // Only a control word toggles.
+            ("% \\makeatletter\n|", FileKind::Tex),
+            ("\\verb+\\ExplSyntaxOn+\n|", FileKind::Tex),
+            // The cursor's own word has not been read yet.
+            ("\\makeat|letter", FileKind::Tex),
+        ] {
+            let offset = marked.find('|').expect("a `|` cursor");
+            let source = marked.replacen('|', "", 1);
+            let parse = |text: &str| {
+                SyntaxNode::new_root(
+                    crate::parser::parse_with_flavor(text, kind.lex_config()).green,
+                )
+            };
+            let letters = CommandLetters::at(&parse(&source), offset, kind);
+            // The word the lexer reads when `probe` is typed at the cursor.
+            let read = |probe: &str| {
+                let text = format!("{}{probe} {}", &source[..offset], &source[offset..]);
+                let at = TextSize::new(offset as u32 + 1);
+                let token = tex_ls_parser::syntax::token_at_offset(&parse(&text), at)
+                    .right_biased()
+                    .unwrap();
+                token.text() == probe
+            };
+            assert_eq!(letters.at, read("\\q@q"), "`@` in {marked:?} {kind:?}");
+            assert_eq!(letters.expl, read("\\q_q:q"), "`_` in {marked:?} {kind:?}");
+        }
+        // A `.dtx` switches catcodes between documentation and code.
+        let root = root("");
+        assert_eq!(
+            CommandLetters::at(&root, 0, FileKind::Dtx),
+            CommandLetters {
+                at: true,
+                expl: true
+            }
+        );
+        let document = CommandLetters {
+            at: false,
+            expl: false,
+        };
+        assert!(document.split("@author") && document.split("tl_set:Nn"));
+        // A control symbol, and a name split at another character, stay.
+        assert!(!document.split("@") && !document.split("_") && !document.split("verb*"));
+        let package = CommandLetters {
+            at: true,
+            expl: false,
+        };
+        assert!(!package.split("@author") && package.split("__kernel_x:n"));
     }
 
     #[test]

@@ -169,6 +169,104 @@ fn a_backslash_before_a_line_break_space_or_symbol_offers_commands() {
 }
 
 #[test]
+fn a_bare_backslash_lists_the_kernel_without_imported_or_observed_detours() {
+    // Nothing is loaded or defined, so the list is the kernel's names in order.
+    // The vocabularies the kernel imports (tagpdf, the PDF management) are part
+    // of it, not packages the document chose.
+    let document = "\\documentclass{article}\n\\begin{document}\n\\|\n\\end{document}\n";
+    let items = completions(document);
+    assert_eq!(items.len(), crate::completion::rank::RESULT_LIMIT);
+    let labels: Vec<_> = items.iter().map(|item| item.label.to_lowercase()).collect();
+    assert!(labels.is_sorted(), "{labels:?}");
+    let items = completions(&document.replace("\\|", "\\hrefp|"));
+    let item = items.iter().find(|item| item.label == "hrefpdf").unwrap();
+    assert_eq!(item.detail, None, "the article class does not provide it");
+    // A document that already uses `\begin` still gets it as a kernel command,
+    // not as an undeclared name ranked after every other.
+    let items = completions(&document.replace("\\|", "\\b|"));
+    let begin = items
+        .iter()
+        .find(|item| item.label == "begin")
+        .expect("`\\begin` is offered");
+    assert_eq!(begin.detail, None);
+}
+
+#[test]
+fn format_definitions_rank_as_kernel_and_split_names_last() {
+    use tex_ls_analysis::external::{
+        ExternalInputKind, ExternalInputs, InstalledMetadata, Observation,
+    };
+    use tex_ls_analysis::project::texmf::TexmfIndex;
+    // The document's macros, then the kernel the format defines, then the
+    // names the lexer splits at the cursor: the document's before the format's.
+    // `@` is a letter under `\makeatletter` until `\makeatother` or the end of
+    // the group, and `_` and `:` are letters in expl3 code.
+    let template = "\\documentclass{article}\n\\newcommand{\\zzdoc}{}\n\\makeatletter\n\\def\\zz@mine{}\nA\n\\makeatother\n\\ExplSyntaxOn\n\\cs_new:Npn \\zz_mine:n #1 {}\nB\n\\ExplSyntaxOff\n\\begingroup\\makeatletter\\endgroup\n\\begin{document}\nC\n\\end{document}\n";
+    for (cursor, expected) in [
+        (
+            "A",
+            ["zz@mine", "zzdoc", "zz@internal", "zzformat", "zz_mine:n"],
+        ),
+        (
+            "B",
+            ["zz_mine:n", "zzdoc", "zzformat", "zz@mine", "zz@internal"],
+        ),
+        (
+            "C",
+            ["zzdoc", "zzformat", "zz@mine", "zz_mine:n", "zz@internal"],
+        ),
+    ] {
+        let marked = ["A", "B", "C"]
+            .into_iter()
+            .fold(template.to_owned(), |marked, place| {
+                marked.replace(
+                    &format!("\n{place}\n"),
+                    if place == cursor { "\n\\zz|\n" } else { "\n" },
+                )
+            });
+        let (mut db, path, _, position) = document(&marked);
+        let format = path.parent().unwrap().join("texmf/latex.ltx");
+        let token = db
+            .begin_external_refresh(db.project_id(), ExternalInputKind::Installed)
+            .unwrap();
+        db.apply_external_inputs(
+            token,
+            ExternalInputs::Installed(Observation::Present(InstalledMetadata {
+                toolchain: "test".into(),
+                index: TexmfIndex::from_files([("latex.ltx".into(), format.clone())].into()),
+            })),
+        )
+        .unwrap();
+        db.apply_change(
+            &format,
+            "\\def\\zz@internal{}\n\\def\\zzformat{}\n\\def\\@author{}\n\\def\\@date{}\n",
+            None,
+        );
+        let snapshot = db.snapshot();
+        let uri = path_to_uri(&path).unwrap();
+        let labels: Vec<_> = compute_completion(&snapshot, &uri, &path, ENC, position)
+            .items
+            .into_iter()
+            .map(|item| item.label)
+            .collect();
+        assert_eq!(labels[..expected.len()], expected, "at {cursor}");
+        if cursor == "C" {
+            // A bare `\` opens on names the document can type, not on kernel
+            // internals.
+            let bare = Position::new(position.line, position.character - 2);
+            let items = compute_completion(&snapshot, &uri, &path, ENC, bare).items;
+            assert!(
+                items
+                    .iter()
+                    .all(|item| item.label.len() == 1 || !item.label.contains(['@', '_', ':'])),
+                "{:?}",
+                items.iter().map(|item| &item.label).collect::<Vec<_>>()
+            );
+        }
+    }
+}
+
+#[test]
 fn completion_names_the_package_that_provides_a_command() {
     let source = "\\documentclass{beamer}\n\\usepackage{amsmath,graphicx}\n\\begin{document}\n\\|\n\\end{document}\n";
     for (prefix, label, detail) in [
