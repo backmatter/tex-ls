@@ -164,11 +164,11 @@ warning: obsolete-environment
 
 ## `primitive-command`
 
-Report plain-TeX primitives with LaTeX alternatives. Most replacements restructure arguments, such as `\over` becoming `\frac`, so no automatic fix is offered. tex-ls-equivalent replacements such as `\sb` to `_` and `\sp` to `^` have safe fixes. Locally redefined names are excluded, and commands referenced by `\let` or `\ifx` receive no fix.
+Report TeX primitives and plain-TeX commands that LaTeX supersedes: the primitives `\over`, `\atop`, `\above`, `\eqno`, and `\leqno`; the macros `\choose` and `\centerline`; and the aliases `\sb` and `\sp`. Most replacements restructure arguments, such as `\over` becoming `\frac`, so no automatic fix is offered. `\sb` and `\sp` have safe fixes to `_` and `^`. Locally redefined names are excluded, and commands referenced by `\let` or `\ifx` receive no fix.
 
 This rule is **enabled by default**.
 
-A plain-TeX fraction primitive (report-only; the LaTeX form restructures its operands):
+A TeX fraction primitive (report-only; the LaTeX form restructures its operands):
 
 ```tex
 $a \over b$
@@ -179,7 +179,21 @@ warning: primitive-command
  --> example.tex:1:4
   |
 1 | $a \over b$
-  |    ^^^^^ `\over` is a raw TeX primitive; use `\frac{...}{...}`
+  |    ^^^^^ `\over` is a TeX primitive; use `\frac{...}{...}`
+```
+
+A plain-TeX macro that LaTeX keeps for compatibility (report-only):
+
+```tex
+\centerline{Results}
+```
+
+```text
+warning: primitive-command
+ --> example.tex:1:1
+  |
+1 | \centerline{Results}
+  | ^^^^^^^^^^^ `\centerline` is a plain-TeX macro; use `\centering` or the `center` environment
 ```
 
 The plain-TeX subscript alias, carrying a safe swap to `_`:
@@ -193,7 +207,7 @@ warning: primitive-command
  --> example.tex:1:3
   |
 1 | $x\sb2$
-  |   ^^^ `\sb` is a raw TeX primitive; use `_`
+  |   ^^^ `\sb` is a plain-TeX alias; use `_`
 ```
 
 After applying the fix:
