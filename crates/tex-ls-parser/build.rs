@@ -294,6 +294,41 @@ struct RawDb {
     environments: BTreeMap<String, RawEnvironment>,
 }
 
+/// Names each distinct value expression once as a `const`, so a map of thousands
+/// of entries repeats a short name instead of a constructor call. The CWL tier has
+/// ~21k commands but only a few dozen distinct signatures, and rustc's const
+/// evaluation of one call per entry needed several GB to compile.
+struct Consts<'a> {
+    prefix: &'a str,
+    ty: &'a str,
+    names: BTreeMap<String, String>,
+    out: String,
+}
+
+impl<'a> Consts<'a> {
+    fn new(prefix: &'a str, ty: &'a str) -> Self {
+        Self {
+            prefix,
+            ty,
+            names: BTreeMap::new(),
+            out: String::new(),
+        }
+    }
+
+    fn name(&mut self, value: String) -> String {
+        let next = self.names.len();
+        let (prefix, ty, out) = (self.prefix, self.ty, &mut self.out);
+        self.names
+            .entry(value)
+            .or_insert_with_key(|value| {
+                let name = format!("{prefix}_{next}");
+                writeln!(out, "const {name}: {ty} = {value};").unwrap();
+                name
+            })
+            .clone()
+    }
+}
+
 /// Bake the bulk CWL signature tier into `$OUT_DIR/cwl_signatures.rs` as a `phf`
 /// map (see the module docs).
 fn generate_cwl_signatures() {
@@ -302,14 +337,17 @@ fn generate_cwl_signatures() {
     );
     let db: RawDb = serde_json::from_str(&json).expect("data/cwl_signatures.json must be valid");
 
+    let mut command_sigs = Consts::new("CWL_COMMAND_SIG", "CommandSig");
     let mut commands = phf_codegen::Map::new();
     for (name, sig) in &db.commands {
-        commands.entry(name.as_str(), sig.render());
+        commands.entry(name.as_str(), command_sigs.name(sig.render()));
     }
+    let mut environment_sigs = Consts::new("CWL_ENVIRONMENT_SIG", "EnvironmentSig");
     let mut environments = phf_codegen::Map::new();
     for (name, sig) in &db.environments {
-        environments.entry(name.as_str(), sig.render());
+        environments.entry(name.as_str(), environment_sigs.name(sig.render()));
     }
+    let mut package_lists = Consts::new("CWL_PACKAGE_LIST", "&[&str]");
 
     let mut out = String::new();
     writeln!(
@@ -338,7 +376,10 @@ fn generate_cwl_signatures() {
     ] {
         let mut map = phf_codegen::Map::new();
         for (symbol, packages) in packages {
-            map.entry(symbol.as_str(), format!("&{packages:?}"));
+            map.entry(
+                symbol.as_str(),
+                package_lists.name(format!("&{packages:?}")),
+            );
         }
         writeln!(
             out,
@@ -362,6 +403,9 @@ fn generate_cwl_signatures() {
             set.build()
         )
         .unwrap();
+    }
+    for consts in [&command_sigs, &environment_sigs, &package_lists] {
+        out.push_str(&consts.out);
     }
     let path = Path::new(&env::var("OUT_DIR").unwrap()).join("cwl_signatures.rs");
     let mut file = BufWriter::new(File::create(&path).unwrap());
