@@ -90,6 +90,61 @@ pub fn document_glossary_keys(model: &SemanticModel) -> Vec<SmolStr> {
     keys
 }
 
+/// One xr import, `\externaldocument[prefix]{file}`: the labels of `file`'s
+/// document, each under `prefix`, become labels of this document.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct LabelImport {
+    /// The literal prefix, empty without one. A computed prefix is recorded as
+    /// an empty prefix with an unknown target, so every key may be imported.
+    pub prefix: SmolStr,
+    /// The imported document's source, or `None` when the name is computed.
+    pub target: Option<PathBuf>,
+}
+
+/// The xr label imports in `root` (`\externaldocument`, `\zexternaldocument`),
+/// with targets resolved against `base_dir` like an `\input`.
+pub fn document_label_imports(root: &SyntaxNode, base_dir: Option<&Path>) -> Vec<LabelImport> {
+    let literal = |text: &str| !text.contains(['\\', '#', '{', '}']);
+    let mut imports: Vec<LabelImport> = root
+        .descendants()
+        .filter(|node| node.kind() == SyntaxKind::COMMAND)
+        .filter(|node| {
+            command_name(node).is_some_and(|name| {
+                matches!(name.as_str(), "externaldocument" | "zexternaldocument")
+            })
+        })
+        .map(|command| {
+            let prefix = command
+                .children()
+                .find(|node| node.kind() == SyntaxKind::OPTIONAL)
+                .map(|optional| {
+                    let text = optional.text().to_string();
+                    let inner = text.strip_prefix('[').unwrap_or(&text);
+                    inner.strip_suffix(']').unwrap_or(inner).trim().to_owned()
+                })
+                .unwrap_or_default();
+            let target = tex_ls_parser::ast::nth_group_text(&command, 0)
+                .map(|name| name.trim().to_owned())
+                .filter(|name| !name.is_empty() && literal(name))
+                .map(|name| super::include::resolve_tex(PathBuf::from(name), base_dir));
+            if literal(&prefix) {
+                LabelImport {
+                    prefix: prefix.into(),
+                    target,
+                }
+            } else {
+                LabelImport {
+                    prefix: SmolStr::default(),
+                    target: None,
+                }
+            }
+        })
+        .collect();
+    imports.sort_by(|a, b| (&a.prefix, &a.target).cmp(&(&b.prefix, &b.target)));
+    imports.dedup();
+    imports
+}
+
 /// Whether `root` carries a `\documentclass` or a `\begin{document}` — the
 /// document-root signal gating the `undefined-ref` lint (see [`ResolvedLabels`]).
 /// Shared by the CLI and the `crate::incremental::file_is_document_root`
@@ -160,6 +215,12 @@ pub struct ResolvedLabels {
     /// Whether a package or class source of the project computes label keys,
     /// and whether one computes reference keys. Any document may load it.
     package_patterns: (bool, bool),
+    /// Per component, its xr imports: the prefix and the imported document's
+    /// component, `None` when that document is not analysed.
+    imports: Vec<Vec<(SmolStr, Option<usize>)>>,
+    /// Per component, the prefixes it is imported under, each with the
+    /// importing components.
+    importers: Vec<Vec<(SmolStr, Vec<usize>)>>,
 }
 
 impl ResolvedLabels {
@@ -246,7 +307,83 @@ impl ResolvedLabels {
             roots: partition.roots.clone(),
             components: components.into_iter().map(Arc::new).collect(),
             package_patterns,
+            imports: Vec::new(),
+            importers: Vec::new(),
         }
+    }
+
+    /// Add the xr imports each file makes ([`document_label_imports`]). They
+    /// count for every namespace the file belongs to.
+    pub fn with_imports<'a>(
+        mut self,
+        files: impl IntoIterator<Item = (&'a Path, &'a [LabelImport])>,
+    ) -> Self {
+        let mut views: HashMap<&Path, Vec<usize>> = HashMap::new();
+        for (id, scope) in self.scopes.iter().enumerate() {
+            for path in scope {
+                views.entry(path.as_path()).or_default().push(id);
+            }
+        }
+        let mut imports = vec![Vec::new(); self.components.len()];
+        for (path, list) in files {
+            for &id in views.get(path).map_or(&[][..], Vec::as_slice) {
+                for import in list {
+                    let target = import
+                        .target
+                        .as_ref()
+                        .and_then(|target| self.component_of.get(target).copied());
+                    imports[id].push((import.prefix.clone(), target));
+                }
+            }
+        }
+        self.set_imports(imports);
+        self
+    }
+
+    fn set_imports(&mut self, mut imports: Vec<Vec<(SmolStr, Option<usize>)>>) {
+        let mut importers: Vec<std::collections::BTreeMap<SmolStr, Vec<usize>>> =
+            vec![Default::default(); self.components.len()];
+        for (id, list) in imports.iter_mut().enumerate() {
+            list.sort_unstable();
+            list.dedup();
+            for (prefix, target) in list.iter() {
+                if let Some(target) = target {
+                    importers[*target]
+                        .entry(prefix.clone())
+                        .or_default()
+                        .push(id);
+                }
+            }
+        }
+        self.imports = imports;
+        self.importers = importers
+            .into_iter()
+            .map(|by_prefix| by_prefix.into_iter().collect())
+            .collect();
+    }
+
+    /// Whether `name` may be a label an xr import brings into `file`'s
+    /// namespace: its prefix matches and the imported document defines the
+    /// rest, or that document's labels cannot all be listed.
+    pub fn is_imported(&self, file: &Path, name: &str) -> bool {
+        let Some(&id) = self.component_of.get(file) else {
+            return false;
+        };
+        self.imports.get(id).is_some_and(|imports| {
+            imports.iter().any(|(prefix, target)| {
+                let Some(rest) = name.strip_prefix(prefix.as_str()) else {
+                    return false;
+                };
+                let Some(target) = *target else {
+                    return true;
+                };
+                let component = &self.components[target];
+                !component.closed
+                    || component.label_patterns
+                    || self.package_patterns.0
+                    || component.defs.contains_key(rest)
+            })
+        })
     }
 
     /// Candidate document roots in deterministic order. Multiple roots require
@@ -291,9 +428,17 @@ impl ResolvedLabels {
     /// closed, rooted namespace (see [`is_closed`](Self::is_closed) /
     /// [`is_root_component`](Self::is_root_component)).
     pub fn is_referenced(&self, file: &Path, name: &str) -> bool {
-        self.component_of
-            .get(file)
-            .is_some_and(|&id| self.components[id].refs.contains(name))
+        self.component_of.get(file).is_some_and(|&id| {
+            self.components[id].refs.contains(name)
+                || self.importers.get(id).is_some_and(|importers| {
+                    importers.iter().any(|(prefix, importers)| {
+                        let key = format!("{prefix}{name}");
+                        importers
+                            .iter()
+                            .any(|importer| self.components[*importer].refs.contains(key.as_str()))
+                    })
+                })
+        })
     }
 
     /// All member files sharing `file`'s namespace (its connected component),
@@ -334,10 +479,15 @@ impl ResolvedLabels {
     /// `unreferenced-label`.
     pub fn lists_every_reference(&self, file: &Path) -> bool {
         !self.package_patterns.1
-            && self
-                .component_of
-                .get(file)
-                .is_some_and(|&id| !self.components[id].ref_patterns)
+            && self.component_of.get(file).is_some_and(|&id| {
+                !self.components[id].ref_patterns
+                    && self.importers.get(id).is_none_or(|importers| {
+                        importers
+                            .iter()
+                            .flat_map(|(_, importers)| importers)
+                            .all(|importer| !self.components[*importer].ref_patterns)
+                    })
+            })
     }
 
     /// Whether `file`'s namespace contains a document root. Gates `undefined-ref`
@@ -377,8 +527,10 @@ pub(crate) fn resolved_labels(db: &dyn IncrementalDb, context: ProjectInput) -> 
                         .any(|name| is_key_pattern(name)),
             )
         });
-    ResolvedLabels {
+    let mut resolved = ResolvedLabels {
         package_patterns,
+        imports: Vec::new(),
+        importers: Vec::new(),
         scopes: super::root_views::include_components(db, context)
             .scopes
             .clone(),
@@ -389,10 +541,28 @@ pub(crate) fn resolved_labels(db: &dyn IncrementalDb, context: ProjectInput) -> 
             .component_of
             .clone(),
         components: representatives
-            .into_iter()
-            .map(|representative| component_labels(db, representative).clone())
+            .iter()
+            .map(|&representative| component_labels(db, representative).clone())
             .collect(),
-    }
+    };
+    let imports = representatives
+        .iter()
+        .map(|&representative| {
+            let mut imports = Vec::new();
+            for &member in super::root_views::members(db, representative) {
+                for import in crate::incremental::file_label_imports(db, member) {
+                    let target = import
+                        .target
+                        .as_ref()
+                        .and_then(|target| resolved.component_of.get(target).copied());
+                    imports.push((import.prefix.clone(), target));
+                }
+            }
+            imports
+        })
+        .collect();
+    resolved.set_imports(imports);
+    resolved
 }
 
 #[salsa::tracked(returns(ref))]
@@ -674,6 +844,52 @@ mod tests {
         let r = files(&["#1"]);
         assert!(!r.lists_every_label(one) && !r.lists_every_label(two));
         assert!(r.lists_every_reference(one));
+    }
+
+    #[test]
+    fn xr_imports_resolve_against_the_imported_document() {
+        let g = graph(&[("/p/a.tex", &[]), ("/p/b.tex", &[])]);
+        let imports = [LabelImport {
+            prefix: "B-".into(),
+            target: Some(PathBuf::from("/p/b.tex")),
+        }];
+        let r = ResolvedLabels::build(
+            &[
+                (
+                    "/p/a.tex".into(),
+                    names(&["here"]),
+                    names(&["B-there", "B-gone"]),
+                    true,
+                ),
+                (
+                    "/p/b.tex".into(),
+                    names(&["there", "unused"]),
+                    names(&[]),
+                    true,
+                ),
+            ],
+            &g,
+        )
+        .with_imports([(Path::new("/p/a.tex"), &imports[..])]);
+        let (a, b) = (Path::new("/p/a.tex"), Path::new("/p/b.tex"));
+        assert!(r.is_imported(a, "B-there"));
+        assert!(!r.is_imported(a, "B-gone"));
+        assert!(!r.is_imported(a, "here") && !r.is_imported(b, "B-there"));
+        // The importing document's references reach the imported labels.
+        assert!(r.is_referenced(b, "there"));
+        assert!(!r.is_referenced(b, "unused"));
+        assert!(r.lists_every_reference(b));
+        // An import of a document that is not analysed may bring any key.
+        let unknown = [LabelImport {
+            prefix: "C-".into(),
+            target: Some(PathBuf::from("/p/c.tex")),
+        }];
+        let r = ResolvedLabels::build(
+            &[("/p/a.tex".into(), names(&[]), names(&[]), true)],
+            &graph(&[("/p/a.tex", &[])]),
+        )
+        .with_imports([(a, &unknown[..])]);
+        assert!(r.is_imported(a, "C-anything") && !r.is_imported(a, "other"));
     }
 
     #[test]

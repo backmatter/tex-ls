@@ -95,6 +95,158 @@ fn labels_defined_by_a_project_macro_are_not_reported_as_undefined() {
     assert_eq!(undefined(plain.path()), 1);
 }
 
+/// Findings of one rule over `dir`, as `(file name, message)` pairs.
+fn findings(dir: &Path, rule: &str) -> Vec<(String, String)> {
+    let output = lint(dir, &["--output=json", "--select", rule, "."], None);
+    let findings: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    findings
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|finding| {
+            let path = Path::new(finding["path"].as_str().unwrap());
+            (
+                path.file_name().unwrap().to_string_lossy().into_owned(),
+                finding["message"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn wrappers_from_another_file_define_and_reference_labels() {
+    let dir = repo_dir();
+    for (path, source) in [
+        (
+            "main.tex",
+            "\\documentclass{article}\n\\input{macros}\n\\begin{document}\n\\input{body}\n\\end{document}\n",
+        ),
+        (
+            "macros.tex",
+            "\\newcommand{\\figlabel}[1]{\\label{fig:#1}}\n\\newcommand\\figref[1]{Figure~\\ref{fig:#1}}\n",
+        ),
+        (
+            "body.tex",
+            "\\figlabel{a} \\figlabel{b} See \\figref{a} and \\ref{fig:c}.\n",
+        ),
+    ] {
+        std::fs::write(dir.path().join(path), source).unwrap();
+    }
+    let undefined = findings(dir.path(), "undefined-ref");
+    assert_eq!(undefined.len(), 1, "{undefined:?}");
+    assert_eq!(undefined[0].0, "body.tex");
+    assert!(undefined[0].1.contains("fig:c"));
+    let unreferenced = findings(dir.path(), "unreferenced-label");
+    assert_eq!(unreferenced.len(), 1, "{unreferenced:?}");
+    assert!(unreferenced[0].1.contains("fig:b"));
+}
+
+#[test]
+fn xr_imports_are_resolved_against_the_imported_document() {
+    let dir = repo_dir();
+    for (path, source) in [
+        (
+            "one.tex",
+            "\\documentclass{article}\n\\usepackage{xr}\n\\externaldocument[two-]{two}\n\\begin{document}\n\\ref{two-sec:a} \\ref{two-sec:gone} \\ref{local}\n\\end{document}\n",
+        ),
+        (
+            "two.tex",
+            "\\documentclass{article}\n\\begin{document}\n\\section{A}\\label{sec:a}\\section{B}\\label{sec:b}\n\\end{document}\n",
+        ),
+    ] {
+        std::fs::write(dir.path().join(path), source).unwrap();
+    }
+    let undefined = findings(dir.path(), "undefined-ref");
+    assert_eq!(undefined.len(), 2, "{undefined:?}");
+    assert!(
+        undefined
+            .iter()
+            .any(|(_, message)| message.contains("two-sec:gone"))
+    );
+    assert!(
+        undefined
+            .iter()
+            .any(|(_, message)| message.contains("local"))
+    );
+    // `sec:a` is referenced from the importing document.
+    let unreferenced = findings(dir.path(), "unreferenced-label");
+    assert_eq!(unreferenced.len(), 1, "{unreferenced:?}");
+    assert_eq!(unreferenced[0].0, "two.tex");
+    assert!(unreferenced[0].1.contains("sec:b"));
+}
+
+#[test]
+fn missing_files_and_packages_are_proven_from_the_file_system() {
+    let dir = repo_dir();
+    let inputs = TempDir::new().unwrap();
+    std::fs::create_dir(dir.path().join("sub")).unwrap();
+    for (path, source) in [
+        (
+            "main.tex",
+            "\\documentclass{article}\n\\usepackage{amsmath}\n\\usepackage{amsmth}\n\\usepackage{localpkg}\n\\usepackage{searchpkg}\n\\begin{document}\n\\input{chapter}\n\\input{nochapter}\n\\input{sub/part}\n\\input{searched}\n\\IfFileExists{optional.tex}{\\input{optional}}{}\n\\end{document}\n",
+        ),
+        ("chapter.tex", "Chapter.\n"),
+        ("sub/part.tex", "Part.\n"),
+        ("localpkg.sty", "\\ProvidesPackage{localpkg}\n"),
+    ] {
+        std::fs::write(dir.path().join(path), source).unwrap();
+    }
+    std::fs::write(
+        inputs.path().join("searchpkg.sty"),
+        "\\ProvidesPackage{searchpkg}\n",
+    )
+    .unwrap();
+    std::fs::write(inputs.path().join("searched.tex"), "Searched.\n").unwrap();
+    let run = |args: &[&str], stdin: Option<&str>| {
+        let output = lint_with_env(
+            dir.path(),
+            &[
+                &[
+                    "--output=json",
+                    "--select",
+                    "unknown-package",
+                    "--select",
+                    "missing-file",
+                ],
+                args,
+            ]
+            .concat(),
+            stdin,
+            &[("TEXINPUTS", inputs.path())],
+        );
+        let findings: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        findings
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|finding| {
+                (
+                    finding["rule"].as_str().unwrap().to_owned(),
+                    finding["message"].as_str().unwrap().to_owned(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    // Only the main file is linted; the other sources are found on disk, and
+    // TEXINPUTS supplies `searchpkg` and `searched`.
+    let found = run(&["main.tex"], None);
+    assert_eq!(found.len(), 2, "{found:?}");
+    assert!(found.contains(&(
+        "unknown-package".into(),
+        "Package `amsmth` is not in the project and is not a TeX Live package".into()
+    )));
+    assert!(
+        found
+            .iter()
+            .any(|(rule, message)| rule == "missing-file" && message.contains("nochapter"))
+    );
+    // Linting the whole directory gives the same answer.
+    assert_eq!(run(&["."], None).len(), 2);
+    // Standard input has no directory to list.
+    let main = std::fs::read_to_string(dir.path().join("main.tex")).unwrap();
+    assert!(run(&["-"], Some(&main)).is_empty());
+}
+
 #[test]
 fn unknown_commands_respect_root_package_loads() {
     let dir = repo_dir();

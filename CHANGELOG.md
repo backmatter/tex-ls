@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## [0.1.7](https://github.com/backmatter/tex-ls/compare/v0.1.6...v0.1.7) - 2026-12-05
+
+### Fixed
+- Improve command completion and primitive-command messages, stop flagging \bgroup/\egroup ([#17](https://github.com/backmatter/tex-ls/pull/17))
+- Check references through label wrappers and xr, report CLI file diagnostics, clear audits ([#16](https://github.com/backmatter/tex-ls/pull/16))
+- Correct editor diagnostics, completion and formatter defaults ([#14](https://github.com/backmatter/tex-ls/pull/14))
+
 ## [0.1.6](https://github.com/backmatter/tex-ls/compare/v0.1.5...v0.1.6) - 2026-11-04
 
 ### Added

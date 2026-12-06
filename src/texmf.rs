@@ -362,6 +362,35 @@ fn load_or_build(roots: &[PathBuf], fingerprint: &str) -> (TexmfIndex, bool) {
     (build_from_roots(roots), true)
 }
 
+/// Whether TeX's own input search finds `file_name` (`mypkg.sty`, `macros.tex`)
+/// when run from `working_dir`: a plain or `//` element of `TEXINPUTS`, or
+/// whatever `kpsewhich` finds through the installed trees and the rest of
+/// Kpathsea's search path. A missing `kpsewhich` finds nothing.
+///
+/// The command line uses this to prove a load missing, so it runs only for
+/// names the project and the bundled metadata do not know.
+pub fn tex_search_finds(file_name: &str, working_dir: &Path) -> bool {
+    static TEXINPUTS: std::sync::OnceLock<HashMap<String, PathBuf>> = std::sync::OnceLock::new();
+    if TEXINPUTS
+        .get_or_init(|| {
+            std::env::var_os("TEXINPUTS")
+                .map(|value| texinput_files(&value))
+                .unwrap_or_default()
+        })
+        .contains_key(file_name)
+    {
+        return true;
+    }
+    let mut command = Command::new("kpsewhich");
+    command
+        .arg("--progname=latex")
+        .arg("--")
+        .arg(file_name)
+        .current_dir(working_dir);
+    bounded_output(&mut command)
+        .is_ok_and(|output| output.status.success() && native_path_output(&output.stdout).is_some())
+}
+
 /// Decode native path output, removing only the tool's trailing line endings.
 /// Unix tools return native bytes; other hosts must supply valid UTF8.
 pub(crate) fn native_path_output(bytes: &[u8]) -> Option<std::ffi::OsString> {

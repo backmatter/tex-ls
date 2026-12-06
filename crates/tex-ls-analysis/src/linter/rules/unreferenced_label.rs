@@ -47,10 +47,13 @@ impl Rule for UnreferencedLabel {
 
     fn description(&self) -> &'static str {
         "Report labels with no reference in the document. The rule requires a rooted project with \
-         every include resolved to an analyzed file, and references that are written out: a \
-         macro that passes its argument on to `\\ref` may reference any label. It is inactive for stdin or without \
-         cross-file label resolution. No fix is offered because the author may want to add a \
-         reference or remove the label."
+         every include resolved to an analyzed file. A project macro that passes an argument to \
+         `\\ref` behind a literal prefix (`\\newcommand{\\figref}[1]{Figure~\\ref{fig:#1}}`) \
+         references a label at each use; a macro whose keys cannot be read that way leaves the \
+         document unchecked. References from a project document that imports this one with xr \
+         `\\externaldocument` count. It is inactive for stdin or without cross-file label \
+         resolution. No fix is offered because the author may want to add a reference or remove \
+         the label."
     }
 
     fn examples(&self) -> &'static [Example] {
@@ -223,5 +226,39 @@ mod tests {
         let out = findings("\\label{used}\\ref{used}\\label{dead}\n", Some(&r));
         assert_eq!(out.len(), 1);
         assert!(out[0].message.contains("dead"));
+    }
+
+    #[test]
+    fn references_through_a_wrapper_count() {
+        let unreferenced = |preamble: &str, body: &str| {
+            crate::linter::docs::demo_diagnostics(&format!(
+                "\\documentclass{{article}}\n{preamble}\\begin{{document}}\n{body}\n\\end{{document}}\n"
+            ))
+            .into_iter()
+            .filter(|finding| finding.rule == "unreferenced-label")
+            .map(|finding| finding.message)
+            .collect::<Vec<_>>()
+        };
+        let found = unreferenced(
+            "\\newcommand{\\figref}[1]{Figure~\\ref{fig:#1}}\n",
+            "\\label{fig:plot}\\label{fig:other} \\figref{plot}",
+        );
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].contains("fig:other"));
+        // A wrapper that defines labels reports its unreferenced ones.
+        let found = unreferenced(
+            "\\newcommand{\\figlabel}[1]{\\label{fig:#1}}\n",
+            "\\figlabel{plot}\\figlabel{other} \\ref{fig:plot}",
+        );
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].contains("fig:other"));
+        // A reference wrapper that cannot be read leaves the rule silent.
+        assert!(
+            unreferenced(
+                "\\newcommand{\\figref}[1]{\\ref{#1:fig}}\n",
+                "\\label{a}\\figref{x}"
+            )
+            .is_empty()
+        );
     }
 }

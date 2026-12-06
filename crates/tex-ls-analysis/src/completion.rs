@@ -372,31 +372,108 @@ fn record_classification_work(nodes: usize, copied_bytes: usize) {
     let _ = (nodes, copied_bytes);
 }
 
-/// A command-name context when `token` is a control word (or a lone `\`) the
-/// cursor sits within or just after.
+/// A command-name context when the cursor sits within or just after the
+/// control word `token`, or right after the backslash of the control symbol
+/// `token`.
 fn command_name_context(token: &SyntaxToken, offset: TextSize) -> Option<CompletionContext> {
+    let name = command_name_span(token, offset)?;
+    let start = token.text_range().start();
+    Some(CompletionContext::CommandName {
+        prefix: token.text()[usize::from(name.start() - start)..usize::from(offset - start)]
+            .to_string(),
+    })
+}
+
+/// The command name a completion at byte `offset` replaces: the letters of the
+/// control word the cursor sits within or just after, or an empty range right
+/// after the backslash of a control symbol. The lexer decides where a name
+/// ends, so `\alpha` in `$\alpha_i$` stops before `_` unless expl3 syntax makes
+/// `_` a letter. `None` when no command name is being typed at `offset`.
+pub fn command_name_range(root: &SyntaxNode, offset: usize) -> Option<rowan::TextRange> {
+    let offset = TextSize::new(offset.min(u32::MAX as usize) as u32);
+    let token = tex_ls_parser::syntax::token_at_offset(root, offset).left_biased()?;
+    command_name_span(&token, offset)
+}
+
+fn command_name_span(token: &SyntaxToken, offset: TextSize) -> Option<rowan::TextRange> {
+    let range = token.text_range();
+    let name = range.start() + TextSize::of('\\');
     match token.kind() {
-        SyntaxKind::CONTROL_WORD => {
-            let range = token.text_range();
-            // The cursor must be after the leading `\` and within/at the word.
-            if offset <= range.start() || offset > range.end() {
-                return None;
-            }
-            let rel = usize::from(offset - range.start());
-            let typed = token.text().get(..rel).unwrap_or(token.text());
-            Some(CompletionContext::CommandName {
-                prefix: typed.trim_start_matches('\\').to_string(),
-            })
+        // The cursor must be after the leading `\` and within/at the word.
+        SyntaxKind::CONTROL_WORD if name <= offset && offset <= range.end() => {
+            Some(rowan::TextRange::new(name, range.end()))
         }
-        // A lone `\` just typed (no letters yet): offer every command name.
-        SyntaxKind::CONTROL_SYMBOL
-            if token.text() == "\\" && offset == token.text_range().end() =>
-        {
-            Some(CompletionContext::CommandName {
-                prefix: String::new(),
-            })
-        }
+        // A `\` with no letters after it yet. It lexes as a lone control symbol
+        // at the end of the file, and together with the next character (a line
+        // break, space, digit or punctuation) everywhere else. Right after the
+        // backslash a name is being typed, so offer every command name; after
+        // the second character the symbol itself is written (`\\`, `\,`).
+        SyntaxKind::CONTROL_SYMBOL if offset == name => Some(rowan::TextRange::empty(offset)),
         _ => None,
+    }
+}
+
+/// Whether `@`, and `_` and `:`, are letters at a position, so a control word
+/// there reads them as part of its name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CommandLetters {
+    /// `@`: in a package or class source and after `\makeatletter`.
+    pub at: bool,
+    /// `_` and `:`: after `\ExplSyntaxOn` or a `\ProvidesExpl…` declaration.
+    pub expl: bool,
+}
+
+impl CommandLetters {
+    /// The letters at byte `offset` of a `kind` source. Like the lexer, this
+    /// follows the toggles written as control words before `offset`, and
+    /// `\begingroup` or `\bgroup` saves them for `\endgroup` or `\egroup` to
+    /// restore. A `.dtx` switches catcodes between its documentation and its
+    /// code, so there every one of these characters counts as a letter.
+    pub fn at(root: &SyntaxNode, offset: usize, kind: crate::source::FileKind) -> Self {
+        use crate::parser::lexer::{ExplToggle, LatexFlavor, expl_toggle};
+        if kind == crate::source::FileKind::Dtx {
+            return Self {
+                at: true,
+                expl: true,
+            };
+        }
+        let offset = TextSize::new(offset.min(u32::MAX as usize) as u32);
+        let mut letters = Self {
+            at: kind.latex_flavor() == LatexFlavor::Package,
+            expl: false,
+        };
+        let mut saved = Vec::new();
+        for token in root
+            .descendants_with_tokens()
+            .filter_map(|element| element.into_token())
+            .take_while(|token| token.text_range().end() <= offset)
+            .filter(|token| token.kind() == SyntaxKind::CONTROL_WORD)
+        {
+            match token.text() {
+                "\\makeatletter" => letters.at = true,
+                "\\makeatother" => letters.at = false,
+                "\\begingroup" | "\\bgroup" => saved.push(letters),
+                "\\endgroup" | "\\egroup" => letters = saved.pop().unwrap_or(letters),
+                text => {
+                    if let Some(toggle) = expl_toggle(text) {
+                        letters.expl = toggle == ExplToggle::On;
+                    }
+                }
+            }
+        }
+        letters
+    }
+
+    /// Whether the lexer splits the command `name` here, at an `@`, `_` or `:`
+    /// that is not a letter (`\@author` outside `\makeatletter`). A control
+    /// symbol (`\@`, `\_`) is never split.
+    pub fn split(self, name: &str) -> bool {
+        name.chars().nth(1).is_some()
+            && name.chars().any(|character| match character {
+                '@' => !self.at,
+                '_' | ':' => !self.expl,
+                _ => false,
+            })
     }
 }
 
@@ -1210,6 +1287,120 @@ mod tests {
                 prefix: String::new()
             }
         );
+    }
+
+    /// Classify the `|` cursor in `marked`.
+    fn classify_marked(marked: &str) -> CompletionContext {
+        let offset = marked.find('|').expect("a `|` cursor");
+        classify(&marked.replacen('|', "", 1), offset)
+    }
+
+    #[test]
+    fn backslash_before_a_non_letter_offers_all_commands() {
+        // A `\` and the line break, space, digit or punctuation after it lex as
+        // one control symbol. The cursor between them is still typing a name.
+        for marked in [
+            "\\|\n",
+            "\\|\r\n",
+            "\\|\r",
+            "\\| x",
+            "\\|\tx",
+            "\\|1",
+            "\\|,",
+            "\\|{x}",
+            "\\|\\",
+            "$a\\|=b$",
+            "\\begin{document}\n\\|\n\\end{document}\n",
+        ] {
+            assert_eq!(
+                classify_marked(marked),
+                CompletionContext::CommandName {
+                    prefix: String::new()
+                },
+                "{marked:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_written_control_symbol_offers_no_commands() {
+        // After its second character the symbol is written: `\\` breaks a line,
+        // `\,` is a thin space and `\` before a line break is a control space.
+        for marked in ["\\\\|", "a\\\\|\n", "\\,| x", "\\%|", "\\\n|x"] {
+            assert_eq!(
+                classify_marked(marked),
+                CompletionContext::None,
+                "{marked:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn command_letters_are_the_ones_the_lexer_reads() {
+        use crate::source::FileKind;
+        for (marked, kind) in [
+            ("|", FileKind::Tex),
+            ("|", FileKind::Sty),
+            ("|", FileKind::Cls),
+            ("|", FileKind::CodeTex),
+            ("\\makeatletter\n|", FileKind::Tex),
+            ("\\makeatletter\n\\makeatother\n|", FileKind::Tex),
+            ("\\makeatother\n|", FileKind::Sty),
+            ("\\begingroup\\makeatletter\n| \\endgroup", FileKind::Tex),
+            ("\\begingroup\\makeatletter\\endgroup\n|", FileKind::Tex),
+            ("\\bgroup\\makeatother\\egroup\n|", FileKind::Sty),
+            ("\\ExplSyntaxOn\n|", FileKind::Tex),
+            ("\\ExplSyntaxOn\n\\ExplSyntaxOff\n|", FileKind::Tex),
+            ("\\ProvidesExplPackage{p}{}{}{}\n|", FileKind::Sty),
+            ("\\begingroup\\ExplSyntaxOn\\endgroup\n|", FileKind::Tex),
+            ("\\makeatletter\\ExplSyntaxOn\n|", FileKind::Tex),
+            // Only a control word toggles.
+            ("% \\makeatletter\n|", FileKind::Tex),
+            ("\\verb+\\ExplSyntaxOn+\n|", FileKind::Tex),
+            // The cursor's own word has not been read yet.
+            ("\\makeat|letter", FileKind::Tex),
+        ] {
+            let offset = marked.find('|').expect("a `|` cursor");
+            let source = marked.replacen('|', "", 1);
+            let parse = |text: &str| {
+                SyntaxNode::new_root(
+                    crate::parser::parse_with_flavor(text, kind.lex_config()).green,
+                )
+            };
+            let letters = CommandLetters::at(&parse(&source), offset, kind);
+            // The word the lexer reads when `probe` is typed at the cursor.
+            let read = |probe: &str| {
+                let text = format!("{}{probe} {}", &source[..offset], &source[offset..]);
+                let at = TextSize::new(offset as u32 + 1);
+                let token = tex_ls_parser::syntax::token_at_offset(&parse(&text), at)
+                    .right_biased()
+                    .unwrap();
+                token.text() == probe
+            };
+            assert_eq!(letters.at, read("\\q@q"), "`@` in {marked:?} {kind:?}");
+            assert_eq!(letters.expl, read("\\q_q:q"), "`_` in {marked:?} {kind:?}");
+        }
+        // A `.dtx` switches catcodes between documentation and code.
+        let root = root("");
+        assert_eq!(
+            CommandLetters::at(&root, 0, FileKind::Dtx),
+            CommandLetters {
+                at: true,
+                expl: true
+            }
+        );
+        let document = CommandLetters {
+            at: false,
+            expl: false,
+        };
+        assert!(document.split("@author") && document.split("tl_set:Nn"));
+        // A control symbol, and a name split at another character, stay.
+        assert!(!document.split("@") && !document.split("_") && !document.split("verb*"));
+        let package = CommandLetters {
+            at: true,
+            expl: false,
+        };
+        assert!(!package.split("@author") && package.split("__kernel_x:n"));
     }
 
     #[test]

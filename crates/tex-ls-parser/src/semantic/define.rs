@@ -25,6 +25,7 @@
 //! bare control word, so they have no unbraced form to recover.
 
 pub mod editor;
+pub mod wrappers;
 
 use std::collections::{HashMap, HashSet};
 

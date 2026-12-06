@@ -2,7 +2,7 @@
   "name": "tex-ls",
   "displayName": "tex-ls",
   "description": "LaTeX and BibTeX completion, navigation, formatting, and linting.",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "publisher": "backmatter",
   "license": "MIT",
   "repository": {
@@ -50,7 +50,7 @@
     "@vscode/test-electron": "3.1.0",
     "@vscode/vsce": "4.1.0",
     "typescript": "^7.0.2",
-    "vite-plus": "1.4.0",
+    "vite-plus": "1.5.1",
     "vscode-languageclient": "11.0.0",
     "vscode-oniguruma": "^2.0.1",
     "vscode-textmate": "^9.3.2"
@@ -464,7 +464,7 @@
       }
     ]
   },
-  "texLsServerVersion": "0.1.6",
+  "texLsServerVersion": "0.1.7",
   "icon": "images/icon.png",
   "homepage": "https://github.com/backmatter/tex-ls",
   "bugs": {

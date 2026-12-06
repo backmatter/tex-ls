@@ -165,6 +165,8 @@ the selected root's resolved sources. Include edges and declarations are visited
 aliases copy the signature known at their declaration. Completion, completion resolve,
 hover, argument hints, and unknown-command checks use this view. Names with unproved
 arity remain known without invented argument slots and block rename collisions.
+The view keeps apart the names the format defines last, which completion ranks with
+the kernel rather than with the project.
 Traversal through a shared source uses the selected root's include context.
 Acquisition collects dependency requests from every candidate root of a shared
 source; individual feature requests retain their root context.
@@ -638,6 +640,21 @@ one definition and complete coverage of every scope loading it.
 Declared key wrappers select a braced argument and optional literal prefix.
 They change semantic identities, never parse arity. Per-occurrence prefix proofs
 translate canonical rename identities back into authored suffixes.
+Project macro definitions supply the same wrappers implicitly
+(`semantic/define/wrappers.rs`): a `\newcommand`, undelimited `\def`/`\gdef`, or
+`m`/`o`/`O`/`s` xparse command whose body holds exactly one computed key spelled
+`<literal prefix>#<n>`, with `#<n>` a mandatory brace argument. A name is inferred
+only when every definition in the project agrees; explicit declarations win.
+A file's semantic declarations depend on the project's wrappers only when it uses
+or defines a non-built-in command with a brace argument, so a file without such
+commands still builds its model without parsing other files. The body's computed
+key is then explained by the uses; every other computed key still leaves its
+namespace unlisted, which keeps `undefined-ref` and `unreferenced-label` silent.
+xr's `\externaldocument[prefix]{file}` is a label import, not an include: a
+reference under the prefix is looked up in the imported document's namespace when
+that document is analysed and lists its labels, and is not judged otherwise. The
+importing namespace's references count for the imported document's
+`unreferenced-label`.
 
 Completion caches file-role and bibliography search facts per source revision;
 cursor prefixes remain request-specific. The ranker counts every match and retains
@@ -706,6 +723,10 @@ The action is not preferred or part of Fix All.
 Completion owns context classification, edits, citation traversal, ranking, and
 resolution under `tex-ls-protocol/src/completion`. Public compatibility exports keep
 existing caller paths. Feature modules import their dependencies explicitly.
+A command edit replaces the control word the lexer reads, so catcodes decide where a
+name ends. Command ranking counts the vocabularies the kernel imports as kernel, not
+as loaded packages, and moves a name the lexer would split at the cursor, at an `@`,
+`_` or `:` that is not a letter there, after every other name with the same match.
 
 Protocol documentation cards are shared by hover, completion resolve, and signature
 help. Signature presentation lives in `presentation/signatures.rs`; feature handlers

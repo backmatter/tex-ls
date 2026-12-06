@@ -271,14 +271,22 @@ navigation does not add diagnostics for that source to the Problems panel. Local
 package files still receive diagnostics.
 
 Completion, hover, and argument hints use definitions from those same sources.
+Typing `\` opens the command list, also at the end of a line and before a space
+or punctuation.
 Command completion lists names that start with what was typed before any looser
-match, so `\sec` always offers `\section` and the document's own macros. Each
-item's detail names the class or package that provides the command: the one the
-document loaded, or the packages to choose from when none is loaded. For clients
+match, so `\sec` always offers `\section` and the document's own macros. Among
+names that match equally well, the document's own macros and the commands of the
+class and packages it loads come first, then the LaTeX kernel's, including
+definitions read from `latex.ltx`. Internal names such as `\@author` and
+`\tl_set:Nn` come last where `@`, `_` and `:` are not letters, as in a document
+body outside `\makeatletter` and expl3 code. Each item's detail names the class
+or package that provides the command: the one the document loaded, or the
+packages to choose from when none is loaded. Accepting a command replaces only
+its name, so choosing `\sum` in `$\s_{i=1}$` keeps the subscript. For clients
 with snippet support, accepting a command inserts its mandatory arguments as tab
-stops (`\frac{$1}{$2}`, `\includegraphics[$1]{$2}`) and accepting an environment
-name at the end of a `\begin{` line inserts the matching `\end` and the
-environment's mandatory arguments.
+stops (`\frac{$1}{$2}`, `\includegraphics[$1]{$2}`) and accepting an
+environment name at the end of a `\begin{` line inserts the matching `\end` and
+the environment's mandatory arguments.
 An unclosed `\begin{name}` offers a preferred **Add missing `\end{name}`** quick
 fix. The environment rewrite menu lists at most eight alternatives with the same
 argument shape, starred or unstarred twin first, and is not offered for `document`.

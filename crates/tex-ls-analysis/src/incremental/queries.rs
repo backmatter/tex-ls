@@ -358,6 +358,89 @@ pub fn file_labels(db: &dyn IncrementalDb, file: SourceInput) -> Vec<SmolStr> {
     document_label_names(semantic_model(db, file))
 }
 
+/// The file's xr label imports ([`crate::project::labels::document_label_imports`]),
+/// resolved against its directory like its includes.
+#[salsa::tracked(returns(ref))]
+pub fn file_label_imports(
+    db: &dyn IncrementalDb,
+    file: SourceInput,
+) -> Vec<crate::project::labels::LabelImport> {
+    db.record_query(QueryLogEntry {
+        kind: QueryKind::FileLabelImports,
+        file: Some(*file.identity(db)),
+    });
+    crate::project::labels::document_label_imports(
+        &parsed_tree_root(db, file),
+        file.path(db).parent(),
+    )
+}
+
+/// The label and reference wrappers a file defines
+/// ([`tex_ls_parser::semantic::define::wrappers`]). Equal values backdate, so
+/// prose edits leave every other file's semantic model standing.
+#[salsa::tracked(returns(ref))]
+pub fn file_key_wrappers(
+    db: &dyn IncrementalDb,
+    file: SourceInput,
+) -> Vec<(SmolStr, Option<tex_ls_parser::declarations::CommandDecl>)> {
+    db.record_query(QueryLogEntry {
+        kind: QueryKind::FileKeyWrappers,
+        file: Some(*file.identity(db)),
+    });
+    if !file_kind_or_tex(file.path(db)).is_latex() {
+        return Vec::new();
+    }
+    tex_ls_parser::semantic::define::wrappers::file_wrappers(&parsed_tree_root(db, file))
+}
+
+/// The wrappers every definition in the project agrees on.
+#[salsa::tracked(returns(ref))]
+pub fn project_key_wrappers(
+    db: &dyn IncrementalDb,
+    project: ProjectInput,
+) -> std::collections::BTreeMap<SmolStr, tex_ls_parser::declarations::CommandDecl> {
+    db.record_query(QueryLogEntry {
+        kind: QueryKind::ProjectKeyWrappers,
+        file: None,
+    });
+    let mut sources: Vec<_> = crate::project::root_views::project_sources(db, project)
+        .iter()
+        .filter(|(path, _)| file_kind_or_tex(path).is_latex())
+        .collect();
+    sources.sort_by(|a, b| a.0.cmp(b.0));
+    tex_ls_parser::semantic::define::wrappers::agreed_wrappers(
+        sources
+            .into_iter()
+            .flat_map(|(_, source)| file_key_wrappers(db, *source)),
+    )
+}
+
+/// Command names a file uses with a brace argument that no built-in owns, and
+/// the wrappers it defines: the names a project wrapper could give meaning to.
+#[salsa::tracked(returns(ref))]
+pub(super) fn file_wrapper_candidates(
+    db: &dyn IncrementalDb,
+    file: SourceInput,
+) -> std::collections::BTreeSet<SmolStr> {
+    let root = parsed_tree_root(db, file);
+    let mut names: std::collections::BTreeSet<SmolStr> = root
+        .descendants()
+        .filter(|node| node.kind() == crate::syntax::SyntaxKind::COMMAND)
+        .filter(|node| {
+            node.children()
+                .any(|child| child.kind() == crate::syntax::SyntaxKind::GROUP)
+        })
+        .filter_map(|node| tex_ls_parser::ast::command_name(&node))
+        .filter(|name| !tex_ls_parser::declarations::is_builtin_command_name(name))
+        .collect();
+    names.extend(
+        file_key_wrappers(db, file)
+            .iter()
+            .map(|(name, _)| name.clone()),
+    );
+    names
+}
+
 /// The file's distinct `\ref`-family key names, sorted — a range-free projection
 /// of [`semantic_model`], the reference mirror of [`file_labels`].
 ///
@@ -1021,6 +1104,10 @@ pub struct EditorSymbols {
     pub signatures: SignatureDb,
     pub commands: rustc_hash::FxHashSet<String>,
     pub environments: rustc_hash::FxHashSet<String>,
+    /// The commands and environments last defined by the format (`latex.ltx`):
+    /// the kernel, which the document and its loads have not redefined.
+    pub format_commands: rustc_hash::FxHashSet<String>,
+    pub format_environments: rustc_hash::FxHashSet<String>,
 }
 
 #[salsa::tracked(returns(ref))]
@@ -1130,9 +1217,12 @@ pub fn editor_symbols(db: &dyn IncrementalDb, origin: SourceInput) -> EditorSymb
         .map(|file| (file.path(db).clone(), *file))
         .collect();
     let mut roots = Vec::new();
+    let mut format = None;
     if let Observation::Present(metadata) = project.installed(db).as_ref()
         && let Some(path) = metadata.index.by_name.get("latex.ltx")
     {
+        let actual = super::inputs::file_alias_target(db, project, path).unwrap_or(path);
+        format = members.get(actual).copied();
         roots.push(path.clone());
     }
     let loaders = crate::name_refs::macro_roots(
@@ -1198,7 +1288,13 @@ pub fn editor_symbols(db: &dyn IncrementalDb, origin: SourceInput) -> EditorSymb
         else {
             unreachable!("only declarations are collected")
         };
+        let from_format = Some(root) == format;
         if *kind == crate::semantic::DefSiteKind::Command {
+            if from_format {
+                result.format_commands.insert(name.to_string());
+            } else {
+                result.format_commands.remove(name.as_str());
+            }
             let signature = alias.as_ref().and_then(|target| {
                 result.signatures.command(target).cloned().or_else(|| {
                     (!result.commands.contains(target.as_str()))
@@ -1223,6 +1319,11 @@ pub fn editor_symbols(db: &dyn IncrementalDb, origin: SourceInput) -> EditorSymb
                 result.signatures.insert_command(name.clone(), signature);
             }
         } else {
+            if from_format {
+                result.format_environments.insert(name.to_string());
+            } else {
+                result.format_environments.remove(name.as_str());
+            }
             result.environments.insert(name.to_string());
             result.signatures.remove_environment(name);
             result.signatures.merge_from(

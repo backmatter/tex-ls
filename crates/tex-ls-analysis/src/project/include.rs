@@ -168,11 +168,11 @@ fn include_edge(command: &SyntaxNode, base_dir: Option<&Path>) -> Option<Include
     // docs), so it is dispatched before the name-only table.
     let kind = match name.as_str() {
         "documentclass" => return subfiles_parent_edge(command, base_dir),
-        // xr reads another document's labels from its `.aux`, under a prefix
-        // only TeX applies. The labels this document may reference are then
-        // more than its sources define: the same open namespace as an include
-        // we cannot follow.
-        "externaldocument" | "externalcitedocument" | "zexternaldocument" => {
+        // xcite reads another document's citations from its `.aux`: the same
+        // open namespace as an include we cannot follow. xr's label imports
+        // (`\externaldocument`) are resolved by the label model instead; see
+        // [`crate::project::labels::document_label_imports`].
+        "externalcitedocument" => {
             return Some(IncludeEdge {
                 literal: None,
                 build_participation: Some(true),
@@ -297,7 +297,7 @@ fn include_target(
 /// none (TeX appends it to a bare inclusion target), then join onto `base_dir`
 /// when the result is relative. Pure path arithmetic, mirroring
 /// [`super::package`]'s resolver.
-fn resolve_tex(raw: PathBuf, base_dir: Option<&Path>) -> PathBuf {
+pub(crate) fn resolve_tex(raw: PathBuf, base_dir: Option<&Path>) -> PathBuf {
     let with_ext = if raw.extension().is_none() {
         raw.with_extension("tex")
     } else {
@@ -637,16 +637,19 @@ mod tests {
     }
 
     #[test]
-    fn an_external_document_opens_the_label_namespace() {
+    fn external_documents_are_not_includes() {
+        // xr label imports are label facts, not sources this document reads.
         for source in [
             "\\externaldocument{other}\n",
             "\\externaldocument[A-]{other}\n",
             "\\zexternaldocument*{other}\n",
         ] {
-            let e = edges(source, None);
-            assert_eq!(e.len(), 1, "{source}");
-            assert_eq!(e[0].target, IncludeTarget::Dynamic, "{source}");
+            assert!(edges(source, None).is_empty(), "{source}");
         }
+        // Imported citations stay an open namespace.
+        let e = edges("\\externalcitedocument{other}\n", None);
+        assert_eq!(e.len(), 1);
+        assert_eq!(e[0].target, IncludeTarget::Dynamic);
     }
 
     #[test]
