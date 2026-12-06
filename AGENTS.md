@@ -13,7 +13,15 @@
 - Safe lint fixes must preserve semantics without relying on later formatting.
 - Keep filesystem access, threads, and processes in the native host. Shared
   parser, formatter, analysis, and protocol runtime code must remain wasm-compatible.
-- Before handing off substantial code changes, run `cargo fmt --all -- --check`,
+- Iterate with targeted runs: `cargo test -p <crate> --test all <module>::`
+  (each crate links its integration tests into one `all` binary) or a test-name
+  filter. Build dev profiles; use `--release` only when the release binary
+  itself is checked.
+- Run commands that take over a minute in the background and wait for their
+  completion notification. Keep one cargo command per checkout running at a
+  time, and stop the background jobs you started before handing off.
+- Before handing off substantial code changes, run the full gate once at the
+  end: `cargo fmt --all -- --check`,
   `cargo clippy --workspace --all-targets --all-features --locked -- -D warnings`,
   `cargo test --workspace --all-features --locked`, and
   `python3 scripts/check_architecture.py`. Build `tex-ls-browser`, `tex-ls-parser`

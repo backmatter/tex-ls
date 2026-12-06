@@ -5,7 +5,7 @@ Every `.bib` file is discovered by these parser tests:
 - `bib_roundtrip` checks lossless reconstruction.
 - `bib_parse_oracle` checks a minimum entry-recognition rate against texlab.
 - `bib_parse_compat` compares parse structure. Run it with
-  `cargo test -p tex-ls-parser --test bib_parse_compat -- --ignored --nocapture`.
+  `cargo test -p tex-ls-parser --test all -- --ignored --exact bib_parse_compat::bib_parse_compat_report --nocapture`.
 
 Most fixtures test individual constructs. `biblatex-examples.bib` is an unmodified
 example database from biblatex 3.21, containing about 92 entries across 15 types.

@@ -381,7 +381,7 @@
       ]
     }
   },
-  "description": "Schema for tex-ls.toml. Generated from the host Config types; do not hand-edit—run `UPDATE_EXPECTED=1 cargo test --test config_schema` instead.",
+  "description": "Schema for tex-ls.toml. Generated from the host Config types; do not hand-edit—run `UPDATE_EXPECTED=1 cargo test --test all config_schema` instead.",
   "properties": {
     "build": {
       "allOf": [

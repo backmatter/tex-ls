@@ -11,8 +11,7 @@
 //! legitimately trips texlab should be recorded, not papered over by weakening the
 //! gate.
 
-#[path = "support/parse_skeleton.rs"]
-mod parse_skeleton;
+use crate::support::parse_skeleton;
 
 use std::fs;
 use std::path::Path;

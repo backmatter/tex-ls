@@ -55,6 +55,9 @@ categories = [
 # Cargo would otherwise auto-discover it as a target, so every bench is declared
 # explicitly below.
 autobenches = false
+# Integration tests link into one binary (`tests/all.rs`) apart from the two
+# that need a process of their own.
+autotests = false
 
 [lib]
 name = "tex_ls"
@@ -89,6 +92,22 @@ smol_str = { workspace = true }
 toml = { workspace = true }
 tempfile = { workspace = true }
 
+[[test]]
+name = "all"
+path = "tests/all.rs"
+
+[[test]]
+name = "lsp"
+path = "tests/lsp.rs"
+
+[[test]]
+name = "scaling"
+path = "tests/scaling.rs"
+
+[[test]]
+name = "lsp_memory_client"
+path = "tests/lsp_memory_client.rs"
+
 [[bench]]
 name = "formatting"
 harness = false
@@ -104,6 +123,14 @@ harness = false
 [[bench]]
 name = "lsp_memory"
 harness = false
+
+# Line tables keep backtraces useful while making debug builds and links far
+# cheaper than full debug info; dependencies need none.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
 
 [profile.release]
 strip = "symbols"
