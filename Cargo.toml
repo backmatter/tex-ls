@@ -97,6 +97,10 @@ name = "all"
 path = "tests/all.rs"
 
 [[test]]
+name = "lsp"
+path = "tests/lsp.rs"
+
+[[test]]
 name = "scaling"
 path = "tests/scaling.rs"
 
