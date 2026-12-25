@@ -51,7 +51,7 @@
     "@vscode/vsce": "4.1.0",
     "typescript": "^7.0.2",
     "vite-plus": "1.5.1",
-    "vscode-languageclient": "11.0.0",
+    "vscode-languageclient": "12.0.0",
     "vscode-oniguruma": "^2.0.1",
     "vscode-textmate": "^9.3.2"
   },
@@ -411,6 +411,9 @@
           "number": [
             "constant.numeric"
           ],
+          "string": [
+            "string"
+          ],
           "comment": [
             "comment"
           ]
@@ -456,6 +459,9 @@
           ],
           "number": [
             "constant.numeric"
+          ],
+          "string": [
+            "string"
           ],
           "comment": [
             "comment"

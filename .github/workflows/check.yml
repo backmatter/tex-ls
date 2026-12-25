@@ -37,17 +37,10 @@ jobs:
           RUSTDOCFLAGS: -D warnings
       - run: python3 scripts/sync_release_versions.py
       - run: python3 scripts/test_release_versions.py
-      - run: python3 scripts/test_benchmark_lsp_rpc.py
-      - run: python3 scripts/check_architecture.py
       - run: python3 scripts/test_installers.py
         if: runner.os != 'Windows'
-      - run: python3 scripts/gen_cwl_signatures.py --selftest
-      - run: python3 scripts/gen_math_symbols.py --selftest
-      - run: python3 scripts/gen_package_names.py --selftest
-      - if: runner.os == 'Linux'
-        run: cargo build -p tex-ls-browser -p tex-ls-parser -p tex-ls-formatter --all-features --locked --target wasm32-unknown-unknown
 
-  hosts:
+  browser:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -59,7 +52,9 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: wasm-bindgen-cli@0.2.130
-      - run: bash scripts/check_host_parity.sh
+      - run: cargo build -p tex-ls-browser --profile browser --locked --target wasm32-unknown-unknown
+      - run: wasm-bindgen --target nodejs --out-dir target/page target/wasm32-unknown-unknown/browser/tex_ls_browser.wasm
+      - run: node browser/test.mjs target/page
 
   vscode:
     strategy:

@@ -1,19 +1,39 @@
-//! Native CLI and language-server host.
-pub mod bibliography;
-pub mod cli;
+//! Scan-and-index core for LaTeX and BibTeX language services.
+//!
+//! [`scan`](scan::scan) turns a file into facts, [`Project`](project::Project)
+//! keeps the facts of all files joined, and queries read both directly. The core
+//! does no IO and starts no threads. See `architecture.md`.
+#![forbid(unsafe_code)]
+
+pub mod answers;
+pub mod bib;
+pub mod browser;
+pub mod build;
+pub mod catalog;
+pub mod check;
+pub mod commands;
+pub mod complete;
 pub mod config;
-pub mod file_discovery;
-pub mod ipc;
-pub mod lsp;
-mod native_path;
-pub mod texmf;
-use tex_ls_analysis::{bib, incremental, linter, project, text};
-use tex_ls_formatter::formatter;
-use tex_ls_parser::{declarations, parser, semantic, syntax};
-
+pub mod disk;
+pub mod dtx;
+pub mod exclude;
 pub mod format;
-pub mod package_source;
-
-#[cfg(all(test, unix))]
-#[path = "../tests/support/native_paths.rs"]
-mod test_native_paths;
+pub mod hash;
+pub mod help;
+pub mod installed;
+pub mod json;
+pub mod known;
+pub mod library;
+pub mod listing;
+pub mod look;
+pub mod project;
+pub mod query;
+pub mod rules;
+pub mod scan;
+pub mod server;
+pub mod session;
+pub mod silence;
+pub mod text;
+pub mod tokens;
+pub mod uri;
+pub mod viewer;

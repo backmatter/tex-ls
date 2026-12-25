@@ -1,8 +1,0 @@
-pgf	corpus	files=414	bytes=7464252
-pgf	word-typing	spliced=2830/4235	token=2770	verbatim=60	math=0	region=0	files=324
-pgf	word-deleting	spliced=2785/4235	token=2725	verbatim=60	math=0	region=0	files=324
-pgf	protected-typing	spliced=1180/1670	token=0	verbatim=1180	math=0	region=0	files=120
-pgf	math-word-typing	spliced=240/375	token=240	verbatim=0	math=0	region=0	files=31
-pgf	math-shape-typing	spliced=230/460	token=0	verbatim=0	math=230	region=0	files=38
-pgf	hazard-single	spliced=1363/6624	token=1096	verbatim=265	math=2	region=0	files=414
-pgf	hazard-chain	spliced=118/2070	token=89	verbatim=29	math=0	region=0	files=414

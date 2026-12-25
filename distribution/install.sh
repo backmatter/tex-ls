@@ -36,7 +36,7 @@ install_tex_ls() {
     data=${XDG_DATA_HOME:-"$HOME/.local/share"}/tex-ls
     mkdir -p "$bin" "$data"
     install -m 755 "$work/tex-ls" "$bin/tex-ls"
-    cp "$work/LICENSE" "$work/unicode-math.LICENSE" "$work/unicode-math.NOTICE" "$data/"
+    cp "$work/LICENSE" "$data/"
     printf 'Installed tex-ls in %s\n' "$bin"
     case ":$PATH:" in
         *":$bin:"*) ;;

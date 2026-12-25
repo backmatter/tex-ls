@@ -1,0 +1,1143 @@
+//! Files, the documents they form, and which diagnostics an edit can change.
+use crate::build::Build;
+use crate::commands;
+use crate::config::{Config, Format};
+use crate::dtx::{self, Halves};
+use crate::hash::{HashedMap, hash};
+use crate::installed::Installed;
+use crate::library::{self, Depth, Library, Reach, Summary};
+use crate::query::Outline;
+use crate::rules::Diagnostic;
+use crate::scan::{Fact, Kind, MADE, Scan, Wrapper, Wrappers};
+use crate::uri::to_uri;
+use crate::{bib, scan};
+use std::borrow::Cow;
+use std::cmp::Ordering as Order;
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+
+pub type FileId = u32;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileKind {
+    Document,
+    Package,
+    /// A package together with its documentation.
+    Source,
+    Bib,
+}
+
+impl FileKind {
+    pub fn of(path: &Path) -> Option<Self> {
+        Some(match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
+            "tex" | "ltx" | "tikz" | "pgf" => Self::Document,
+            "sty" | "cls" | "clo" | "def" | "cfg" | "bbx" | "cbx" | "lbx" | "ldf" | "lco" | "ins" => Self::Package,
+            "dtx" => Self::Source,
+            "bib" | "bibtex" => Self::Bib,
+            _ => return None,
+        })
+    }
+}
+
+/// Which table a name belongs to. Equal spellings in two spaces stay apart.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Space {
+    Label,
+    Entry,
+    Macro,
+    Environment,
+    Term,
+}
+
+impl Space {
+    pub fn key(self, name: u64) -> u64 {
+        name ^ [0, 0x517C_C1B7_2722_0A95, 0x2545_F491_4F6C_DD1D, 0x6C62_272E_07BB_0142, 0x3C6E_F372_FE94_F82B]
+            [self as usize]
+    }
+
+    pub fn defined_by(kind: Kind) -> Option<Self> {
+        Some(match kind {
+            Kind::Label => Self::Label,
+            Kind::Entry => Self::Entry,
+            Kind::Macro => Self::Macro,
+            Kind::EnvDef => Self::Environment,
+            Kind::Term => Self::Term,
+            _ => return None,
+        })
+    }
+
+    pub fn named_by(kind: Kind) -> Option<Self> {
+        Some(match kind {
+            Kind::Ref => Self::Label,
+            Kind::Cite => Self::Entry,
+            Kind::Begin | Kind::End => Self::Environment,
+            Kind::Gloss => Self::Term,
+            _ => return Self::defined_by(kind),
+        })
+    }
+}
+
+pub struct File {
+    pub path: PathBuf,
+    pub uri: String,
+    pub kind: FileKind,
+    pub text: String,
+    /// What is text and what is code, if only a part of it is either.
+    pub(crate) halves: Option<Box<Halves>>,
+    pub scan: Scan,
+    /// The editor's version while it owns the text.
+    pub open: Option<i32>,
+    /// Belongs to a document although the settings leave it out. It counts for
+    /// names, but nothing is reported or formatted unless it is open.
+    pub guest: bool,
+    /// Sorted keys of labels, entries, macros and environments defined here.
+    defs: Vec<u64>,
+    /// Sorted keys of labels and entries used here.
+    uses: Vec<u64>,
+    /// Everything that can change how files join, reduced to one value.
+    links: u64,
+    /// Has its own `\\begin{document}`, so it is a document even if another
+    /// file loads it as well.
+    own_document: bool,
+    habits: Habits,
+    /// Names of installed files that this one can load.
+    asks: Vec<String>,
+    /// Documents that contain this file, ascending.
+    documents: Vec<u32>,
+    externals: Vec<External>,
+    /// Descriptions that completion has shown, by the start of the name. Every
+    /// key typed asks for them again. A changed file is a new one without any.
+    pub(crate) described: Mutex<HashMap<u32, String>>,
+    /// Whether a command may be defined here in an unusual way, by its hash.
+    pub(crate) makes: Mutex<HashedMap<bool>>,
+}
+
+impl File {
+    /// The part that TeX sets as text, with blanks instead of the rest.
+    pub fn prose(&self) -> &str {
+        self.halves.as_ref().map_or(&self.text, |halves| &halves.text)
+    }
+
+    /// The text without the `%` in front of the documentation of a package.
+    pub fn unmargined(&self) -> &str {
+        self.halves.as_ref().map_or(&self.text, |halves| &halves.whole)
+    }
+
+    pub fn str(&self, fact: &Fact) -> &str {
+        if let Some(made) = self.made(fact) {
+            return made;
+        }
+        self.text.get(fact.start as usize..fact.end as usize).unwrap_or_default()
+    }
+
+    /// The name of a command that TeX puts together, such as `\thex`.
+    fn made(&self, fact: &Fact) -> Option<&str> {
+        let is_made = fact.kind == Kind::Macro && fact.level == MADE;
+        let found =
+            is_made.then(|| self.scan.made.iter().find(|(at, key, _)| (*at, *key) == (fact.start, fact.hash)))?;
+        found.map(|(.., name)| name.as_str())
+    }
+
+    /// The whole name, where a wrapper such as `\figref{x}` adds `fig:`.
+    pub fn name(&self, fact: &Fact) -> Cow<'_, str> {
+        match self.made(fact) {
+            Some(made) => made.into(),
+            None => self.name_in(fact.start, fact.end),
+        }
+    }
+
+    pub fn name_in(&self, start: u32, end: u32) -> Cow<'_, str> {
+        let inner = self.text.get(start as usize..end as usize).unwrap_or_default();
+        match self.affixes(start) {
+            Some((prefix, suffix)) => Cow::Owned(format!("{prefix}{inner}{suffix}")),
+            None => Cow::Borrowed(inner),
+        }
+    }
+
+    pub fn affixes(&self, start: u32) -> Option<(&str, &str)> {
+        let index = self.scan.affixes.binary_search_by_key(&start, |(at, ..)| *at).ok()?;
+        let (_, prefix, suffix) = &self.scan.affixes[index];
+        Some((prefix, suffix))
+    }
+
+    fn shares(&self, other: &File) -> bool {
+        let (mut a, mut b) = (self.documents.iter().peekable(), other.documents.iter().peekable());
+        while let (Some(x), Some(y)) = (a.peek(), b.peek()) {
+            match x.cmp(y) {
+                Order::Equal => return true,
+                Order::Less => drop(a.next()),
+                Order::Greater => drop(b.next()),
+            }
+        }
+        false
+    }
+
+    /// Whether a name can occur here. Environments are used without being
+    /// indexed, because every file is full of them.
+    pub fn mentions(&self, space: Space, name: u64) -> bool {
+        let key = space.key(name);
+        matches!(space, Space::Macro | Space::Environment) || self.uses(key) || self.defines(key)
+    }
+
+    pub(crate) fn uses(&self, key: u64) -> bool {
+        self.uses.binary_search(&key).is_ok()
+    }
+
+    fn defines(&self, key: u64) -> bool {
+        self.defs.binary_search(&key).is_ok()
+    }
+}
+
+/// Names of another document, usable behind a prefix.
+pub(crate) struct External {
+    pub(crate) prefix: String,
+    /// `None` if the project does not have that document.
+    pub(crate) document: Option<u32>,
+}
+
+/// Everything one root loads. Names are shared within a document, and a file
+/// such as a common preamble can be part of many.
+#[derive(Default)]
+pub(crate) struct Document {
+    /// In reading order, the root first.
+    files: Vec<FileId>,
+    pub(crate) has_class: bool,
+    open_labels: bool,
+    open_cites: bool,
+    open_terms: bool,
+    /// Some part was not found, so absence of a name proves nothing.
+    pub(crate) incomplete: bool,
+    /// A package was not found, so any command can exist.
+    pub(crate) lacking: bool,
+    asks: Vec<String>,
+    pub(crate) reach: Arc<Reach>,
+    pub(crate) habits: Habits,
+}
+
+/// What the languages and settings of a document change about its text.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Habits {
+    /// `"` can be a command.
+    pub quotes: bool,
+    /// The space after a sentence is like any other.
+    pub narrow: bool,
+}
+
+impl Habits {
+    fn of(text: &str, scan: &Scan) -> Self {
+        // Languages in which `"` is the start of short forms such as `"=`.
+        const QUOTES: &[&str] = &[
+            "german",
+            "ngerman",
+            "germanb",
+            "austrian",
+            "naustrian",
+            "swissgerman",
+            "nswissgerman",
+            "dutch",
+            "afrikaans",
+            "finnish",
+            "swedish",
+            "norsk",
+            "nynorsk",
+            "norwegian",
+            "danish",
+            "polish",
+            "czech",
+            "slovak",
+            "russian",
+            "ukrainian",
+            "bulgarian",
+            "belarusian",
+            "slovene",
+            "slovenian",
+            "estonian",
+            "galician",
+            "icelandic",
+            "basque",
+            "catalan",
+            "croatian",
+            "serbian",
+            "hungarian",
+            "magyar",
+        ];
+        const OTHERS: &[&str] = &[
+            "french",
+            "francais",
+            "acadian",
+            "canadien",
+            "italian",
+            "spanish",
+            "portuguese",
+            "brazil",
+            "brazilian",
+            "portuges",
+            "greek",
+            "turkish",
+            "romanian",
+            "latin",
+            "vietnamese",
+        ];
+        let mut out = Self::default();
+        for fact in &scan.facts {
+            if !matches!(fact.kind, Kind::Package | Kind::Class) {
+                continue;
+            }
+            let load = &text[fact.from as usize..fact.end as usize];
+            for word in load.split(|letter: char| !letter.is_ascii_alphanumeric()) {
+                out.quotes |= QUOTES.contains(&word);
+                out.narrow |= QUOTES.contains(&word) || OTHERS.contains(&word);
+            }
+        }
+        for (words, flag) in [
+            (&["MakeOuterQuote", "useshorthands", "setdefaultlanguage", "setmainlanguage"][..], &mut out.quotes),
+            (&["frenchspacing", "setdefaultlanguage", "setmainlanguage"], &mut out.narrow),
+        ] {
+            let keys: Vec<u32> = words.iter().map(|word| hash(word.as_bytes()) as u32).collect();
+            *flag |= scan.uses.hash.iter().any(|word| keys.contains(word));
+        }
+        out
+    }
+}
+
+impl Document {
+    /// Whether a name that is not defined here is certainly undefined.
+    pub(crate) fn whole(&self, space: Space) -> bool {
+        !self.incomplete
+            && match space {
+                Space::Label => !self.open_labels,
+                Space::Entry => !self.open_cites,
+                Space::Term => !self.open_terms,
+                _ => false,
+            }
+    }
+}
+
+#[derive(Default)]
+pub struct Project {
+    pub roots: Vec<PathBuf>,
+    files: Vec<Option<File>>,
+    by_path: HashMap<PathBuf, FileId>,
+    defs: HashedMap<Vec<FileId>>,
+    pub(crate) documents: Vec<Document>,
+    /// Files with links to other documents.
+    linking: Vec<FileId>,
+    /// Loads without a target, by name: positions move with every edit.
+    pub(crate) missing: BTreeSet<(FileId, u64)>,
+    wanted: BTreeSet<PathBuf>,
+    /// Files that are there and whose text nobody has given.
+    present: BTreeSet<PathBuf>,
+    /// `None` until the host has looked, `Some(None)` without TeX.
+    pub(crate) installed: Option<Arc<Installed>>,
+    /// The editor highlights the most common languages in listings itself.
+    pub delegates: bool,
+    library: Library,
+    /// Installed files that were not read yet.
+    unread: Vec<String>,
+    /// Macros that wrap `\label` and its relatives, from all files.
+    wrappers: Wrappers,
+    rewrapped: bool,
+    /// Whether an open file means something else since a definition elsewhere
+    /// has changed.
+    repainted: bool,
+    stale: bool,
+    dirty: BTreeSet<FileId>,
+    /// Files that an editor shows.
+    open: BTreeSet<FileId>,
+    /// Ascending by folder, so that the last one that fits is the closest.
+    configs: Vec<Config>,
+    /// What the editor wants where no file says it.
+    pub defaults: Format,
+    /// Width of lines and of indentation where a folder has its own, in an
+    /// editor with several of them.
+    pub widths: Vec<(PathBuf, [Option<usize>; 2])>,
+    /// What an outline contains.
+    pub shown: Outline,
+    /// What TeX left behind, by the path of the main file.
+    pub(crate) builds: HashMap<PathBuf, Build>,
+}
+
+pub fn scan_file(text: &str, kind: FileKind, wrappers: &Wrappers) -> Scan {
+    match kind {
+        FileKind::Bib => bib::scan(text),
+        FileKind::Document => scan::scan(text, false, wrappers),
+        FileKind::Package => scan::scan(text, true, wrappers),
+        FileKind::Source => dtx::scan_halves(text, wrappers),
+    }
+}
+
+impl Project {
+    pub fn new(roots: Vec<PathBuf>) -> Self {
+        Self { roots: roots.iter().map(|root| normal(root)).collect(), ..Self::default() }
+    }
+
+    /// The settings for a file: those in the closest folder above it.
+    pub fn config(&self, path: &Path) -> &Config {
+        static DEFAULT: OnceLock<Config> = OnceLock::new();
+        let mut configs = self.configs.iter().rev();
+        configs.find(|config| path.starts_with(&config.folder)).unwrap_or_else(|| DEFAULT.get_or_init(Config::default))
+    }
+
+    pub fn configs(&self) -> &[Config] {
+        &self.configs
+    }
+
+    /// Replaces the settings of a folder, or drops them.
+    pub fn configure(&mut self, folder: &Path, config: Option<Config>) {
+        self.configs.retain(|known| known.folder != folder);
+        self.configs.extend(config);
+        self.configs.sort_by(|a, b| a.folder.cmp(&b.folder));
+        self.rewrapped = true;
+        self.stale = true;
+    }
+
+    /// Chooses rules for this run on top of what the settings say.
+    pub fn narrow(&mut self, select: Option<Vec<&'static str>>, ignore: Vec<&'static str>) {
+        if select.is_none() && ignore.is_empty() {
+            return;
+        }
+        if self.configs.is_empty() || self.configs[0].folder.parent().is_some() {
+            let top = self.roots.first().and_then(|root| root.ancestors().last());
+            let folder = top.unwrap_or(Path::new("/")).to_owned();
+            self.configs.insert(0, Config { folder, ..Config::default() });
+        }
+        for config in &mut self.configs {
+            if select.is_some() {
+                config.select.clone_from(&select);
+                config.extend_select.clear();
+                config.ignore.clear();
+            }
+            config.ignore.extend(&ignore);
+        }
+    }
+
+    /// Changes the style for this run, whatever the settings say.
+    pub fn restyle(&mut self, table: &str) -> Result<(), String> {
+        let formats = self.configs.iter_mut().map(|config| &mut config.format);
+        formats.chain([&mut self.defaults]).try_for_each(|format| format.change(table))
+    }
+
+    pub fn id(&self, path: &Path) -> Option<FileId> {
+        self.by_path.get(path).copied()
+    }
+
+    pub fn file(&self, id: FileId) -> Option<&File> {
+        self.files.get(id as usize)?.as_ref()
+    }
+
+    pub fn files(&self) -> impl Iterator<Item = (FileId, &File)> {
+        self.files.iter().enumerate().filter_map(|(id, file)| Some((id as FileId, file.as_ref()?)))
+    }
+
+    /// Files that share a document with this one, itself included.
+    pub fn siblings(&self, id: FileId) -> Vec<FileId> {
+        let documents = self.file(id).map_or(&[][..], |file| &file.documents);
+        let mut files: Vec<FileId> =
+            documents.iter().flat_map(|&document| &self.documents[document as usize].files).copied().collect();
+        if documents.len() > 1 {
+            files.sort_unstable();
+            files.dedup();
+        }
+        files
+    }
+
+    pub fn share(&self, a: FileId, b: FileId) -> bool {
+        self.file(a).zip(self.file(b)).is_some_and(|(a, b)| a.shares(b))
+    }
+
+    pub fn wrappers(&self) -> &Wrappers {
+        &self.wrappers
+    }
+
+    /// Replaces or adds a file. `scan` must be the scan of `text` with
+    /// [`Self::wrappers`].
+    pub fn set(&mut self, path: &Path, text: String, scan: Scan, open: Option<i32>) -> Option<FileId> {
+        let kind = FileKind::of(path)?;
+        let (mut defs, mut uses) = (Vec::new(), Vec::new());
+        let mut links = [scan.open_labels, scan.open_cites, scan.open_terms, scan.open_inputs]
+            .iter()
+            .fold(1, |bits, &flag| bits << 1 | u64::from(flag));
+        let (mut own_document, mut part) = (false, false);
+        for fact in &scan.facts {
+            own_document |= fact.kind == Kind::Begin && fact.level == 0 && fact.hash == commands::table().document;
+            part |= fact.kind == Kind::Class && &text[fact.start as usize..fact.end as usize] == "subfiles";
+            if let Some(space) = Space::defined_by(fact.kind) {
+                defs.push(space.key(fact.hash));
+            } else if matches!(fact.kind, Kind::Ref | Kind::Cite | Kind::Gloss) {
+                uses.extend(Space::named_by(fact.kind).map(|space| space.key(fact.hash)));
+            }
+            if matches!(
+                fact.kind,
+                Kind::ImportDir
+                    | Kind::Input
+                    | Kind::Bib
+                    | Kind::Package
+                    | Kind::Class
+                    | Kind::Prefix
+                    | Kind::External
+                    | Kind::Written
+                    | Kind::Library
+            ) {
+                if matches!(&text[fact.start as usize..fact.end as usize], "babel" | "biblatex" | "fontenc") {
+                    links ^= hash(&text.as_bytes()[fact.from as usize..fact.start as usize]);
+                }
+                links =
+                    hash(&(links ^ fact.hash).to_le_bytes()).rotate_left(fact.kind as u32 + u32::from(fact.level) * 8);
+            }
+        }
+        own_document &= !part;
+        let habits = match kind {
+            FileKind::Bib => Habits::default(),
+            _ => Habits::of(&text, &scan),
+        };
+        links =
+            [own_document, habits.quotes, habits.narrow].iter().fold(links, |bits, &flag| bits << 1 | u64::from(flag));
+        defs.sort_unstable();
+        uses.sort_unstable();
+        let id = match self.by_path.get(path) {
+            Some(&id) => id,
+            None => {
+                let id = self.files.len() as FileId;
+                self.files.push(None);
+                self.by_path.insert(path.to_owned(), id);
+                id
+            }
+        };
+        let old = self.files[id as usize].take();
+        self.stale |= old.as_ref().is_none_or(|file| file.links != links);
+        self.rewrapped |= old.as_ref().map_or(&[][..], |file| &file.scan.wrappers) != scan.wrappers;
+        let asks = match &old {
+            Some(file) if file.links == links => file.asks.clone(),
+            _ => library::wanted(&text, &scan),
+        };
+        let guest = old.as_ref().is_some_and(|file| file.guest);
+        let (path, uri, old, documents, externals) = match old {
+            Some(file) => (file.path, file.uri, file.defs, file.documents, file.externals),
+            None => (path.to_owned(), to_uri(path), Vec::new(), Vec::new(), Vec::new()),
+        };
+        self.rename_defs(id, &old, &defs, &documents);
+        self.dirty.insert(id);
+        match open {
+            Some(_) => self.open.insert(id),
+            None => self.open.remove(&id),
+        };
+        self.files[id as usize] = Some(File {
+            path,
+            uri,
+            kind,
+            halves: (kind == FileKind::Source).then(|| Box::new(dtx::halves(&text))),
+            text,
+            scan,
+            open,
+            guest,
+            defs,
+            uses,
+            links,
+            own_document,
+            habits,
+            asks,
+            documents,
+            externals,
+            described: Mutex::default(),
+            makes: Mutex::default(),
+        });
+        Some(id)
+    }
+
+    /// Says whether the settings leave a file out.
+    pub fn receive(&mut self, path: &Path, guest: bool) {
+        if let Some(id) = self.id(path)
+            && let Some(file) = self.files[id as usize].as_mut()
+        {
+            file.guest = guest;
+        }
+    }
+
+    /// Another path of a file. Some disks do not care about capitals.
+    pub fn alias(&mut self, path: PathBuf, id: FileId) {
+        self.by_path.insert(path, id);
+        self.stale = true;
+    }
+
+    pub fn remove(&mut self, path: &Path) {
+        let Some(id) = self.by_path.remove(path) else {
+            return;
+        };
+        self.stale = true;
+        if self.file(id).is_some_and(|file| file.path != path) {
+            // Only another name of the file is gone.
+            return;
+        }
+        self.by_path.retain(|_, known| *known != id);
+        if let Some(old) = self.files[id as usize].take() {
+            self.rename_defs(id, &old.defs, &[], &old.documents);
+            self.dirty.insert(id);
+            self.open.remove(&id);
+            self.rewrapped |= !old.scan.wrappers.is_empty();
+        }
+    }
+
+    /// The diagnostics of many files, made on several cores.
+    pub fn all_diagnostics(&self, ids: &[FileId], threads: usize) -> Vec<Vec<Diagnostic>> {
+        let next = AtomicUsize::new(0);
+        let work = || {
+            let mut done = Vec::new();
+            loop {
+                let index = next.fetch_add(1, Ordering::Relaxed);
+                match ids.get(index) {
+                    Some(&id) => done.push((index, self.diagnostics(id))),
+                    None => return done,
+                }
+            }
+        };
+        let mut all = std::thread::scope(|scope| {
+            let helpers: Vec<_> = (1..threads.min(ids.len())).map(|_| scope.spawn(work)).collect();
+            let mut done = work();
+            done.extend(helpers.into_iter().flat_map(|helper| helper.join().expect("a check does not panic")));
+            done
+        });
+        all.sort_unstable_by_key(|(index, _)| *index);
+        all.into_iter().map(|(_, found)| found).collect()
+    }
+
+    /// Hands the text out for editing without a copy. Follow with [`Self::set`].
+    pub fn take_text(&mut self, id: FileId) -> Option<(String, Vec<u32>)> {
+        let file = self.files.get_mut(id as usize)?.as_mut()?;
+        Some((std::mem::take(&mut file.text), std::mem::take(&mut file.scan.lines)))
+    }
+
+    /// Applies the difference of two sorted key lists, and marks the files that
+    /// define or use a key whose number of definitions changed.
+    fn rename_defs(&mut self, id: FileId, old: &[u64], new: &[u64], documents: &[u32]) {
+        let (mut a, mut b) = (0, 0);
+        let mut changed = Vec::new();
+        while a < old.len() || b < new.len() {
+            match (old.get(a), new.get(b)) {
+                (Some(x), Some(y)) if x == y => {
+                    a += 1;
+                    b += 1;
+                }
+                (Some(&x), y) if y.is_none_or(|&y| x < y) => {
+                    if let Some(files) = self.defs.get_mut(&x) {
+                        if let Some(at) = files.iter().position(|&file| file == id) {
+                            files.swap_remove(at);
+                        }
+                        if files.is_empty() {
+                            self.defs.remove(&x);
+                        }
+                    }
+                    changed.push(x);
+                    a += 1;
+                }
+                (_, Some(&y)) => {
+                    self.defs.entry(y).or_default().push(id);
+                    changed.push(y);
+                    b += 1;
+                }
+                _ => unreachable!("one list has a next key"),
+            }
+        }
+        if changed.is_empty() || self.stale {
+            return;
+        }
+        let mut near: Vec<FileId> = Vec::new();
+        for &document in documents {
+            near.extend(&self.documents[document as usize].files);
+        }
+        near.retain(|&other| {
+            self.file(other).is_some_and(|file| changed.iter().any(|&key| file.uses(key) || file.defines(key)))
+        });
+        // Names behind a prefix have other keys, so all their users are checked.
+        for (linking, file) in self.files() {
+            if file
+                .externals
+                .iter()
+                .any(|external| external.document.is_some_and(|document| documents.contains(&document)))
+            {
+                near.extend(self.siblings(linking));
+            }
+        }
+        self.dirty.extend(near);
+    }
+
+    /// Files defining a name that share a document with `from`.
+    pub fn defining(&self, space: Space, name: u64, from: FileId) -> impl Iterator<Item = FileId> {
+        let own = self.file(from);
+        let files = self.defs.get(&space.key(name)).map_or(&[][..], Vec::as_slice);
+        files
+            .iter()
+            .copied()
+            .filter(move |&id| id == from || own.zip(self.file(id)).is_some_and(|(own, file)| own.shares(file)))
+    }
+
+    /// Links to other documents that hold for `from`.
+    pub(crate) fn externals(&self, from: FileId) -> Vec<&External> {
+        let linking = self.linking.iter().filter(|&&id| self.share(id, from));
+        linking.filter_map(|&id| self.file(id)).flat_map(|file| &file.externals).collect()
+    }
+
+    pub(crate) fn defined_in(&self, space: Space, name: u64, document: u32) -> bool {
+        let files = self.defs.get(&space.key(name)).map_or(&[][..], Vec::as_slice);
+        files.iter().any(|&id| self.file(id).is_some_and(|file| file.documents.binary_search(&document).is_ok()))
+    }
+
+    /// Where the definition of a name is to be looked for: the file to look
+    /// from and the length of the prefix that leads to another document.
+    pub fn resolve(&self, space: Space, name: &str, from: FileId) -> (FileId, usize) {
+        if !matches!(space, Space::Label | Space::Entry)
+            || self.linking.is_empty()
+            || self.defining(space, hash(name.as_bytes()), from).next().is_some()
+        {
+            return (from, 0);
+        }
+        let found = self.externals(from).into_iter().find_map(|external| {
+            let (document, rest) = (external.document?, name.strip_prefix(external.prefix.as_str())?);
+            let root = self.documents[document as usize].files[0];
+            self.defined_in(space, hash(rest.as_bytes()), document).then_some((root, external.prefix.len()))
+        });
+        found.unwrap_or((from, 0))
+    }
+
+    /// Prefixes by which other documents reach the names of `document`, with
+    /// the files that can use them.
+    pub fn reached_from(&self, document: u32) -> impl Iterator<Item = (&str, Vec<FileId>)> {
+        self.linking.iter().filter_map(|&id| Some((id, self.file(id)?))).flat_map(move |(id, file)| {
+            let to = file.externals.iter().filter(move |external| external.document == Some(document));
+            to.map(move |external| (external.prefix.as_str(), self.siblings(id)))
+        })
+    }
+
+    /// What holds for the text of a file, whichever document prints it.
+    pub(crate) fn habits(&self, id: FileId) -> Habits {
+        let mut out = self.file(id).map_or(Habits::default(), |file| file.habits);
+        for &document in self.documents(id) {
+            let habits = self.documents[document as usize].habits;
+            out.quotes |= habits.quotes;
+            out.narrow |= habits.narrow;
+        }
+        out
+    }
+
+    pub fn documents(&self, id: FileId) -> &[u32] {
+        self.file(id).map_or(&[], |file| &file.documents)
+    }
+
+    pub fn document_files(&self, document: u32) -> &[FileId] {
+        &self.documents[document as usize].files
+    }
+
+    /// Tells the project what TeX can load besides its own files. Without TeX,
+    /// this is what it could load elsewhere.
+    pub fn install(&mut self, installed: Option<Installed>) {
+        let installed = installed.map_or_else(|| Installed::catalog().clone(), Arc::new);
+        self.library.check(|name| installed.path(name));
+        self.installed = Some(installed);
+        self.stale = true;
+    }
+
+    /// Whether more is known soon: the host still looks for or reads packages.
+    pub fn is_reading(&self) -> bool {
+        self.installed.is_none() || !self.unread.is_empty()
+    }
+
+    pub fn installed(&self) -> Option<&Arc<Installed>> {
+        self.installed.as_ref()
+    }
+
+    /// Installed files that the documents load and the host has not read yet,
+    /// with the names of those it has. The host answers with [`Self::learn`].
+    pub fn unread(&self) -> Option<(Arc<Installed>, Vec<String>, HashSet<String>)> {
+        let installed = self.installed().filter(|_| !self.unread.is_empty())?;
+        Some((installed.clone(), self.unread.clone(), self.library.known()))
+    }
+
+    pub fn learn(&mut self, files: Vec<(String, Option<Summary>)>) {
+        for (name, summary) in files {
+            self.library.add(name, summary);
+        }
+        self.settle();
+    }
+
+    /// Finds out what each document loads from the installation.
+    fn settle(&mut self) {
+        self.unread.clear();
+        if self.installed().is_none() {
+            return;
+        }
+        // The catalog is part of the program, so no host has to read it.
+        if self.installed().is_some_and(|installed| installed.is_catalog()) {
+            let asks: BTreeSet<&String> = self.documents.iter().flat_map(|document| &document.asks).collect();
+            let known = self.library.known();
+            let names =
+                asks.into_iter().filter(|name| !known.contains(*name)).cloned().chain([library::KERNEL.to_owned()]);
+            let files = library::read(self.installed().expect("just checked"), names.collect(), &known);
+            for (name, summary) in files {
+                self.library.add(name, summary);
+            }
+        }
+        let mut done: HashMap<&[String], Arc<Reach>> = HashMap::new();
+        let mut unread = Vec::new();
+        for document in &mut self.documents {
+            let library = &self.library;
+            let reach =
+                done.entry(&document.asks).or_insert_with(|| Arc::new(library.reach(&document.asks, &mut unread)));
+            if reach.depth >= Depth::Public {
+                self.dirty.extend(&document.files);
+            }
+            document.reach = reach.clone();
+        }
+        drop(done);
+        unread.sort_unstable();
+        unread.dedup();
+        self.unread = unread;
+    }
+
+    /// What a file can use from the installation: all of what the documents
+    /// with it load.
+    pub fn reaches(&self, id: FileId) -> impl Iterator<Item = &Reach> {
+        self.documents(id).iter().map(|&document| &*self.documents[document as usize].reach)
+    }
+
+    /// Whether a document with this file loads a package, itself or through
+    /// another one.
+    pub fn loads(&self, id: FileId, package: &str) -> bool {
+        let named = |ask: &String| ask.rsplit_once('.').is_some_and(|(name, _)| name == package);
+        package.is_empty()
+            || self.documents(id).iter().any(|&document| {
+                let document = &self.documents[document as usize];
+                document.asks.iter().any(named) || document.reach.has_package(package)
+            })
+    }
+
+    fn is_installed(&self, from: &Path, candidates: &[PathBuf]) -> bool {
+        let mut names = candidates.iter().filter_map(|path| path.file_name()?.to_str());
+        self.installed().is_some_and(|installed| names.any(|name| installed.has_from(from, name)))
+    }
+
+    /// Paths that a file loads and the project does not have. The host adds
+    /// those that exist and calls [`Self::join`] again.
+    pub fn wanted(&self) -> impl Iterator<Item = &PathBuf> {
+        self.wanted.iter()
+    }
+
+    /// Sets the files that exist without a known text, for hosts that cannot
+    /// read what they are asked for.
+    pub fn announce(&mut self, present: BTreeSet<PathBuf>) {
+        if self.present != present {
+            self.present = present;
+            self.stale = true;
+        }
+    }
+
+    /// Where a loaded name can be, most likely first.
+    fn candidates(&self, file: &File, name: &str, kind: Kind, import: Option<(&str, bool)>) -> Vec<PathBuf> {
+        let suffix = match kind {
+            Kind::Input | Kind::External => ".tex",
+            Kind::Bib => ".bib",
+            Kind::Package => ".sty",
+            _ => ".cls",
+        };
+        let complete = Path::new(name).extension().is_some_and(|ext| {
+            matches!(kind, Kind::Input | Kind::External) && FileKind::of(Path::new(name)).is_some()
+                || ext == &suffix[1..]
+        });
+        let names = if complete { vec![name.to_owned()] } else { vec![format!("{name}{suffix}"), name.to_owned()] };
+        let own = file.path.parent().unwrap_or(Path::new("/"));
+        let root = self.roots.iter().filter(|root| own.starts_with(root)).max_by_key(|root| root.as_os_str().len());
+        let mut bases: Vec<PathBuf> = match import {
+            Some((directory, _)) => vec![own.join(directory)],
+            None => vec![own.to_owned()],
+        };
+        if let Some(root) = root {
+            for base in own.ancestors().skip(1).take_while(|base| base.starts_with(root)) {
+                bases.push(import.map_or_else(|| base.to_owned(), |(directory, _)| base.join(directory)));
+            }
+        }
+        bases.iter().flat_map(|base| names.iter().map(|name| normal(&base.join(name)))).collect()
+    }
+
+    /// The file a loading fact resolves to.
+    pub fn target(&self, file: &File, index: usize) -> Result<FileId, Vec<PathBuf>> {
+        let fact = &file.scan.facts[index];
+        let import = (fact.level == 2 && index > 0).then(|| {
+            let directory = &file.scan.facts[index - 1];
+            (file.str(directory), directory.level == 1)
+        });
+        let candidates = self.candidates(file, file.str(fact), fact.kind, import);
+        candidates.iter().find_map(|path| self.id(path)).ok_or(candidates)
+    }
+
+    /// Collects the wrappers of all files and scans the files that use one
+    /// again. A wrapper of a wrapper needs another round.
+    fn rewrap(&mut self) {
+        for _ in 0..4 {
+            if !std::mem::take(&mut self.rewrapped) {
+                return;
+            }
+            let mut found: Vec<Wrapper> = self
+                .files()
+                .flat_map(|(_, file)| &file.scan.wrappers)
+                .chain(self.configs.iter().flat_map(|config| &config.wrappers))
+                .cloned()
+                .collect();
+            found.sort_unstable();
+            found.dedup();
+            let mut wrappers = Wrappers::default();
+            for wrapper in found {
+                wrappers.entry(wrapper.macro_hash).or_default().push(wrapper);
+            }
+            let old = std::mem::replace(&mut self.wrappers, wrappers);
+            let changed: Vec<u64> = old
+                .keys()
+                .chain(self.wrappers.keys())
+                .filter(|key| old.get(key) != self.wrappers.get(key))
+                .copied()
+                .collect();
+            let used = |scan: &Scan| {
+                let environment =
+                    |fact: &Fact| fact.kind == Kind::Begin && changed.contains(&Space::Environment.key(fact.hash));
+                let mut words = scan.uses.hash.iter();
+                words.any(|&word| changed.iter().any(|&key| key as u32 == word)) || scan.facts.iter().any(environment)
+            };
+            for id in 0..self.files.len() {
+                if self.files[id].as_ref().is_some_and(|file| file.kind != FileKind::Bib && used(&file.scan)) {
+                    let file = self.files[id].as_mut().expect("just seen");
+                    let (path, text, open) = (file.path.clone(), std::mem::take(&mut file.text), file.open);
+                    let scan = scan_file(&text, file.kind, &self.wrappers);
+                    self.repainted |= open.is_some();
+                    self.set(&path, text, scan, open);
+                }
+            }
+        }
+    }
+
+    /// Rebuilds the documents if an edit changed how files load each other.
+    pub fn join(&mut self) {
+        self.rewrap();
+        if !std::mem::take(&mut self.stale) {
+            return;
+        }
+        let count = self.files.len();
+        let (mut loads, mut loaded) = (vec![Vec::new(); count], vec![false; count]);
+        let mut links: Vec<(FileId, String, Option<FileId>)> = Vec::new();
+        let (mut missing, mut wanted) = (BTreeSet::new(), BTreeSet::new());
+        let (mut incomplete, mut foreign) = (BTreeSet::new(), BTreeSet::new());
+        let mut lacking = BTreeSet::new();
+        let mut written = BTreeSet::new();
+        for (_, file) in self.files() {
+            for fact in file.scan.facts.iter().filter(|fact| fact.kind == Kind::Written) {
+                written.insert(normal(&file.path.with_file_name(file.str(fact))));
+            }
+        }
+        for (id, file) in self.files() {
+            for (index, fact) in file.scan.facts.iter().enumerate() {
+                if !matches!(fact.kind, Kind::Input | Kind::Bib | Kind::Package | Kind::Class | Kind::External) {
+                    continue;
+                }
+                let target = self.target(file, index);
+                if fact.kind == Kind::External {
+                    let prefix =
+                        if fact.level == 1 { file.str(&file.scan.facts[index - 1]).to_owned() } else { String::new() };
+                    links.push((id, prefix, target.as_ref().ok().copied()));
+                }
+                match target {
+                    Ok(target) if fact.kind != Kind::External && target != id => {
+                        loads[id as usize].push(target);
+                        loaded[target as usize] = true;
+                    }
+                    Err(candidates) => {
+                        // Packages load files that only exist in some setups.
+                        if matches!(fact.kind, Kind::Package | Kind::Class)
+                            && !self.is_installed(&file.path, &candidates)
+                        {
+                            lacking.insert(id);
+                        }
+                        let expected =
+                            fact.kind != Kind::External && fact.level != 3 && file.kind == FileKind::Document;
+                        if !expected || written.contains(&candidates[0]) {
+                        } else if candidates.iter().any(|path| self.present.contains(path)) {
+                            incomplete.insert(id);
+                        } else if !file.str(fact).contains('/') && self.is_installed(&file.path, &candidates) {
+                            if fact.kind == Kind::Bib {
+                                foreign.insert(id);
+                            }
+                        } else {
+                            missing.insert((id, load_key(file, index)));
+                            if matches!(fact.kind, Kind::Input | Kind::Bib) {
+                                incomplete.insert(id);
+                            }
+                        }
+                        wanted.extend(candidates);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let mut documents: Vec<Document> = Vec::new();
+        let mut last_seen = vec![u32::MAX; count];
+        for file in self.files.iter_mut().flatten() {
+            file.documents.clear();
+            file.externals.clear();
+        }
+        let mut stack = Vec::new();
+        // The second round picks up files that only load each other.
+        for round in 0..2 {
+            for (root, &loaded) in loaded.iter().enumerate() {
+                let Some(file) = &self.files[root] else {
+                    continue;
+                };
+                if !(if round == 0 { file.own_document || !loaded } else { file.documents.is_empty() }) {
+                    continue;
+                }
+                let number = documents.len() as u32;
+                let mut document = Document::default();
+                stack.push(root as FileId);
+                while let Some(id) = stack.pop() {
+                    if std::mem::replace(&mut last_seen[id as usize], number) == number {
+                        continue;
+                    }
+                    let file = self.files[id as usize].as_mut().expect("loads point to files");
+                    file.documents.push(number);
+                    document.files.push(id);
+                    document.has_class |= file.scan.facts.iter().any(|fact| fact.kind == Kind::Class);
+                    document.open_labels |= file.scan.open_labels;
+                    document.open_cites |= file.scan.open_cites || foreign.contains(&id);
+                    document.open_terms |= file.scan.open_terms;
+                    document.habits.quotes |= file.habits.quotes;
+                    document.habits.narrow |= file.habits.narrow;
+                    document.incomplete |=
+                        file.scan.open_inputs && file.kind == FileKind::Document || incomplete.contains(&id);
+                    document.lacking |= lacking.contains(&id);
+                    document.asks.extend(file.asks.iter().cloned());
+                    stack.extend(loads[id as usize].iter().rev());
+                }
+                document.asks.sort_unstable();
+                document.asks.dedup();
+                documents.push(document);
+            }
+        }
+        self.linking.clear();
+        for (id, prefix, target) in links {
+            let document = target.and_then(|target| {
+                let all = &self.file(target)?.documents;
+                all.iter().find(|&&document| documents[document as usize].files[0] == target).or(all.first()).copied()
+            });
+            self.files[id as usize].as_mut().expect("scanned above").externals.push(External { prefix, document });
+            if self.linking.last() != Some(&id) {
+                self.linking.push(id);
+            }
+        }
+        self.missing = missing;
+        self.wanted = wanted;
+        self.documents = documents;
+        self.settle();
+        self.dirty.extend((0..count as FileId).filter(|&id| self.files[id as usize].is_some()));
+    }
+
+    /// Whether files may load others than before.
+    pub fn is_stale(&self) -> bool {
+        self.stale || self.rewrapped
+    }
+
+    /// Whether an editor should ask again how its files are highlighted.
+    pub fn take_repainted(&mut self) -> bool {
+        std::mem::take(&mut self.repainted)
+    }
+
+    /// Whether [`Self::take_dirty`] has something to return.
+    pub fn is_changed(&self) -> bool {
+        self.is_stale() || !self.dirty.is_empty()
+    }
+
+    /// Files whose diagnostics may have changed since the last call.
+    pub fn take_dirty(&mut self) -> BTreeSet<FileId> {
+        self.join();
+        std::mem::take(&mut self.dirty)
+    }
+
+    /// One of those files. What somebody is looking at comes first.
+    pub fn next_dirty(&mut self) -> Option<FileId> {
+        self.join();
+        let open = self.open.iter().find(|id| self.dirty.contains(id)).copied();
+        let id = open.or_else(|| self.dirty.first().copied())?;
+        self.dirty.remove(&id);
+        Some(id)
+    }
+
+    /// Lets the diagnostics of a file be made again.
+    pub fn touch(&mut self, id: FileId) {
+        self.dirty.insert(id);
+    }
+
+    pub fn open_files(&self) -> impl Iterator<Item = FileId> {
+        self.open.iter().copied()
+    }
+
+    /// Uses the address of a file as the editor writes it.
+    pub fn spell(&mut self, id: FileId, uri: &str) {
+        if let Some(Some(file)) = self.files.get_mut(id as usize)
+            && !uri.contains(|letter: char| matches!(letter, '"' | '\\') || letter.is_control())
+        {
+            uri.clone_into(&mut file.uri);
+        }
+    }
+
+    /// Packages, classes and other installed files of a document.
+    pub fn packages(&self, document: u32) -> impl Iterator<Item = &str> {
+        self.documents[document as usize].reach.files.iter().map(|file| file.file_name())
+    }
+
+    /// Names that a document loads and nobody has.
+    pub fn not_found(&self, document: u32) -> Vec<String> {
+        let mut out = Vec::new();
+        for &id in self.document_files(document) {
+            let Some(file) = self.file(id) else { continue };
+            for (index, fact) in file.scan.facts.iter().enumerate() {
+                if self.missing.contains(&(id, load_key(file, index))) {
+                    out.push(file.str(fact).to_owned());
+                }
+            }
+        }
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+
+    /// Definitions of a name in file and source order.
+    pub fn definitions(&self, space: Space, name: u64, from: FileId) -> impl Iterator<Item = (FileId, &Fact)> {
+        let mut files: Vec<FileId> = self.defining(space, name, from).collect();
+        files.sort_unstable();
+        files.dedup();
+        files.into_iter().flat_map(move |id| {
+            let facts = self.file(id).map_or(&[][..], |file| &file.scan.facts);
+            facts
+                .iter()
+                .filter(move |fact| fact.hash == name && Space::defined_by(fact.kind) == Some(space))
+                .map(move |fact| (id, fact))
+        })
+    }
+}
+
+/// Identifies a load within its file: the name, its kind and its directory.
+pub(crate) fn load_key(file: &File, index: usize) -> u64 {
+    let fact = &file.scan.facts[index];
+    let directory = if fact.level == 2 && index > 0 { file.scan.facts[index - 1].hash } else { 0 };
+    fact.hash ^ directory.rotate_left(7) ^ (fact.kind as u64) << 1
+}
+
+/// Removes `.` and `..` without asking the file system.
+pub fn normal(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            part => out.push(part),
+        }
+    }
+    out
+}

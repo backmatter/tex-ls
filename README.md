@@ -2,9 +2,22 @@
 
 A language server, formatter, and linter for LaTeX and BibTeX.
 
-In your editor: completion, hover, go-to-definition, references, rename, an
-outline, diagnostics with quick fixes, and formatting. On the command line:
-format documents and check them for mistakes.
+- **Finds things.** Definitions, references, rename, outline and symbol search
+  for labels, citations, commands, environments, glossary terms and files,
+  across the whole project. Commands of your own that wrap `\label`, `\ref` or
+  `\cite` are learned from their definition.
+- **Helps while writing.** Completion knows what its place expects. It reads the
+  packages your document loads, and knows TeX Live's packages without TeX, too.
+  Hovering shows what a command or a package is.
+- **Finds mistakes** in every file of the project, open or not, and repairs most
+  of them. It stays quiet when it cannot be sure.
+- **Formats** and changes nothing but blanks, so a file prints what it printed
+  before.
+- **Answers scripts and agents** on the command line with the same knowledge.
+
+It opens a project of a thousand files in about a hundredth of a second, and most
+answers take well under a millisecond. See
+[the measurements](docs/development/performance.md).
 
 [Editor setup](docs/guide/editor-setup.md) ·
 [Formatting](docs/guide/formatting.md) ·
@@ -63,21 +76,33 @@ PDF forward and inverse search, and troubleshooting.
 ## On the command line
 
 ```sh
-tex-ls format paper.tex                 # format a document
-tex-ls format --check paper.tex         # check formatting without writing
-tex-ls lint paper.tex bibliography.bib  # report problems
-tex-ls lint --fix paper.tex             # apply safe fixes
+tex-ls check                  # report what is broken in this project
+tex-ls check --fix            # and make the repairs that are certain
+tex-ls format paper.tex       # indent, line up tables and tidy blanks
+tex-ls format --diff .        # show what would change
+tex-ls refs sec:intro         # every use of a label, key, command, ...
+tex-ls rename old new --write # rename it everywhere
 ```
 
-Run `tex-ls init` to create a `tex-ls.toml` configuration file. You can configure
-formatting, choose lint rules, and exclude files. See the
-[configuration reference](docs/reference/configuration.md).
+`tex-ls --help` lists the rest. Every result has a form for programs: `--json`,
+or `--output github` for the lines of a pull request.
+
+It needs no configuration. `tex-ls init` writes a `tex-ls.toml` that shows every
+setting. See the [configuration reference](docs/reference/configuration.md).
+
+## For agents
+
+`agent/` is a plugin for Claude Code: the language server, and a skill that says
+which command answers which question.
+
+```sh
+claude --plugin-dir path/to/tex-ls/agent
+```
 
 ## Development
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for builds and checks,
-[architecture](docs/development/architecture.md) for crate boundaries, and
-[browser usage](crates/tex-ls-browser/README.md) for WebAssembly bindings.
+[architecture](docs/development/architecture.md) for how it works, and
+[embedding](docs/development/embedding.md) for its use in a web page.
 
-[MIT license](LICENSE). Based on [Badness](https://github.com/jolars/badness)
-by Johan Larsson.
+[MIT license](LICENSE).

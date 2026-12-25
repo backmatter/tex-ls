@@ -1,50 +1,46 @@
 # Configuration
 
-tex-ls reads `tex-ls.toml`. All keys are optional and use kebab-case. Unknown keys
-and sections are errors. Run `tex-ls init` to write a commented configuration with
-defaults.
+tex-ls needs no configuration. To change something, put a `tex-ls.toml` next to
+your main file or into the folder of the repository. `tex-ls init` writes one that
+shows every setting with its default.
 
 ```toml
 [format]
-indent-width = 2
-wrap = "preserve"
+wrap = "sentence"
 
 [lint]
 ignore = ["missing-nonbreaking-space"]
 ```
 
-## Discovery
+A key that is unknown or has a wrong value is reported where it is, in the
+terminal and in the editor. Everything else in the file still applies.
 
-For each input, tex-ls searches upward from the file's directory for the first
-`tex-ls.toml`. It stops at a directory containing `.git`.
+## Which file applies
 
-Without a project configuration, a non-empty `TEX_LS_CONFIG` selects a configuration
-file and overrides the global configuration. Otherwise tex-ls uses the first
-existing file in this order:
+The nearest `tex-ls.toml` in the folder of a file or above it, up to the folder
+with `.git`. It is for everything below it, and one further down replaces it.
+
+If a project has none, tex-ls uses your own settings: the file that
+`TEX_LS_CONFIG` names, or the first of these that exists.
 
 1. `$XDG_CONFIG_HOME/tex-ls/config.toml`
 2. `~/.config/tex-ls/config.toml`
-3. The platform configuration directory, such as `%APPDATA%\tex-ls\config.toml`
-   on Windows or `~/Library/Application Support/tex-ls/config.toml` on macOS.
+3. `%APPDATA%\tex-ls\config.toml` on Windows, or
+   `~/Library/Application Support/tex-ls/config.toml` on macOS
 
-These files supply a complete configuration; tex-ls does not merge them with a
-project file. Their relative exclusion patterns use the CLI working directory or
-the LSP document's directory. Restart the server after changing global defaults.
-Without a configuration file, tex-ls uses built-in defaults.
+`--config FILE` uses another file, and `--no-config` none. Options such as
+`--line-width` and `--select` take precedence for one run.
 
-`--config PATH` selects a file. `--no-config` disables configuration discovery.
-Individual flags such as `--line-width`, `--wrap`, and `--select` override the
-corresponding values for one CLI run.
+## Help from the editor
 
-## Editor support
+The [schema](../../tex-ls.schema.json) lets editors complete and check the file. An
+editor that understands schema comments needs only this first line:
 
-The [JSON Schema](../../tex-ls.schema.json) provides TOML completion and validation.
-The schema at `https://raw.githubusercontent.com/backmatter/tex-ls/main/tex-ls.schema.json`
-tracks `main`. Use a revision-specific URL when you need to match a particular build.
+```toml
+#:schema https://raw.githubusercontent.com/backmatter/tex-ls/main/tex-ls.schema.json
+```
 
-### VS Code with Even Better TOML
-
-Add this association to `settings.json`:
+For VS Code with Even Better TOML:
 
 ```jsonc
 {
@@ -54,183 +50,123 @@ Add this association to `settings.json`:
 }
 ```
 
-### Inline schema directive
-
-TOML tools that support schema directives accept:
-
-```toml
-#:schema https://raw.githubusercontent.com/backmatter/tex-ls/main/tex-ls.schema.json
-```
-
-This also selects the schema for a global `config.toml`. Other editors can use the
-same URL in their TOML schema settings.
-
 ## Top level
 
 ### `exclude`
 
-An array of gitignore-style patterns for directory discovery in `format` and `lint`.
-Project patterns resolve relative to `tex-ls.toml`. Setting this replaces the
-default `[".git/"]`; `--exclude` patterns are always added.
+What does not belong to the project, written as in `.gitignore`. What
+`.gitignore` itself leaves out is left out as well, and so are hidden folders.
 
 ```toml
-exclude = ["vendor/", "old-drafts/"]
+exclude = ["build/", "old-*.tex"]
 ```
 
-Exclusions apply within their configuration root. Matching handles canonical
-Windows paths and short names consistently, including watcher events for deleted
-files. Files outside that root do not inherit its exclusions.
+A file that is left out still counts if a document loads it: its labels and
+commands are known. But nothing in it is reported or formatted, unless you open or
+name it. `--exclude PATTERN` adds a pattern for one run, and `--force-exclude`
+applies the patterns to files that you name as well.
 
-### `extend-exclude`
-
-Patterns added to `exclude`, or to the built-in defaults when `exclude` is unset.
-The default is `[]`.
-
-```toml
-extend-exclude = ["build/"]
-```
+`extend-exclude` is another list of the same kind.
 
 ## `[format]`
 
 ### `line-width`
 
-The maximum line width before wrapping. Accepts integers from 1 to 1000; defaults
-to `80`. The CLI flag is `--line-width`. Setting it, in the file or with the flag,
-also fills paragraphs to that width unless [`wrap`](#wrap) says otherwise.
+How long a line may be, from 1 to 1000. The default is 80. Setting it also fills
+paragraphs to this width, unless [`wrap`](#wrap) says something else.
 
 ### `indent-width`
 
-Spaces per indentation step. Accepts integers from 1 to 1000; defaults to `2`.
-The CLI flag is `--indent-width`.
+Spaces for each level, from 1 to 1000. The default is 2.
 
 ### `item-indent`
 
-Controls continuation lines relative to `\item`. Defaults to `"hang"`.
+Where the lines below an `\item` start.
 
-| Value | Behavior |
+| Value | Meaning |
 | --- | --- |
-| `hang` | Align under the body following a bare `\item ` |
-| `indent` | Add one indentation step from the `\item` column |
-| `none` | Align with `\item` |
-
-Labels and Beamer overlays do not change the hanging indent.
+| `hang` | under the text of the item (default) |
+| `indent` | one level further in than the `\item` |
+| `none` | under the `\item` |
 
 ### `wrap`
 
-Controls paragraph line breaks. Defaults to `"preserve"` for every file type, so
-formatting a document for the first time does not rewrap its prose. Once
-[`line-width`](#line-width) is configured the default is `"reflow"`. The CLI flag
-is `--wrap`.
+What happens to line ends in paragraphs.
 
-| Value | Behavior |
+| Value | Meaning |
 | --- | --- |
-| `preserve` | Retain authored line breaks |
-| `reflow` | Fill lines up to `line-width` |
-| `stable` | Prefer authored breaks while fitting the configured width |
-| `sentence` | Put each sentence on its own line, ignoring width |
-| `semantic` | Break at sentences and retain authored line breaks |
+| `preserve` | they stay (default without `line-width`) |
+| `reflow` | lines are filled (default with `line-width`) |
+| `stable` | lines are filled, but line ends that are good enough stay, for small diffs |
+| `sentence` | each sentence has a line of its own |
+| `semantic` | each sentence starts a line, and the other line ends stay |
 
-Sentence boundaries use punctuation and a language-specific abbreviation list.
-Configure them with [`lang`](#lang) and
-[`no-break-abbreviations`](#no-break-abbreviations).
-In `sentence` mode, postpositive citations such as `\parencite`, `\citep`, and
-`\autocite` stay with the preceding sentence, even across an authored newline.
-Textual citations such as `\textcite` and `\citet` may start the next sentence.
-Plain `\cite` follows the source's line break. `semantic` preserves authored clause
-breaks but does not invent them.
-
-`stable` compares layouts by overflow, underflow below `line-width - 15`, changed
-breaks, break displacement, raggedness, and line count, in that order. The last line
-has no underflow penalty. Blank lines and command-only lines bound each run. The
-soft target is fixed; code-like statements use greedy wrapping.
-
-All modes preserve comments, protected bodies, `.dtx` margins, and docstrip guards
-except configured line endings. Expl3 regions use their own layout rules, and lines
-containing only commands retain their line breaks.
-
-```toml
-[format]
-wrap = "stable"
-```
+A sentence ends at a punctuation mark that does not belong to an abbreviation. See
+[`lang`](#lang).
 
 ### `math-wrap`
 
-Controls display-math line breaks in `\[…\]`, `$$…$$`, and single-formula
-environments such as `equation`. It does not affect inline math or alignment grids
-such as `align`, `gather`, and matrices. Defaults to `"auto"`.
+The same for displayed formulas. Alignments such as `align` keep their rows.
 
-| Value | Behavior |
+| Value | Meaning |
 | --- | --- |
-| `auto` | Use `preserve` when `wrap` is `preserve`; otherwise use `break` |
-| `preserve` | Retain authored breaks and normalize spacing within each line |
-| `single-line` | Use one line, even if it exceeds `line-width` |
-| `break` | Break long formulas before top-level relations and binary operators |
+| `auto` | `preserve` if `wrap` is `preserve`, otherwise `break` (default) |
+| `preserve` | line ends stay |
+| `single-line` | one line, however long it is |
+| `break` | long formulas continue before a relation or an operator |
 
 ### `line-ending`
 
-Sets line-ending bytes throughout the document, including protected bodies.
-Defaults to `"auto"`.
-
-| Value | Behavior |
-| --- | --- |
-| `auto` | Use CRLF if the first line break is CRLF; otherwise use LF |
-| `lf` | Use `\n` |
-| `crlf` | Use `\r\n` |
-| `native` | Use CRLF on Windows and LF elsewhere |
+`auto` follows the first line of the file (default). `lf`, `crlf` and `native`
+change all of them.
 
 ### `lang`
 
-A language code such as `en`, `de`, or `pt-BR` selects the abbreviation profile for
-`sentence` and `semantic` wrapping. Profiles cover English, Czech, German, Spanish,
-and French. Region subtags are ignored; unknown or unset languages use English.
-tex-ls does not detect the language from `babel` or `polyglossia`.
-
-```toml
-[format]
-lang = "de"
-```
+The language of the text, such as `en`, `de` or `pt-BR`. It decides which
+abbreviations do not end a sentence. There are lists for English, German, French,
+Spanish and Czech. The default is English.
 
 ### `no-break-abbreviations`
 
-A table of string arrays that extends the built-in abbreviation lists. Keys are
-language codes or `default`, which applies to every document. Listed abbreviations
-do not end a sentence. The default is an empty table.
+More abbreviations, by language. Those under `default` are for every language.
 
 ```toml
 [format.no-break-abbreviations]
 default = ["ibid."]
-de = ["bzw.", "Abb."]
+de = ["Abb."]
 ```
 
 ## `[lint]`
 
-[LaTeX](linter-rules.md) and [BibTeX](bib-linter-rules.md) share rule selection.
-Each rule's reference states whether it is enabled by default. Unknown rule IDs
-are reported when linting.
+[LaTeX](linter-rules.md) and [bibliographies](bib-linter-rules.md) have rules, and
+the reference says which are on.
 
 ### `select`
 
-An optional array of rule IDs. When set, only these rules run. When unset, all
-default-enabled rules run. Explicit selection can enable opt-in rules.
+Only these rules run, also those that are off by default.
+
+### `extend-select`
+
+These rules run as well.
 
 ```toml
 [lint]
-select = ["deprecated-command", "dash-length"]
+extend-select = ["unreferenced-label", "unused-entry"]
 ```
 
 ### `ignore`
 
-An array of rule IDs removed from the selected or default set. Defaults to `[]`.
+These rules do not run.
 
 ```toml
 [lint]
-ignore = ["missing-nonbreaking-space"]
+ignore = ["times-variable", "missing-nonbreaking-space"]
 ```
 
 ### `[lint.external]`
 
-Filters LSP compiler-log diagnostics by source and severity. An empty list suppresses
-all external findings. These settings do not run a compiler. The defaults are:
+An editor also shows what TeX wrote into its log during the last run. These are the
+defaults. An empty list hides the messages.
 
 ```toml
 [lint.external]
@@ -238,73 +174,36 @@ sources = ["compiler"]
 severities = ["error", "warning", "information"]
 ```
 
-Compiler messages describe the last build. Source freshness is unverified unless
-the host knows the build's source revision.
-
 ## `[build]`
 
-The language server uses this section to locate compiler artifacts and the PDF for
-[forward search](../guide/editor-setup.md#forward-and-inverse-search).
-CLI formatting and linting do not read it.
+Where TeX leaves its files. tex-ls does not run TeX. It reads the numbers of
+labels, the messages in the log, and shows the PDF.
 
-### `aux-dir`
-
-The directory containing `.aux`, `.log`, and `.fls` files. Relative paths use the
-root document's directory. When unset, tex-ls checks `.shipout/` and
-`.texe/build/output/` under the root document's directory, then each document's
-source directory. When set, only this directory supplies artifacts, including after
-deletion; stale sibling files do not override it. The native host watches configured
-artifacts inside and outside the workspace even when the editor excludes their
-directory from watching. Missing artifacts are observed after the first build.
-
-### `pdf-dir`
-
-The PDF directory, relative to the root document's directory unless absolute.
-Defaults to the root document's directory.
-
-### `pdf-filename`
-
-Overrides the PDF's basename. Use `pdf-dir` for its directory. tex-ls appends `.pdf`
-when no extension is present. When unset, the name follows `job-name` or the root
-source's stem.
-
-### `job-name`
-
-The compiler's job-name stem. For example, `"thesis"` selects `thesis.aux`,
-`thesis.log`, `thesis.fls`, and by default `thesis.pdf`. Included child AUX files keep
-their names. `pdf-filename` overrides only the PDF. tex-ls reads these files from
-your external build.
-
-### `root`
-
-The compiled root source, relative to `tex-ls.toml` unless absolute. When unset,
-tex-ls infers roots from source dependencies and document markers. Opening a chapter
-also follows literal `% !TeX root = ../main.tex` hints.
-
-An explicit root loads its dependencies and selects its compiler/PDF context before
-inferred roots. It does not merge independent source namespaces or hide conflicting
-root hints. Use `tex-ls.inspectProject` to inspect ambiguity and
-`tex-ls.inspectAcquisition` for loading failures.
+| Key | Meaning |
+| --- | --- |
+| `root` | The file that is compiled, relative to `tex-ls.toml`. Without it, tex-ls follows `\input` and its relatives, and `% !TeX root = ../main.tex`. |
+| `aux-dir` | The folder of the `.aux`, `.log` and `.fls` files, relative to the main file. Without it, tex-ls takes the newest in the folder of the main file, `.shipout`, `.texe/build/output`, `build`, `out` and `_build`. |
+| `pdf-dir` | The folder of the PDF, relative to the main file. |
+| `pdf-filename` | The name of the PDF, if it is not named after the job. |
+| `job-name` | TeX's `-jobname`, if there is one. |
 
 ```toml
 [build]
 root = "main.tex"
 aux-dir = "out"
 pdf-dir = "out"
-job-name = "thesis"
 ```
 
 ## `[commands]`
 
-Declares wrappers for label definitions, references, citations, and glossary keys.
-Keys are command names without a leading backslash.
+Commands of your own that act like one that tex-ls knows. You rarely need this,
+because it reads definitions such as
+`\newcommand{\figref}[1]{Figure~\ref{fig:#1}}` itself. It is for those that it
+cannot read.
 
 ```toml
-[commands.eqrefs]
-like = "cref"
-
 [commands.projectcite]
-like = "parencite"
+like = "cite"
 
 [commands.framelabel]
 like = "label"
@@ -312,119 +211,47 @@ argument-index = 1
 prefix = "frame:"
 ```
 
-### Command `like`
+| Key | Meaning |
+| --- | --- |
+| `like` | A command that defines or uses a name, such as `label`, `ref`, `cref`, `cite`, `newacronym` or `gls`. |
+| `argument-index` | Which argument in braces has the name, counted from 0. |
+| `prefix` | What the command puts in front of the name. |
 
-A curated key command whose behavior the wrapper copies. Definitions include
-`label`, `zlabel`, `newglossaryentry`, and `newacronym`; glossary uses include `gls`.
-`ref` and `eqref` accept one label; `cref` and citation commands split keys on commas;
-`nocite` also supports `*` unless an implicit prefix is configured.
-
-`argument-index` selects the zero-based braced argument containing the key, up to
-255. Without it, the wrapper copies the target's key slots. `prefix` adds a literal
-identity prefix without changing the authored key or its range. For example,
-`\framelabel{Title}{intro}` defines `frame:intro` with the configuration above.
-Completion inserts the suffix. Rename initiated at that suffix accepts a new suffix
-and updates full-key and prefixed occurrences together. Rename declines if any
-occurrence cannot represent the new key under its declared prefix.
-
-Declarations affect linting, navigation, rename, and completion. They do not expand
-macros or change argument attachment, arity, or layout. Match the wrapper's accepted
-keys, even if it calls a different command internally. Empty entries, invalid names,
-unknown targets, and reclassification of built-in commands are errors.
-
-A project macro whose body passes one mandatory argument to a label or reference
-command behind a literal prefix needs no declaration:
-`\newcommand{\figlabel}[1]{\label{fig:#1}}` is read as `like = "label"`,
-`prefix = "fig:"`. A `[commands]` entry for the same name takes precedence.
+With the example, `\framelabel{Title}{intro}` defines `frame:intro`. Completion,
+rename and all rules know about it.
 
 ## `[environments]`
 
-Declares custom environments and command aliases for their delimiters. This section
-changes parsing in the formatter, linter, and language server. Changes trigger a
-project reparse.
-
-```toml
-[environments.myenv]
-like = "align"
-
-[environments.eqnarray]
-begin = ['\bea']
-end = ['\eea']
-
-[environments.split]
-begin = ['\bsplit']
-```
-
-Use TOML literal strings such as `'\bea'` to avoid escaping backslashes. Names
-without a leading backslash are also accepted. Delimiter aliases still obey parser
-boundaries; an unreachable closing alias cannot force a pairing.
-
-Invalid declarations are configuration errors:
-
-- Empty entries or unknown `like` targets.
-- Delimiter aliases for verbatim environments, environments taking arguments, or
-  environments without known behavior.
-- Duplicate aliases or aliases claimed by more than one environment.
-- Written-out delimiters such as `'\end{split}'`, invalid control words such as
-  `'\b ea'` or `'\bea2'`, or existing built-in commands such as `'\emph'`.
-
-### `like`
-
-An optional built-in environment name. It supplies the complete behavior, including
-math, alignment, and verbatim handling. Individual properties cannot be configured.
-For example, `like = "lstlisting"` protects a custom environment's body from reflow
-and linting.
+Environments of your own, and commands that stand for a `\begin` or `\end`.
 
 ```toml
 [environments.mycode]
 like = "lstlisting"
-```
 
-### `begin`
-
-An array of command names that act as opening delimiters. Defaults to `[]`. Any
-opening alias can pair with any closing alias or the written-out `\end{…}`;
-the lists need not have equal lengths.
-
-Use declarations when tex-ls cannot read a definition. Simple aliases defined by
-`\newcommand` or `\def` in the same file are recognized without configuration.
-
-### `end`
-
-An array of command names that act as closing delimiters. Defaults to `[]`. Closing
-aliases can pair with a written-out `\begin{…}`, so either side can be declared alone.
-
-```toml
 [environments.eqnarray]
-begin = ['\bea', '\beqa']
+begin = ['\bea']
 end = ['\eea']
 ```
 
-Configure [TEXMF discovery](../guide/editor-setup.md#texmf-discovery) in editor settings.
+| Key | Meaning |
+| --- | --- |
+| `like` | An environment that it works like: a formula, a table, a list, or text that TeX reads as it is. |
+| `begin`, `end` | Commands that open and close it. Any of them fits any other, and `\begin` and `\end` as well. |
 
-## Option completion schemas
+TOML takes backslashes as they are between single quotes.
 
-`[options.<command-or-environment>]` defines optional-argument completion keys.
-Each key maps to an array of suggested values; an empty array offers only the key.
-A project schema replaces the curated schema for that name. Use
-`[options."package:<name>"]` for `\usepackage` options. These settings affect only
-completion.
+## `[options]`
+
+Keys that a command, an environment or a package of your own takes, for completion.
+An empty list means that any value is possible.
 
 ```toml
 [options.mygraphic]
 width = []
 mode = ["draft", "final"]
-"α key" = ["one", "two"]
 
 [options."package:mytheme"]
 color = ["light", "dark"]
 ```
 
-Browser embeddings use the same maps under `settings.declarations.options`.
-
-## TEXINPUTS
-
-The native host also indexes directories in `TEXINPUTS`, using the platform's
-path-list separator. A plain directory searches its immediate files; a trailing
-`//` searches recursively. Windows short directory names such as `USER~1` work
-as literal paths. Other Kpathsea expansion requires the installed TeX tools.
+A class is `"class:name"`.

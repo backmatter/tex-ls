@@ -1,18 +1,13 @@
 # Build and measurement output
 /target/
 **/target/
-/benches/*_results.json
-/benches/*.svg
 perf.data*
 flamegraph.svg
 
 # Downloaded reference corpora and local research
 /corpora/
-/benches/documents/cv.tex
-/benches/documents/masters_dissertation.tex
-/benches/documents/project/
+/benches/
 /.scratch/
-/.rust-analyzer-ref/
 
 # Local interpreter/compiler output
 __pycache__/
@@ -31,8 +26,6 @@ __pycache__/
 *.blg
 *.bcf
 *.run.xml
-/tests/typeset/*.pdf
-/test.*
 
 # VS Code extension output
 /editors/vscode/node_modules/

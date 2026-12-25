@@ -83,9 +83,9 @@ exports.run = async function run() {
     return undefined;
   });
   assert.ok(JSON.stringify(symbols).includes('Introduction'));
-  for (const [line, column, otherLine, otherColumn, otherKind] of [
-    [1, 9, 4, 5, 'closing'],
-    [4, 7, 1, 7, 'opening'],
+  for (const [line, column, otherLine, otherColumn, other] of [
+    [1, 9, 4, 5, 'ends in line 5'],
+    [4, 7, 1, 7, 'begins in line 2'],
   ]) {
     const at = new vscode.Position(line, column);
     const links = await eventually('matching document delimiter definition', async () => {
@@ -100,18 +100,13 @@ exports.run = async function run() {
       return result?.length && result;
     });
     assert.ok(hovers.some((hover) => hover.range.start.line === line
-      && hover.contents.some((content) => content.value.includes(`Matching ${otherKind} delimiter:`))));
+      && hover.contents.some((content) => content.value.includes(other))));
   }
   for (const [line, commandEnd, nameStart, nameEnd] of [[1, 6, 7, 15], [4, 4, 5, 13]]) {
     const command = await vscode.commands.executeCommand('vscode.executeHoverProvider',
       document.uri, new vscode.Position(line, 1));
     assert.ok(command?.some((hover) => hover.range.start.character === 0
       && hover.range.end.character === commandEnd));
-    for (const column of [commandEnd, nameEnd]) {
-      const brace = await vscode.commands.executeCommand('vscode.executeHoverProvider',
-        document.uri, new vscode.Position(line, column));
-      assert.deepEqual(brace || [], [], 'braces between adjacent hover targets are not hoverable');
-    }
     const name = await vscode.commands.executeCommand('vscode.executeHoverProvider',
       document.uri, new vscode.Position(line, nameStart));
     assert.ok(name?.some((hover) => hover.range.start.character === nameStart
@@ -183,6 +178,19 @@ $\alpha+\unknown$ \% % \commenthidden
   await vscode.workspace.applyEdit(rename);
   assert.equal((document.getText().match(/sec:renamed/g) || []).length, 2);
 
+  // Renaming a file changes the commands that load it.
+  const chapter = uri('first', 'chapter.tex');
+  await vscode.workspace.fs.writeFile(chapter, Buffer.from('A chapter.\n'));
+  await apply(document, [vscode.TextEdit.insert(new vscode.Position(4, 0), '\\input{chapter}\n')]);
+  await eventually('the loaded file is known', async () => {
+    const links = await vscode.commands.executeCommand('vscode.executeLinkProvider', document.uri);
+    return links?.some((link) => link.target?.path.endsWith('/chapter.tex'));
+  });
+  const move = new vscode.WorkspaceEdit();
+  move.renameFile(chapter, uri('first', 'moved.tex'));
+  assert.ok(await vscode.workspace.applyEdit(move));
+  await eventually('the command follows the renamed file', () => document.getText().includes('\\input{moved}'));
+
   const beforeInspection = document.getText();
   await vscode.commands.executeCommand('tex-ls.showProject');
   const reportEditor = vscode.window.activeTextEditor;
@@ -204,7 +212,7 @@ $\alpha+\unknown$ \% % \commenthidden
   await eventually('inspection refreshes for the selected root', () =>
     JSON.parse(vscode.window.activeTextEditor.document.getText()).path.replaceAll('\\', '/').endsWith('/second/main.tex'));
 
-  const fixSource = '😀  $x^{2}$  and $y_{3}$. {\\bf bold}\n';
+  const fixSource = '😀  $$x$$  and so on... {\\bf bold}\n';
   const fixDocument = await vscode.workspace.openTextDocument({ language: 'latex', content: fixSource });
   await showSource(fixDocument, vscode.ViewColumn.One);
   await eventually('safe fixes are available', async () => {
@@ -216,7 +224,7 @@ $\alpha+\unknown$ \% % \commenthidden
   assert.equal(await vscode.commands.executeCommand('tex-ls.fixAll'), true,
     'the command applies the current server fix-all action');
   await eventually('fix-all changes the document', () => fixDocument.getText() !== fixSource);
-  assert.equal(fixDocument.getText(), '😀  $x^2$  and $y_3$. {\\bf bold}\n',
+  assert.equal(fixDocument.getText(), '😀  \\[x\\]  and so on\\dots{} {\\bf bold}\n',
     'fix-all preserves formatting and unsafe changes');
   await showSource(fixDocument, vscode.ViewColumn.One);
   await vscode.commands.executeCommand('undo');

@@ -13,7 +13,7 @@ release_always = false
 # changes still trigger a release regardless of their Conventional Commit type.
 release_commits = '^(feat|fix|docs|perf|revert)(\([^\r\n)]*\))?!?:|^[a-z]+(\([^\r\n)]*\))?!:|(?m)^BREAKING[ -]CHANGE:'
 repo_url = "https://github.com/backmatter/tex-ls"
-# Release the executable; the Rust libraries are unpublished implementation details.
+# Release the executable; the library is an unpublished implementation detail.
 semver_check = false
 
 [[package]]
@@ -27,25 +27,8 @@ git_release_latest = false
 git_tag_enable = true
 
 [[package]]
-name = "tex-ls-analysis"
-release = false
-
-[[package]]
 name = "tex-ls-browser"
 release = false
-
-[[package]]
-name = "tex-ls-formatter"
-release = false
-
-[[package]]
-name = "tex-ls-parser"
-release = false
-
-[[package]]
-name = "tex-ls-protocol"
-release = false
-
 
 # Release entries are generated from Conventional Commit subjects and reused as
 # the GitHub release body. Internal commit types are skipped so the changelog

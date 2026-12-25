@@ -25,9 +25,7 @@ try {
     $bin = if ($env:TEX_LS_INSTALL_DIR) { $env:TEX_LS_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA 'tex-ls\bin' }
     New-Item -ItemType Directory -Force -Path $bin | Out-Null
     Copy-Item (Join-Path $work 'tex-ls.exe') $bin -Force
-    foreach ($name in @('LICENSE', 'unicode-math.LICENSE', 'unicode-math.NOTICE')) {
-        Copy-Item (Join-Path $work $name) $bin -Force
-    }
+    Copy-Item (Join-Path $work 'LICENSE') $bin -Force
     $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
     if ($env:TEX_LS_NO_MODIFY_PATH -ne '1' -and $bin -notin ($userPath -split ';')) {
         [Environment]::SetEnvironmentVariable('Path', "$bin;$userPath", 'User')

@@ -1,0 +1,1439 @@
+# Commands and environments that people type, with the names of their arguments.
+# Names used by packages are below the name of the package. Everything else about
+# a package is read from the installed package itself.
+#
+#   name[optional]{argument}  description
+#   @name{argument} type  description         an environment
+#   = name character name character           symbols
+#
+# The name of an argument says what is in it, see `Holds` in known.rs.
+
+[]
+documentclass[options]{class}  Class of the document, the first command of every main file
+usepackage[options]{package}  Loads packages
+RequirePackage[options]{package}  Loads packages from a package or class
+LoadClass[options]{class}  Loads a class from a class
+ProvidesPackage{package}[release]  Name and version of a package
+ProvidesClass{class}[release]  Name and version of a class
+ProvidesFile{file}[release]  Name and version of a file
+NeedsTeXFormat{format}[release]  Required LaTeX format
+PassOptionsToPackage{options}{package}  Options for a package that is loaded later
+PassOptionsToClass{options}{class}  Options for a class that is loaded later
+DeclareOption{option}{code}  Declares an option of a package
+ExecuteOptions{options}  Default options of a package
+ProcessOptions*  Runs the given options of a package
+AtBeginDocument{code}  Runs code at the start of the document
+AtEndDocument{code}  Runs code at the end of the document
+AtEndOfPackage{code}  Runs code after the package is read
+AddToHook{hook}[label]{code}  Adds code to a hook
+input{file}  Reads a file here
+include{file}  Reads a chapter on a new page
+includeonly{files}  Reads only these included files
+begin{environment}  Starts an environment
+end{environment}  Ends an environment
+part*[short]{title}  Part heading
+chapter*[short]{title}  Chapter heading
+section*[short]{title}  Section heading
+subsection*[short]{title}  Subsection heading
+subsubsection*[short]{title}  Subsubsection heading
+paragraph*[short]{title}  Heading in the line of its paragraph
+subparagraph*[short]{title}  Lowest heading
+appendix  Starts the appendix
+title{title}  Title of the document
+author{text}  Authors, separated by \and
+date{text}  Date below the title
+and  Separates authors
+thanks{text}  Footnote in the title
+maketitle  Prints the title
+tableofcontents  Table of contents
+listoffigures  List of figures
+listoftables  List of tables
+addcontentsline{list}{level}{title}  Adds a line to the table of contents
+addtocontents{list}{code}  Adds code to the table of contents
+label{label}  Names this place for \ref
+ref*{label}  Number of a label
+pageref*{label}  Page of a label
+cite[note]{keys}  Citation
+nocite{keys}  Lists sources without citing them
+bibliography{files}  Prints the bibliography from these .bib files
+bibliographystyle{style}  Style of the bibliography
+bibitem[tag]{key}  One source in a hand-written bibliography
+footnote[number]{text}  Footnote
+footnotemark[number]  Mark of a footnote
+footnotetext[number]{text}  Text of a footnote
+marginpar[left]{text}  Note in the margin
+caption*[short]{caption}  Caption of a figure or table
+item[tag]  Item of a list
+textbf{text}  Bold
+textit{text}  Italic
+textsl{text}  Slanted
+textsc{text}  Small capitals
+texttt{text}  Typewriter
+textsf{text}  Sans serif
+textrm{text}  Roman
+textmd{text}  Medium weight
+textup{text}  Upright
+textnormal{text}  Normal font of the document
+emph{text}  Emphasis
+underline{body}  Line below
+textsuperscript{text}  Raised text
+textsubscript{text}  Lowered text
+bfseries  Bold from here on
+mdseries  Medium weight from here on
+itshape  Italic from here on
+slshape  Slanted from here on
+scshape  Small capitals from here on
+upshape  Upright from here on
+ttfamily  Typewriter from here on
+sffamily  Sans serif from here on
+rmfamily  Roman from here on
+normalfont  Normal font from here on
+em  Emphasis from here on
+tiny  Smallest font size
+scriptsize  Font size of indices
+footnotesize  Font size of footnotes
+small  Slightly smaller font size
+normalsize  Normal font size
+large  Slightly larger font size
+Large  Larger font size
+LARGE  Even larger font size
+huge  Very large font size
+Huge  Largest font size
+fontsize{size}{skip}  Font size and line distance, applied by \selectfont
+fontfamily{family}  Font family, applied by \selectfont
+fontseries{series}  Font series, applied by \selectfont
+fontshape{shape}  Font shape, applied by \selectfont
+fontencoding{encoding}  Font encoding, applied by \selectfont
+selectfont  Applies the chosen font
+centering  Centers from here on
+raggedright  Left aligned from here on
+raggedleft  Right aligned from here on
+newpage  New page
+clearpage  Places all floats and starts a new page
+cleardoublepage  Like \clearpage, on a right page
+pagebreak[priority]  Suggests a page break
+nopagebreak[priority]  Avoids a page break
+linebreak[priority]  Suggests a line break
+nolinebreak[priority]  Avoids a line break
+newline  New line in the same paragraph
+par  New paragraph
+noindent  No indentation for this paragraph
+indent  Indentation for this paragraph
+hspace*{length}  Horizontal space
+vspace*{length}  Vertical space
+hfill  Stretches horizontally
+vfill  Stretches vertically
+hrulefill  Stretching line
+dotfill  Stretching dots
+smallskip  Small vertical space
+medskip  Medium vertical space
+bigskip  Large vertical space
+addvspace{length}  Vertical space, unless there is enough
+enlargethispage*{length}  More room on this page
+quad  Space of one em
+qquad  Space of two em
+thinspace  Narrow space
+enspace  Space of half an em
+negthinspace  Narrow negative space
+nobreakspace  Space without a line break, also written ~
+mbox{text}  Text without a line break
+makebox[width][position]{text}  Box with a given width
+fbox{text}  Framed box
+framebox[width][position]{text}  Framed box with a given width
+parbox[position][height][inner]{width}{text}  Box with paragraphs
+raisebox{length}[height][depth]{text}  Raised box
+rule[raise]{width}{height}  Black box
+strut  Invisible box as high as a line
+phantom{body}  Room of its argument, without printing it
+hphantom{body}  Width of its argument
+vphantom{body}  Height of its argument
+smash{body}  Its argument without height
+usebox{box}  Prints a saved box
+sbox{box}{text}  Saves a box
+savebox{box}[width][position]{text}  Saves a box with a given width
+newsavebox{box}  New name for a saved box
+newcommand*{command}[count][default]{definition}  Defines a command
+renewcommand*{command}[count][default]{definition}  Defines a command again
+providecommand*{command}[count][default]{definition}  Defines a command if it is new
+DeclareRobustCommand*{command}[count][default]{definition}  Defines a robust command
+newenvironment*{environment}[count][default]{begin}{end}  Defines an environment
+renewenvironment*{environment}[count][default]{begin}{end}  Defines an environment again
+NewDocumentCommand{command}{arguments}{definition}  Defines a command with an argument specification
+RenewDocumentCommand{command}{arguments}{definition}  Defines a command again
+ProvideDocumentCommand{command}{arguments}{definition}  Defines a command if it is new
+DeclareDocumentCommand{command}{arguments}{definition}  Defines a command, new or not
+NewDocumentEnvironment{environment}{arguments}{begin}{end}  Defines an environment with an argument specification
+RenewDocumentEnvironment{environment}{arguments}{begin}{end}  Defines an environment again
+NewCommandCopy{command}{command}  Copies a command
+IfNoValueTF{argument}{definition}{definition}  Tests for a missing optional argument
+IfBooleanTF{argument}{definition}{definition}  Tests for a star
+newtheorem*{environment}[counter]{title}[within]  Defines a theorem environment
+newcounter{counter}[within]  New counter
+setcounter{counter}{number}  Sets a counter
+addtocounter{counter}{number}  Changes a counter
+stepcounter{counter}  Raises a counter by one
+refstepcounter{counter}  Raises a counter and makes it the target of \label
+value{counter}  Value of a counter
+arabic{counter}  Counter as 1, 2, 3
+roman{counter}  Counter as i, ii, iii
+Roman{counter}  Counter as I, II, III
+alph{counter}  Counter as a, b, c
+Alph{counter}  Counter as A, B, C
+fnsymbol{counter}  Counter as symbols
+counterwithin*{counter}{within}  Resets a counter with another one
+newlength{command}  New length
+setlength{command}{length}  Sets a length
+addtolength{command}{length}  Changes a length
+settowidth{command}{text}  Sets a length to the width of a text
+settoheight{command}{text}  Sets a length to the height of a text
+textwidth  Width of the text
+linewidth  Width of the current line
+columnwidth  Width of the column
+textheight  Height of the text
+paperwidth  Width of the paper
+paperheight  Height of the paper
+parindent  Indentation of paragraphs
+parskip  Distance of paragraphs
+baselineskip  Distance of lines
+baselinestretch  Factor for the distance of lines
+tabcolsep  Half the distance of table columns
+arraystretch  Factor for the height of table rows
+pagestyle{pagestyle}  Head and foot of all pages
+thispagestyle{pagestyle}  Head and foot of this page
+pagenumbering{numbering}  Style of page numbers
+markboth{text}{text}  Text for the page heads
+markright{text}  Text for the right page head
+thepage  Page number
+today  Date of today
+verb  Verbatim text between two equal characters
+hline  Line across the table
+cline{columns}  Line across some columns
+multicolumn{count}{columns}{text}  Cell across columns
+tabularnewline  Ends a table row
+index{entry}  Entry of the index
+glossary{entry}  Entry of the glossary
+makeindex  Collects the index
+makeglossary  Collects the glossary
+protect  Keeps a command from being expanded
+ensuremath{math}  Math mode, wherever it is used
+makeatletter  Makes @ a letter
+makeatother  Makes @ a sign again
+IfFileExists{file}{definition}{definition}  Tests whether a file exists
+InputIfFileExists{file}{definition}{definition}  Reads a file if it exists
+typeout{message}  Writes to the terminal
+message{message}  Writes to the terminal
+PackageError{package}{message}{help}  Reports an error of a package
+PackageWarning{package}{message}  Reports a warning of a package
+twocolumn[text]  Two columns from here on
+onecolumn  One column from here on
+flushbottom  Fills all pages to the same height
+raggedbottom  Lets pages end where they end
+sloppy  Prefers wide spaces to long lines
+fussy  Prefers long lines to wide spaces
+allowbreak  Allows a line break
+hyphenation{words}  Where words may be divided
+frenchspacing  Same space after sentences as after words
+nonfrenchspacing  More space after sentences
+listfiles  Lists the used files in the log
+frontmatter  Pages before the main part of a book
+mainmatter  Main part of a book
+backmatter  Pages after the main part of a book
+frac{num}{den}  Fraction
+sqrt[index]{radicand}  Root
+stackrel{top}{base}  Puts something above a relation
+overline{body}  Line above
+overbrace{body}  Brace above
+underbrace{body}  Brace below
+overrightarrow{body}  Arrow above
+overleftarrow{body}  Arrow to the left above
+widehat{body}  Wide hat
+widetilde{body}  Wide tilde
+hat{body}  Hat
+bar{body}  Bar
+vec{body}  Vector arrow
+dot{body}  Dot
+ddot{body}  Two dots
+tilde{body}  Tilde
+acute{body}  Acute accent
+grave{body}  Grave accent
+breve{body}  Breve
+check{body}  Hacek
+mathring{body}  Ring
+mathbf{body}  Bold letters in math
+mathrm{body}  Upright letters in math
+mathit{body}  Italic letters in math
+mathsf{body}  Sans serif letters in math
+mathtt{body}  Typewriter letters in math
+mathcal{body}  Calligraphic letters
+mathnormal{body}  Normal letters in math
+boldmath  Bold math from here on
+unboldmath  Normal math from here on
+displaystyle  Size of display math
+textstyle  Size of math in text
+scriptstyle  Size of indices
+scriptscriptstyle  Size of indices of indices
+limits  Puts limits above and below
+nolimits  Puts limits beside
+left  Opening delimiter that grows
+right  Closing delimiter that grows
+middle  Middle delimiter that grows
+big  Slightly larger delimiter
+Big  Larger delimiter
+bigg  Very large delimiter
+Bigg  Largest delimiter
+bigl  Slightly larger opening delimiter
+bigr  Slightly larger closing delimiter
+Bigl  Larger opening delimiter
+Bigr  Larger closing delimiter
+biggl  Very large opening delimiter
+biggr  Very large closing delimiter
+Biggl  Largest opening delimiter
+Biggr  Largest closing delimiter
+nonumber  No number for this line
+bmod  Modulo as an operator
+pmod{body}  Modulo in parentheses
+mathop{body}  Makes an operator
+mathbin{body}  Makes a binary operator
+mathrel{body}  Makes a relation
+mathord{body}  Makes an ordinary symbol
+mathopen{body}  Makes an opening delimiter
+mathclose{body}  Makes a closing delimiter
+mathpunct{body}  Makes a punctuation sign
+arccos  Function name
+arcsin  Function name
+arctan  Function name
+arg  Function name
+cos  Function name
+cosh  Function name
+cot  Function name
+coth  Function name
+csc  Function name
+deg  Function name
+det  Function name
+dim  Function name
+exp  Function name
+gcd  Function name
+hom  Function name
+inf  Function name
+ker  Function name
+lg  Function name
+lim  Function name
+liminf  Function name
+limsup  Function name
+ln  Function name
+log  Function name
+max  Function name
+min  Function name
+Pr  Function name
+sec  Function name
+sin  Function name
+sinh  Function name
+sup  Function name
+tan  Function name
+tanh  Function name
+LaTeX  The LaTeX logo
+LaTeXe  The LaTeX2e logo
+TeX  The TeX logo
+relax  Does nothing
+def  Defines a macro of plain TeX
+let  Copies the meaning of a command
+expandafter  Expands the token after the next one first
+csname  Starts a command name made of text
+endcsname  Ends a command name made of text
+string  Name of the next token as text
+the  Value of a counter or length
+# The rest of LaTeX, for people who write their own commands.
+listfigurename  Heading above the list of figures
+listtablename  Heading above the list of tables
+contentsname  Heading above the table of contents
+abstractname  Heading above the abstract
+figurename  Word before the number of a figure
+tablename  Word before the number of a table
+partname  Word before the number of a part
+appendixname  Word before the letter of an appendix
+chaptername  Word before the number of a chapter
+bibname  Heading above the bibliography of a book
+refname  Heading above the bibliography of an article
+indexname  Heading above the index
+thesection  Number of the section as it is printed
+thesubsection  Number of the subsection as it is printed
+thechapter  Number of the chapter as it is printed
+thefigure  Number of the figure as it is printed
+thetable  Number of the table as it is printed
+theequation  Number of the formula as it is printed
+thefootnote  Number of the footnote as it is printed
+labelitemi  Sign before items of an outer list
+labelitemii  Sign before items of a list in a list
+labelenumi  Number before items of an outer list
+labelenumii  Number before items of a list in a list
+leftmark  Upper heading for the page header
+rightmark  Lower heading for the page header
+chaptermark{text}  What a chapter puts into the page header
+sectionmark{text}  What a section puts into the page header
+numberline{number}  Number of a line in the table of contents
+contentsline{level}{title}{page}  A line in the table of contents
+oddsidemargin  Left margin of pages with an odd number
+evensidemargin  Left margin of pages with an even number
+topmargin  Space above the header
+headheight  Height of the header
+headsep  Space below the header
+footskip  Distance from the text to the bottom of the footer
+marginparwidth  Width of notes in the margin
+marginparsep  Space between the text and a note in the margin
+columnsep  Space between two columns
+columnseprule  Width of the line between two columns
+leftmargin  Left indentation of a list
+rightmargin  Right indentation of a list
+itemsep  Space between two items of a list
+topsep  Space before and after a list
+partopsep  More space before a list that starts a paragraph
+parsep  Space between paragraphs in a list
+labelsep  Space between the label and the text of an item
+labelwidth  Width of the label of an item
+itemindent  Indentation of the first line of an item
+listparindent  Indentation of paragraphs in a list
+makelabel{label}  Prints the label of an item
+fboxsep  Space between a frame and its content
+fboxrule  Width of the lines of a frame
+arraycolsep  Half the space between two columns of an array
+arrayrulewidth  Width of the lines in a table
+doublerulesep  Space between two lines side by side in a table
+floatsep  Space between two floats
+textfloatsep  Space between floats and text
+intextsep  Space around a float in the text
+abovecaptionskip  Space above a caption
+belowcaptionskip  Space below a caption
+topfraction  Largest part of a page for floats at its top
+bottomfraction  Largest part of a page for floats at its bottom
+textfraction  Smallest part of a page with floats that is text
+floatpagefraction  Smallest part of a page of floats that is filled
+abovedisplayskip  Space above a formula of its own
+belowdisplayskip  Space below a formula of its own
+abovedisplayshortskip  Space above a formula after a short line
+belowdisplayshortskip  Space below a formula after a short line
+jot  Extra space between the lines of a formula
+unitlength  Unit of the coordinates in a picture
+stretch{number}  Space that grows by a factor
+fill  Space that grows as far as possible
+hfil  Space that grows
+vfil  Vertical space that grows
+hss  Space that grows and shrinks
+vss  Vertical space that grows and shrinks
+extracolsep{length}  More space between the columns of a table
+vline  Vertical line in a table
+shortstack[position]{text}  Short lines above each other
+llap{text}  Text that sticks out to the left and has no width
+rlap{text}  Text that sticks out to the right and has no width
+settodepth{length}{text}  Sets a length to the depth of a text
+usecounter{counter}  Counter for the items of a list
+counterwithout*{counter}{counter}  Stops counting within another counter
+newfont{command}{font}  Declares a font by its name
+linespread{number}  Distance between lines, for the whole document
+usefont{encoding}{family}{series}{shape}  Selects a font
+symbol{number}  Character with a number in the current font
+oldstylenums{number}  Digits with different heights
+rmdefault  Family of the serif font
+sfdefault  Family of the font without serifs
+ttdefault  Family of the typewriter font
+bfdefault  Weight of bold text
+familydefault  Family of the font for text
+encodingdefault  Encoding of the font for text
+normalcolor  Color of the text of the document
+normalmarginpar  Notes go to the usual margin
+reversemarginpar  Notes go to the other margin
+suppressfloats[placement]  No more floats on this page
+samepage  Avoids page breaks
+obeylines  Lines end where they end in the source
+ignorespaces  Skips blanks after this command
+ignorespacesafterend  Skips blanks after this environment
+unskip  Removes the space before this command
+nofiles  Writes no auxiliary files
+nobreakdashes  No line break after the dash that follows
+textcompwordmark  Prevents a ligature
+nobreak  No break here
+break  Break here
+penalty  How bad a break is here, 10000 for never
+CurrentOption  Option that is processed now
+OptionNotUsed  Passes an option on as unused
+RequirePackageWithOptions{package}[release]  Loads a package with the options of this one
+LoadClassWithOptions{class}[release]  Loads a class with the options of this one
+AtEndOfClass{code}  Runs code after the class is read
+AtBeginEnvironment{environment}{code}  Runs code at the start of an environment
+AtEndEnvironment{environment}{code}  Runs code at the end of an environment
+BeforeBeginEnvironment{environment}{code}  Runs code before an environment
+AfterEndEnvironment{environment}{code}  Runs code after an environment
+ProcessKeyOptions[family]  Runs the options that `\DeclareKeys` has declared
+DeclareKeys[family]{keys}  Declares options with values
+SetKeys[family]{options}  Sets options with values
+DocumentMetadata{options}  Settings of the PDF file, before the class
+IfPackageLoadedTF{package}{code}{code}  Whether a package is loaded
+IfClassLoadedTF{class}{code}{code}  Whether a class is loaded
+IfFormatAtLeastTF{date}{code}{code}  Whether LaTeX is recent enough
+DeclareTextFontCommand{command}{code}  Defines a command that changes the font of its argument
+DeclareMathSymbol{symbol}{type}{font}{number}  Defines a symbol of a math font
+DeclareSymbolFont{name}{encoding}{family}{series}{shape}  Declares a math font for symbols
+DeclareMathAlphabet{command}{encoding}{family}{series}{shape}  Declares letters for math
+DeclareFontFamily{encoding}{family}{code}  Declares a font family
+DeclareFontShape{encoding}{family}{series}{shape}{files}{code}  Says which files belong to a font
+DeclareUnicodeCharacter{number}{code}  Says how a character is printed
+MakeUppercase{text}  Text in capitals
+MakeLowercase{text}  Text in small letters
+MakeTitlecase{text}  Text that starts with a capital
+NoCaseChange{text}  Keeps its letters inside of \MakeUppercase
+CheckCommand{command}[count]{definition}  Warns if a command has changed
+TextOrMath{text}{math}  Different code for text and math
+PackageInfo{package}{message}  Writes a note to the log
+PackageWarningNoLine{package}{message}  Warning without a line number
+ClassError{class}{message}{help}  Stops with an error of a class
+ClassWarning{class}{message}  Warning of a class
+ClassInfo{class}{message}  Writes a note of a class to the log
+MessageBreak  New line in a message
+numexpr  Calculates with whole numbers, up to \relax
+dimexpr  Calculates with lengths, up to \relax
+glueexpr  Calculates with lengths that can stretch, up to \relax
+fpeval{formula}  Calculates with decimal numbers
+inteval{formula}  Calculates with whole numbers
+dimeval{formula}  Calculates with lengths
+bordermatrix{body}  Matrix with labels at its sides
+joinrel  Joins two signs to one relation
+mathstrut  As high as a parenthesis
+mathchoice{math}{math}{math}{math}  Different formulas for the four sizes
+mathpalette{command}{math}  Runs a command with the current size
+buildrel  Puts something above a relation, as in \buildrel a \over b
+sb  Subscript, the same as _
+sp  Superscript, the same as ^
+choose  Binomial coefficient, as in {n \choose k}
+over  Fraction, as in {a \over b}
+atop  Two lines without a bar, as in {a \atop b}
+above  Fraction with a bar of a given width
+eqno  Number of a formula at its right
+leqno  Number of a formula at its left
+mathaccent  Accent with a number of a font
+mathchar  Symbol with a number of a font
+mathchardef  Gives a name to a symbol of a math font
+mathcode  Which symbol a character prints in math
+delcode  Which delimiter a character is
+thinmuskip  Width of \,
+medmuskip  Width of \:
+thickmuskip  Width of \;
+mskip  Space in math, measured in mu
+mkern  Fixed space in math, measured in mu
+# TeX itself.
+gdef  Defines a command everywhere
+edef  Defines a command and expands its body at once
+xdef  Defines a command everywhere and expands its body at once
+futurelet  Copies the meaning of a token that comes later
+global  Makes the next assignment last after the group
+long  Allows paragraphs in arguments of the next definition
+outer  Forbids the next definition inside of arguments
+protected  Keeps the next definition from expanding when it is written
+begingroup  Starts a group
+endgroup  Ends a group
+bgroup  Starts a group, as an opening brace
+egroup  Ends a group, as a closing brace
+aftergroup  Puts the next token after the group
+afterassignment  Puts the next token after the next assignment
+noexpand  Keeps the next token as it is
+unexpanded{code}  Keeps code as it is
+detokenize{code}  Code as plain characters
+number  Number in digits
+romannumeral  Number in small Roman digits
+meaning  Meaning of the next token as text
+jobname  Name of the main file without its ending
+char  Character with a number in the current font
+chardef  Gives a name to a character number
+catcode  What a character means to TeX
+lccode  Small letter of a character
+uccode  Capital of a character
+sfcode  How much space grows after a character
+uppercase{text}  Turns letters into capitals, without expanding commands
+lowercase{text}  Turns letters into small ones, without expanding commands
+active  Category of characters that act as commands
+count  Register for a whole number
+dimen  Register for a length
+skip  Register for a length that can stretch
+toks  Register for code
+newcount  Reserves a register for a whole number
+newdimen  Reserves a register for a length
+newskip  Reserves a register for a length that can stretch
+newtoks  Reserves a register for code
+newbox  Reserves a register for a box
+newif  Defines a switch, as in \newif\ifname
+newread  Reserves a number for reading a file
+newwrite  Reserves a number for writing a file
+advance  Adds to a register, as in \advance\count1 by 2
+multiply  Multiplies a register
+divide  Divides a register
+if  Whether two characters are the same
+ifcat  Whether two characters have the same category
+ifx  Whether two tokens mean the same
+ifnum  Compares two whole numbers
+ifdim  Compares two lengths
+ifodd  Whether a number is odd
+ifcase  Chooses by a number
+ifmmode  Whether this is math
+ifhmode  Whether this is inside a line
+ifvmode  Whether this is between paragraphs
+ifinner  Whether this is inside a box
+ifvoid  Whether a box is empty
+ifhbox  Whether a box is horizontal
+ifvbox  Whether a box is vertical
+ifeof  Whether a file has ended
+iftrue  Always true
+iffalse  Never true
+ifdefined  Whether a command is defined
+ifcsname  Whether a name belongs to a command
+unless  Turns the next condition around
+or  Next case of \ifcase
+else  What happens if a condition is false
+fi  End of a condition
+loop  Repeats up to \repeat while a condition holds
+repeat  End of a \loop
+hbox{text}  Horizontal box
+vbox{text}  Vertical box that sits on its last line
+vtop{text}  Vertical box that hangs from its first line
+vcenter{text}  Vertical box centered in a formula
+setbox  Fills a box, as in \setbox0=\hbox{text}
+box  Prints a box and empties it
+copy  Prints a box and keeps it
+unhbox  Prints the content of a horizontal box
+unvbox  Prints the content of a vertical box
+unhcopy  Prints the content of a horizontal box and keeps it
+unvcopy  Prints the content of a vertical box and keeps it
+wd  Width of a box
+ht  Height of a box
+dp  Depth of a box
+raise  Moves a box up
+lower  Moves a box down
+moveleft  Moves a box to the left
+moveright  Moves a box to the right
+hrule  Horizontal line between paragraphs
+vrule  Vertical line in a row
+hskip  Horizontal space
+vskip  Vertical space
+kern  Fixed space without a break
+lastskip  Space before this place
+lastbox  Box before this place
+leaders  Fills a space with copies of a box or a line
+cleaders  Fills a space with centered copies of a box
+xleaders  Fills a space with evenly spread copies of a box
+halign  Table of TeX itself
+valign  Table of TeX itself, made of columns
+noalign{code}  Something between two rows of a table
+omit  Ignores the layout of a column in this cell
+span  Joins two columns
+tabskip  Space between the columns of \halign
+crcr  End of a row, if it has not ended yet
+cr  End of a row
+everypar  Code at the start of every paragraph
+everymath  Code at the start of every formula in the text
+everydisplay  Code at the start of every formula of its own
+hsize  Width of lines
+vsize  Height of pages
+leftskip  Space at the left of every line
+rightskip  Space at the right of every line
+parfillskip  Space at the end of a paragraph
+hangindent  Indentation of some lines of a paragraph
+hangafter  From which line on \hangindent works
+parshape  Shape of a paragraph, line by line
+lineskip  Smallest space between two boxes in a column
+lineskiplimit  From when on \lineskip is used
+tolerance  How badly lines may be filled
+pretolerance  How badly lines may be filled without hyphenation
+emergencystretch  Extra space for lines that cannot be filled well
+hbadness  From when on badly filled lines are reported
+vbadness  From when on badly filled pages are reported
+hfuzz  How far lines may stick out without a report
+vfuzz  How far pages may stick out without a report
+clubpenalty  How bad a first line alone at the end of a page is
+widowpenalty  How bad a last line alone at the start of a page is
+displaywidowpenalty  The same for a line before a formula
+brokenpenalty  How bad a page break after a hyphenated line is
+interlinepenalty  How bad a page break between two lines is
+hyphenpenalty  How bad a hyphenated line is
+exhyphenpenalty  How bad a line break after a dash is
+linepenalty  How bad every line of a paragraph is
+adjdemerits  How bad lines with different spacing are next to each other
+looseness  Makes a paragraph longer or shorter by some lines
+language  Number of the hyphenation patterns
+lefthyphenmin  Fewest letters before a hyphen
+righthyphenmin  Fewest letters after a hyphen
+discretionary{text}{text}{text}  What a break here changes
+prevdepth  Depth of the last box in a column
+spacefactor  How much the next space grows
+spaceskip  Space between words, if it is not the one of the font
+xspaceskip  Space between sentences, if it is not the one of the font
+nointerlineskip  No space before the next box in a column
+offinterlineskip  Lines without space between them
+bigbreak  Large space where a page can break
+medbreak  Medium space where a page can break
+smallbreak  Small space where a page can break
+smallskipamount  Size of \smallskip
+medskipamount  Size of \medskip
+bigskipamount  Size of \bigskip
+goodbreak  Good place for a page break
+filbreak  Page break, unless the next part fits
+eject  Ends the page
+supereject  Ends the page and prints all floats
+leavevmode  Starts a paragraph
+endgraf  Ends a paragraph, the same as \par
+insert  Collects material for a part of the page
+mark{code}  Text for the header of the page
+topmark  Mark of the page before
+firstmark  First mark of the page
+botmark  Last mark of the page
+shipout  Prints a box as a page
+output  Code that builds pages
+special{code}  Instruction for the driver
+write  Writes to a file
+immediate  Writes now, and not with the page
+openout  Opens a file for writing
+closeout  Closes a file for writing
+openin  Opens a file for reading
+closein  Closes a file for reading
+read  Reads a line of a file into a command
+endinput  Stops reading this file
+errmessage{message}  Stops with an error
+show  Shows the meaning of a command while TeX runs
+showthe  Shows the value of a register while TeX runs
+showbox  Writes the content of a box to the log
+batchmode  Runs without messages and without stopping
+nonstopmode  Runs without stopping at errors
+scrollmode  Stops only for missing files
+errorstopmode  Stops at every error
+tracingmacros  Writes every expanded macro to the log
+tracingonline  Shows on the screen what is traced
+year  Current year
+month  Current month
+day  Current day
+time  Minutes since midnight
+font  Declares a font, or is the current one
+nullfont  Font without characters
+fontdimen  Measures of a font
+hyphenchar  Character at the end of hyphenated lines
+textfont  Font of a math family for text
+scriptfont  Font of a math family for scripts
+scriptscriptfont  Font of a math family for scripts of scripts
+fam  Number of a math family
+escapechar  Character before command names that are printed
+endlinechar  Character at the end of every line
+newlinechar  Character for a new line in messages
+pdfoutput  Whether pdfTeX makes a PDF file
+pdfpagewidth  Width of the page in the PDF file
+pdfpageheight  Height of the page in the PDF file
+pdfliteral  Code for the PDF file
+pdfcompresslevel  How much the PDF file is compressed
+pdfminorversion  Version of the PDF file after the dot
+pdfinfo  Information about the PDF file
+pdfstrcmp{text}{text}  Compares two texts
+directlua{code}  Runs Lua code in LuaTeX
+XeTeXinterchartoks  Code between characters of two classes in XeTeX
+@document text  Body of the document
+@abstract text  Abstract
+@titlepage text  Title page
+@center text  Centered text
+@flushleft text  Left aligned text
+@flushright text  Right aligned text
+@quote text  Short quotation
+@quotation text  Long quotation
+@verse text  Poem
+@itemize list  List with bullets
+@enumerate list  Numbered list
+@description list  List with terms
+@list{tag}{code} list  General list
+@trivlist list  List without labels
+@thebibliography{widest} list  Hand-written bibliography
+@figure[placement] float  Figure
+@figure*[placement] float  Figure across both columns
+@table[placement] float  Table
+@table*[placement] float  Table across both columns
+@minipage[position][height][inner]{width} text  Small page inside of a page
+@tabular[position]{columns} table  Table
+@tabular*{width}[position]{columns} table  Table with a given width
+@array[position]{columns} align  Table in math
+@tabbing table  Columns with tab stops
+@equation math  Numbered formula
+@displaymath math  Formula without a number
+@math math  Formula in the text
+@eqnarray align  Old form of align
+@eqnarray* align  Old form of align*
+@verbatim raw  Text as it is
+@verbatim* raw  Text as it is, with visible spaces
+@filecontents[options]{file} raw  Writes a file
+@filecontents*[options]{file} raw  Writes a file without a header
+@sloppypar text  Paragraph with loose spacing
+@picture code  Drawing with coordinates
+@lrbox{box} text  Saves a box
+@samepage text  Text without page breaks
+= alpha α beta β gamma γ delta δ epsilon ϵ varepsilon ε zeta ζ eta η theta θ vartheta ϑ iota ι kappa κ lambda λ mu μ nu ν xi ξ pi π varpi ϖ rho ρ varrho ϱ sigma σ varsigma ς tau τ upsilon υ phi ϕ varphi φ chi χ psi ψ omega ω
+= Gamma Γ Delta Δ Theta Θ Lambda Λ Xi Ξ Pi Π Sigma Σ Upsilon Υ Phi Φ Psi Ψ Omega Ω
+= pm ± mp ∓ times × div ÷ ast ∗ star ⋆ circ ∘ bullet ∙ cdot ⋅ cap ∩ cup ∪ uplus ⊎ sqcap ⊓ sqcup ⊔ vee ∨ wedge ∧ lor ∨ land ∧ setminus ∖ wr ≀ diamond ⋄ bigtriangleup △ bigtriangledown ▽ triangleleft ◁ triangleright ▷ oplus ⊕ ominus ⊖ otimes ⊗ oslash ⊘ odot ⊙ bigcirc ◯ dagger † ddagger ‡ amalg ⨿
+= leq ≤ le ≤ geq ≥ ge ≥ neq ≠ ne ≠ prec ≺ succ ≻ preceq ⪯ succeq ⪰ sim ∼ simeq ≃ ll ≪ gg ≫ asymp ≍ approx ≈ cong ≅ equiv ≡ doteq ≐ propto ∝ subset ⊂ supset ⊃ subseteq ⊆ supseteq ⊇ sqsubseteq ⊑ sqsupseteq ⊒ in ∈ ni ∋ owns ∋ notin ∉ vdash ⊢ dashv ⊣ models ⊨ perp ⊥ mid ∣ parallel ∥ bowtie ⋈ smile ⌣ frown ⌢ not ̸
+= leftarrow ← gets ← rightarrow → to → leftrightarrow ↔ Leftarrow ⇐ Rightarrow ⇒ Leftrightarrow ⇔ longleftarrow ⟵ longrightarrow ⟶ longleftrightarrow ⟷ Longleftarrow ⟸ Longrightarrow ⟹ Longleftrightarrow ⟺ iff ⟺ mapsto ↦ longmapsto ⟼ hookleftarrow ↩ hookrightarrow ↪ uparrow ↑ downarrow ↓ updownarrow ↕ Uparrow ⇑ Downarrow ⇓ Updownarrow ⇕ nearrow ↗ searrow ↘ swarrow ↙ nwarrow ↖ leftharpoonup ↼ leftharpoondown ↽ rightharpoonup ⇀ rightharpoondown ⇁ rightleftharpoons ⇌
+= sum ∑ prod ∏ coprod ∐ int ∫ oint ∮ bigcap ⋂ bigcup ⋃ bigsqcup ⨆ bigvee ⋁ bigwedge ⋀ bigodot ⨀ bigotimes ⨂ bigoplus ⨁ biguplus ⨄
+= infty ∞ nabla ∇ partial ∂ forall ∀ exists ∃ neg ¬ lnot ¬ emptyset ∅ aleph ℵ hbar ℏ ell ℓ wp ℘ Re ℜ Im ℑ prime ′ angle ∠ surd √ top ⊤ bot ⊥ triangle △ imath ı jmath ȷ clubsuit ♣ diamondsuit ♢ heartsuit ♡ spadesuit ♠ flat ♭ natural ♮ sharp ♯
+= ldots … cdots ⋯ vdots ⋮ ddots ⋱ dots … textellipsis … colon : cdotp ⋅ ldotp . langle ⟨ rangle ⟩ lceil ⌈ rceil ⌉ lfloor ⌊ rfloor ⌋ lbrace { rbrace } lbrack [ rbrack ] vert | Vert ‖ backslash ∖
+= textbackslash \ textasciitilde ~ textasciicircum ^ textbar | textless < textgreater > textendash – textemdash — textquoteleft ‘ textquoteright ’ textquotedblleft “ textquotedblright ” textbullet • textdegree ° texteuro € textregistered ® texttrademark ™ textcopyright © copyright © pounds £ S § P ¶ dag † ddag ‡ textunderscore _ textdollar $ textbraceleft { textbraceright } textmu µ textpm ± texttimes × textonehalf ½ ss ß ae æ AE Æ oe œ OE Œ aa å AA Å o ø O Ø l ł L Ł i ı j ȷ slash /
+
+[amsmath]
+text{text}  Text inside of a formula
+intertext{text}  Text between the lines of a formula
+eqref{label}  Number of a formula in parentheses
+tag*{text}  Own number of a formula
+notag  No number for this line
+numberwithin{counter}{within}  Numbers formulas by section
+dfrac{num}{den}  Fraction in display size
+tfrac{num}{den}  Fraction in text size
+cfrac[position]{num}{den}  Continued fraction
+binom{top}{bottom}  Binomial coefficient
+dbinom{top}{bottom}  Binomial coefficient in display size
+tbinom{top}{bottom}  Binomial coefficient in text size
+genfrac{left}{right}{thickness}{style}{num}{den}  General fraction
+overset{top}{base}  Puts something above a symbol
+underset{bottom}{base}  Puts something below a symbol
+sideset{left}{right}  Indices around an operator
+substack{body}  Several lines below an operator
+operatorname*{body}  Function name
+DeclareMathOperator*{command}{body}  Defines a function name
+xrightarrow[bottom]{top}  Arrow as long as its text
+xleftarrow[bottom]{top}  Arrow to the left as long as its text
+overleftrightarrow{body}  Double arrow above
+underrightarrow{body}  Arrow below
+boxed{body}  Framed formula
+allowdisplaybreaks[level]  Allows page breaks in formulas
+displaybreak[priority]  Page break in a formula
+mod{body}  Modulo
+pod{body}  Modulo without its name
+dddot{body}  Three dots
+hdotsfor[factor]{count}  Dots across matrix columns
+raisetag{length}  Moves the number of a formula
+smash[position]{body}  Its argument without height
+shoveleft{body}  Moves a line to the left
+shoveright{body}  Moves a line to the right
+lvert  Opening bar
+rvert  Closing bar
+lVert  Opening double bar
+rVert  Closing double bar
+iint  Double integral
+iiint  Triple integral
+varliminf  Limit inferior with a line
+varlimsup  Limit superior with a line
+varinjlim  Direct limit
+varprojlim  Inverse limit
+injlim  Direct limit
+projlim  Inverse limit
+@equation* math  Formula without a number
+@align align  Formulas aligned at &
+@align* align  Aligned formulas without numbers
+@gather align  Centered formulas
+@gather* align  Centered formulas without numbers
+@multline math  Formula across lines
+@multline* math  Formula across lines without a number
+@flalign align  Aligned formulas across the page
+@flalign* align  Aligned formulas across the page without numbers
+@alignat{count} align  Aligned formulas without extra space
+@alignat*{count} align  Aligned formulas without extra space and numbers
+@split align  One formula across aligned lines
+@aligned[position] align  Aligned lines inside of a formula
+@alignedat[position]{count} align  Aligned lines without extra space inside of a formula
+@gathered[position] align  Centered lines inside of a formula
+@multlined[position][width] math  Lines inside of a formula
+@cases align  Cases with a brace
+@matrix align  Matrix
+@pmatrix align  Matrix in parentheses
+@bmatrix align  Matrix in brackets
+@Bmatrix align  Matrix in braces
+@vmatrix align  Matrix between bars
+@Vmatrix align  Matrix between double bars
+@smallmatrix align  Matrix in the text
+@subequations text  Formulas numbered 1a, 1b
+@subarray{columns} align  Lines below an operator
+
+[mathtools]
+DeclarePairedDelimiter{command}{left}{right}  Defines a command for a pair of delimiters
+DeclarePairedDelimiterX{command}[count]{left}{right}{body}  Defines a command for delimiters and their content
+mathclap{body}  Formula without width, centered
+mathllap{body}  Formula without width, to the left
+mathrlap{body}  Formula without width, to the right
+prescript{top}{bottom}{base}  Indices before a symbol
+shortintertext{text}  Text between lines, with less space
+coloneqq  Definition sign
+eqqcolon  Definition sign, reversed
+xRightarrow[bottom]{top}  Double arrow as long as its text
+@dcases align  Cases in display size
+@dcases* align  Cases in display size, conditions as text
+@rcases align  Cases with a brace on the right
+@pmatrix*[columns] align  Matrix in parentheses with column alignment
+@bmatrix*[columns] align  Matrix in brackets with column alignment
+
+[amssymb]
+mathbb{body}  Letters with double lines
+mathfrak{body}  Fraktur letters
+= leqslant ⩽ geqslant ⩾ lesssim ≲ gtrsim ≳ lessgtr ≶ gtrless ≷ nless ≮ ngtr ≯ nleq ≰ ngeq ≱ preccurlyeq ≼ succcurlyeq ≽ precsim ≾ succsim ≿ nprec ⊀ nsucc ⊁ ncong ≇ nsim ≁ thicksim ∼ thickapprox ≈ approxeq ≊ triangleq ≜ bumpeq ≏ Bumpeq ≎ circeq ≗ eqcirc ≖ backsim ∽ backsimeq ⋍ subseteqq ⫅ supseteqq ⫆ Subset ⋐ Supset ⋑ subsetneq ⊊ supsetneq ⊋ nsubseteq ⊈ nsupseteq ⊉ sqsubset ⊏ sqsupset ⊐ vDash ⊨ Vdash ⊩ Vvdash ⊪ nvdash ⊬ nvDash ⊭ nmid ∤ nparallel ∦ shortmid ∣ shortparallel ∥ trianglelefteq ⊴ trianglerighteq ⊵ vartriangleleft ⊲ vartriangleright ⊳ between ≬ pitchfork ⋔ varpropto ∝ therefore ∴ because ∵
+= twoheadrightarrow ↠ twoheadleftarrow ↞ rightarrowtail ↣ leftarrowtail ↢ leadsto ⇝ rightsquigarrow ⇝ leftrightsquigarrow ↭ upharpoonright ↾ restriction ↾ upharpoonleft ↿ downharpoonright ⇂ downharpoonleft ⇃ leftrightharpoons ⇋ leftrightarrows ⇆ rightleftarrows ⇄ rightrightarrows ⇉ leftleftarrows ⇇ upuparrows ⇈ downdownarrows ⇊ nrightarrow ↛ nleftarrow ↚ nRightarrow ⇏ nLeftarrow ⇍ nleftrightarrow ↮ nLeftrightarrow ⇎ curvearrowright ↷ curvearrowleft ↶ circlearrowright ↻ circlearrowleft ↺ looparrowright ↬ looparrowleft ↫ Lsh ↰ Rsh ↱ multimap ⊸ Rrightarrow ⇛ Lleftarrow ⇚
+= varnothing ∅ nexists ∄ complement ∁ mho ℧ eth ð Finv Ⅎ Game ⅁ beth ℶ gimel ℷ daleth ℸ digamma ϝ varkappa ϰ hslash ℏ square □ Box □ blacksquare ■ lozenge ◊ Diamond ◇ blacklozenge ⧫ bigstar ★ blacktriangle ▲ blacktriangledown ▼ measuredangle ∡ sphericalangle ∢ backprime ‵ checkmark ✓ maltese ✠ circledR ® circledS Ⓢ yen ¥ ulcorner ⌜ urcorner ⌝ llcorner ⌞ lrcorner ⌟
+= boxplus ⊞ boxminus ⊟ boxtimes ⊠ boxdot ⊡ ltimes ⋉ rtimes ⋊ leftthreetimes ⋋ rightthreetimes ⋌ circledast ⊛ circledcirc ⊚ circleddash ⊝ curlywedge ⋏ curlyvee ⋎ Cap ⋒ Cup ⋓ intercal ⊺ dotplus ∔ divideontimes ⋇ smallsetminus ∖ barwedge ⊼ veebar ⊻ doublebarwedge ⩞
+
+[amsthm]
+theoremstyle{style}  Style of the following theorem environments
+newtheoremstyle{style}{above}{below}{font}{indent}{head}{punctuation}{space}{spec}  Defines a theorem style
+qedhere  Puts the end mark of a proof here
+qedsymbol  End mark of a proof
+@proof[title] text  Proof
+
+[bm]
+bm{body}  Bold math
+
+[graphicx]
+includegraphics*[options]{image}  Image
+graphicspath{directories}  Folders to look for images in
+DeclareGraphicsExtensions{extensions}  Endings to try for images
+rotatebox[options]{angle}{text}  Turned box
+scalebox{factor}[factor]{text}  Scaled box
+resizebox*{width}{height}{text}  Box scaled to a size
+reflectbox{text}  Mirrored box
+
+[xcolor]
+color[model]{color}  Color from here on
+textcolor[model]{color}{text}  Colored text
+colorbox[model]{color}{text}  Box with a colored background
+fcolorbox{color}{color}{text}  Framed box with a colored background
+pagecolor{color}  Background of the page
+definecolor{color}{model}{value}  Defines a color
+colorlet{color}{color}  Defines a color by another one
+rowcolors{row}{color}{color}  Alternating row colors
+rowcolor{color}  Color of a table row
+cellcolor{color}  Color of a table cell
+columncolor{color}  Color of a table column
+
+[hyperref]
+hypersetup{options}  Settings of hyperref
+href[options]{url}{text}  Link
+url{url}  Address as a link
+nolinkurl{url}  Address without a link
+hyperref[label]{text}  Link to a label
+autoref*{label}  Number of a label with its name
+nameref*{label}  Title of the section of a label
+autopageref*{label}  Page of a label with its name
+hyperlink{target}{text}  Link to a \hypertarget
+hypertarget{target}{text}  Target of links
+phantomsection  Target for the next \label
+texorpdfstring{text}{text}  One text for print and one for bookmarks
+pdfbookmark[level]{title}{target}  Bookmark of the PDF
+
+[url]
+url{url}  Address
+path{path}  Path of a file
+urlstyle{style}  Font of addresses
+
+[cleveref]
+cref*{labels}  Number of labels with their names
+Cref*{labels}  Number of labels with their names, at the start of a sentence
+crefrange*{label}{label}  Range of labels
+Crefrange*{label}{label}  Range of labels, at the start of a sentence
+cpageref{labels}  Pages of labels
+namecref{label}  Name of the kind of a label
+crefname{type}{text}{text}  Name of a kind of label
+Crefname{type}{text}{text}  Name of a kind of label, at the start of a sentence
+
+[booktabs]
+toprule[width]  Line at the top of a table
+midrule[width]  Line below the head of a table
+bottomrule[width]  Line at the end of a table
+cmidrule[width]{columns}  Line across some columns
+addlinespace[width]  Space between rows
+specialrule{width}{above}{below}  Line with a given width
+
+[array]
+newcolumntype{letter}[count]{definition}  Defines a column type
+arraybackslash  Lets \\ end the row after \centering
+extrarowheight  Additional height of rows
+
+[tabularx]
+@tabularx{width}[position]{columns} table  Table with stretching X columns
+
+[longtable]
+endhead  Ends the head of all pages
+endfirsthead  Ends the head of the first page
+endfoot  Ends the foot of all pages
+endlastfoot  Ends the foot of the last page
+@longtable[position]{columns} table  Table across pages
+
+[multirow]
+multirow[position]{count}[skip]{width}[move]{text}  Cell across rows
+
+[tabularray]
+SetTblrInner[environment]{options}  Defaults of tables
+@tblr[outer]{options} table  Table with a key-value interface
+@longtblr[outer]{options} table  Table across pages
+
+[caption]
+captionof{type}[short]{caption}  Caption outside of a float
+captionsetup[type]{options}  Settings of captions
+ContinuedFloat  Continues the number of the last float
+
+[subcaption]
+subcaption[short]{caption}  Caption of a part
+subcaptionbox[short]{caption}[width]{text}  Part with a caption
+subref*{label}  Letter of a part
+@subfigure[position]{width} float  Part of a figure
+@subtable[position]{width} float  Part of a table
+
+[float]
+newfloat{environment}{placement}{list}[within]  Defines a kind of float
+floatstyle{style}  Style of new floats
+restylefloat*{environment}  Applies the style to a float
+floatplacement{environment}{placement}  Default placement of a float
+
+[wrapfig]
+@wrapfigure[lines]{side}[overhang]{width} float  Figure with text around it
+@wraptable[lines]{side}[overhang]{width} float  Table with text around it
+
+[rotating]
+@sidewaysfigure[placement] float  Figure on its side
+@sidewaystable[placement] float  Table on its side
+@landscape text  Pages in landscape
+
+[pdflscape]
+@landscape text  Pages in landscape
+
+[natbib]
+citet*[note]{keys}  Citation in the text
+citep*[before][after]{keys}  Citation in parentheses
+citealt*[note]{keys}  Citation in the text without parentheses
+citealp*[before][after]{keys}  Citation without parentheses
+citeauthor*{keys}  Authors of a source
+citeyear{keys}  Year of a source
+citeyearpar[note]{keys}  Year of a source in parentheses
+citetext{text}  Text in the parentheses of a citation
+setcitestyle{options}  Style of citations
+bibpunct{open}{close}{separator}{style}{comma}{comma}  Punctuation of citations
+
+[biblatex]
+addbibresource[options]{bibfile}  Loads a .bib file
+printbibliography[options]  Prints the bibliography
+parencite*[before][after]{keys}  Citation in parentheses
+textcite[before][after]{keys}  Citation in the text
+autocite*[before][after]{keys}  Citation in the style of the document
+footcite[before][after]{keys}  Citation in a footnote
+smartcite[before][after]{keys}  Footnote, or parentheses inside of one
+supercite{keys}  Raised citation
+fullcite[before][after]{keys}  Complete reference
+footfullcite[before][after]{keys}  Complete reference in a footnote
+citeauthor*[before][after]{keys}  Authors of a source
+citetitle*[before][after]{keys}  Title of a source
+citeyear*[before][after]{keys}  Year of a source
+citedate*[before][after]{keys}  Date of a source
+citeurl[before][after]{keys}  Address of a source
+ExecuteBibliographyOptions[type]{options}  Settings of biblatex
+DeclareFieldFormat[type]{field}{definition}  Format of a field
+DeclareSourcemap{code}  Changes data while it is read
+defbibheading{heading}[title]{code}  Heading of a bibliography
+defbibfilter{filter}{code}  Filter of a bibliography
+@refsection[bibfile] text  Section with its own bibliography
+
+[siunitx]
+num[options]{number}  Number
+unit[options]{unit}  Unit
+qty[options]{number}{unit}  Number with a unit
+SI[options]{number}{unit}  Number with a unit, old form
+si[options]{unit}  Unit, old form
+numlist[options]{numbers}  List of numbers
+numrange[options]{number}{number}  Range of numbers
+qtylist[options]{numbers}{unit}  List of numbers with a unit
+qtyrange[options]{number}{number}{unit}  Range of numbers with a unit
+ang[options]{number}  Angle
+sisetup{options}  Settings of siunitx
+DeclareSIUnit[options]{command}{unit}  Defines a unit
+
+[listings]
+lstset{options}  Settings of listings
+lstinline[options]  Code in the text
+lstinputlisting[options]{listing}  Code from a file
+lstdefinestyle{style}{options}  Defines a style
+lstdefinelanguage[dialect]{language}[base]{options}  Defines a language
+lstlistoflistings  List of listings
+@lstlisting[options] raw  Code
+
+[minted]
+mint[options]{language}  One line of code
+mintinline[options]{language}  Code in the text
+inputminted[options]{language}{listing}  Code from a file
+usemintedstyle[language]{style}  Color style of code
+setminted[language]{options}  Settings of minted
+@minted[options]{language} raw  Code
+
+[fancyvrb]
+fvset{options}  Settings of fancyvrb
+VerbatimInput[options]{listing}  Text of a file as it is
+@Verbatim[options] raw  Text as it is
+
+[verbatim]
+verbatiminput{listing}  Text of a file as it is
+@comment raw  Text that is left out
+
+[comment]
+includecomment{environment}  Prints an environment for comments
+excludecomment{environment}  Leaves out an environment
+@comment raw  Text that is left out
+
+[enumitem]
+setlist*[levels]{options}  Settings of lists
+newlist{environment}{type}{depth}  Defines a list
+SetLabelAlign{name}{definition}  Defines an alignment of labels
+
+[geometry]
+geometry{options}  Page layout
+newgeometry{options}  Page layout from here on
+restoregeometry  Page layout of the start
+
+[fancyhdr]
+fancyhf[places]{text}  Head and foot of the page
+fancyhead[places]{text}  Head of the page
+fancyfoot[places]{text}  Foot of the page
+lhead[even]{text}  Head on the left
+chead[even]{text}  Head in the middle
+rhead[even]{text}  Head on the right
+lfoot[even]{text}  Foot on the left
+cfoot[even]{text}  Foot in the middle
+rfoot[even]{text}  Foot on the right
+headrulewidth  Width of the line below the head
+footrulewidth  Width of the line above the foot
+fancypagestyle{pagestyle}[base]{definition}  Defines a page style
+
+[titlesec]
+titleformat*{command}[shape]{format}{tag}{length}{code}[code]  Format of a heading
+titlespacing*{command}{left}{above}{below}[right]  Space around a heading
+
+[setspace]
+singlespacing  Normal distance of lines
+onehalfspacing  Larger distance of lines
+doublespacing  Double distance of lines
+setstretch{factor}  Factor for the distance of lines
+@spacing{factor} text  Text with another distance of lines
+
+[babel]
+selectlanguage{language}  Language from here on
+foreignlanguage[options]{language}{text}  Text in another language
+babelprovide[options]{language}  Loads a language
+languagename  Name of the current language
+@otherlanguage{language} text  Text in another language
+@otherlanguage*{language} text  Text in another language, without its names
+
+[polyglossia]
+setmainlanguage[options]{language}  Language of the document
+setotherlanguage[options]{language}  Another language
+setotherlanguages{languages}  Other languages
+
+[csquotes]
+enquote*{text}  Quotation marks of the language
+textquote[key][punctuation]{text}  Quotation in the text
+blockquote[key][punctuation]{text}  Quotation, displayed if it is long
+MakeOuterQuote{character}  Lets a character make quotation marks
+@displayquote[key][punctuation] text  Displayed quotation
+
+[fontspec]
+setmainfont{font}[options]  Font of the text
+setsansfont{font}[options]  Sans serif font
+setmonofont{font}[options]  Typewriter font
+newfontfamily{command}{font}[options]  Defines a font command
+fontspec{font}[options]  Font from here on
+
+[unicode-math]
+setmathfont{font}[options]  Font of formulas
+symbf{body}  Bold symbols
+symbb{body}  Symbols with double lines
+symcal{body}  Calligraphic symbols
+symfrak{body}  Fraktur symbols
+
+[tikz]
+usetikzlibrary{tikzlibrary}  Loads libraries of TikZ
+tikzset{options}  Defines styles
+tikzstyle  Defines a style, old form
+tikz[options]  Drawing in the text
+draw[options]  Draws a path
+path[options]  Path
+fill[options]  Fills a path
+filldraw[options]  Fills and draws a path
+shade[options]  Shades a path
+clip[options]  Cuts everything outside of a path
+node[options]  Node
+coordinate[options]  Name for a point
+matrix[options]  Matrix of nodes
+foreach  Repeats code
+pgfmathsetmacro{command}{expression}  Result of a calculation as a command
+pgfmathresult  Result of the last calculation
+@tikzpicture[options] code  Drawing
+@scope[options] code  Part of a drawing with its own options
+
+[pgfplots]
+pgfplotsset{options}  Settings of plots
+addplot[options]  Adds a plot
+addlegendentry[options]{text}  Entry of the legend
+legend{text}  Entries of the legend
+addplottable[options]{file}  Plot of a table
+@axis[options] code  Axes of a plot
+@semilogyaxis[options] code  Axes with a logarithmic y
+@semilogxaxis[options] code  Axes with a logarithmic x
+@loglogaxis[options] code  Logarithmic axes
+@groupplot[options] code  Several plots
+
+[tcolorbox]
+tcbset{options}  Settings of tcolorbox
+tcbox[options]{text}  Colored box in the text
+newtcolorbox[init]{environment}[count][default]{options}  Defines a box environment
+newtcbox[init]{command}[count][default]{options}  Defines a box command
+tcbuselibrary{library}  Loads libraries of tcolorbox
+@tcolorbox[options] text  Colored box
+
+[glossaries]
+newglossaryentry{term}{options}  Defines a term
+newacronym[options]{term}{short}{text}  Defines an acronym
+makeglossaries  Collects the glossary
+printglossary[options]  Prints a glossary
+printglossaries  Prints all glossaries
+gls*[options]{term}  Term
+Gls*[options]{term}  Term with a capital letter
+glspl*[options]{term}  Term in the plural
+Glspl*[options]{term}  Term in the plural with a capital letter
+acrshort{term}  Short form of an acronym
+acrlong{term}  Long form of an acronym
+acrfull{term}  Long and short form of an acronym
+glsentryshort{term}  Short form without a link
+glsentrylong{term}  Long form without a link
+glsaddall  Lists all terms
+setacronymstyle{style}  Style of acronyms
+
+[acronym]
+ac{term}  Acronym, in full the first time
+acp{term}  Acronym in the plural
+acs{term}  Short form
+acl{term}  Long form
+acf{term}  Full form
+acro{term}[short]{text}  Defines an acronym
+acrodef{term}[short]{text}  Defines an acronym without listing it
+@acronym[widest] list  List of acronyms
+
+[algorithm]
+@algorithm[placement] float  Algorithm as a float
+
+[algpseudocode]
+State  One statement
+If{text}  Start of a condition
+ElsIf{text}  Another condition
+Else  Otherwise
+EndIf  End of a condition
+For{text}  Start of a loop
+ForAll{text}  Start of a loop over a set
+EndFor  End of a loop
+While{text}  Start of a loop
+EndWhile  End of a loop
+Repeat  Start of a loop
+Until{text}  End of a loop
+Require  Precondition
+Ensure  Result
+Return  Return
+Comment{text}  Comment
+Call{name}{text}  Call of a procedure
+Procedure{name}{text}  Start of a procedure
+EndProcedure  End of a procedure
+Function{name}{text}  Start of a function
+EndFunction  End of a function
+algnewcommand{command}[count]{definition}  Defines a command for algorithms
+@algorithmic[numbering] code  Pseudocode
+
+[algorithm2e]
+KwData{text}  Input of an algorithm
+KwResult{text}  Result of an algorithm
+KwIn{text}  Input of an algorithm
+KwOut{text}  Output of an algorithm
+KwTo  The word “to”
+KwRet{text}  The word “return”
+Return  The word “return”
+Begin{definition}  Block between “begin” and “end”
+If{text}{definition}  Condition
+uIf{text}{definition}  Condition without “end”, when another part follows
+lIf{text}{definition}  Condition in one line
+ElseIf{text}{definition}  Another condition
+uElseIf{text}{definition}  Another condition without “end”, when another part follows
+lElseIf{text}{definition}  Another condition in one line
+Else{definition}  Otherwise
+uElse{definition}  Otherwise, without “end”
+lElse{definition}  Otherwise, in one line
+eIf{text}{definition}{definition}  Condition with an alternative
+Switch{text}{definition}  Choice between cases
+Case{text}{definition}  One case of a choice
+uCase{text}{definition}  One case of a choice, without “end”
+lCase{text}{definition}  One case of a choice in one line
+Other{definition}  What happens in no case of a choice
+For{text}{definition}  Loop
+lFor{text}{definition}  Loop in one line
+ForEach{text}{definition}  Loop over a set
+lForEach{text}{definition}  Loop over a set in one line
+ForAll{text}{definition}  Loop over a set
+lForAll{text}{definition}  Loop over a set in one line
+ForPar{text}{definition}  Loop with parallel steps
+While{text}{definition}  Loop with a condition
+lWhile{text}{definition}  Loop with a condition in one line
+Repeat{text}{definition}  Loop with a condition at its end
+lRepeat{text}{definition}  Loop with a condition at its end in one line
+tcp*{text}  Comment in one line
+tcc*{text}  Comment of any length
+SetKw{name}{text}  Defines a keyword
+SetKwData{name}{text}  Defines a name for data
+SetKwFunction{name}{text}  Defines a name for a function
+SetKwInput{name}{text}  Defines a keyword for input
+SetKwInOut{name}{text}  Defines a keyword for input, aligned with the others
+SetKwBlock{name}{text}{text}  Defines a block with words for its start and end
+SetKwFor{name}{text}{text}{text}  Defines a loop
+SetKwRepeat{name}{text}{text}  Defines a loop with a condition at its end
+SetKwIF{name}{name}{name}{text}{text}{text}{text}{text}  Defines a condition with its parts
+SetKwProg{name}{text}{text}{text}  Defines a kind of program or function
+SetKwComment{name}{text}{text}  Defines a kind of comment
+DontPrintSemicolon  Hides the semicolons at the end of lines
+LinesNumbered  Numbers all lines
+SetAlgoLined  Shows lines beside blocks
+SetAlgoVlined  Shows lines with a hook beside blocks
+SetAlgoNoLine  Shows no lines beside blocks
+SetAlgoNoEnd  Hides the end of blocks
+SetStartEndCondition{text}{text}{text}  What is around conditions
+
+[beamer]
+usetheme[options]{theme}  Theme of the slides
+usecolortheme[options]{colortheme}  Colors of the slides
+usefonttheme[options]{fonttheme}  Fonts of the slides
+useinnertheme[options]{innertheme}  Look of the content
+useoutertheme[options]{outertheme}  Look of head and foot
+setbeamertemplate{template}[option]  Changes a part of the slides
+setbeamercolor*{template}{options}  Changes a color
+setbeamerfont*{template}{options}  Changes a font
+frametitle[short]{title}  Title of the slide
+framesubtitle{title}  Subtitle of the slide
+institute[short]{text}  Institute of the authors
+subtitle[short]{title}  Subtitle
+titlepage  Title page of the slides
+frame[options]{text}  Slide
+pause[number]  Shows the rest later
+only{text}  Shows something on some slides only
+onslide  Shows the rest on some slides
+uncover{text}  Shows something on some slides, room is kept
+visible{text}  Shows something on some slides, room is kept
+invisible{text}  Hides something on some slides
+alt{text}{text}  One of two things
+alert{text}  Highlighted text
+structure{text}  Text in the color of the theme
+AtBeginSection[code]{code}  Runs code at each section
+column[position]{width}  Column of a slide
+insertframenumber  Number of the slide
+inserttotalframenumber  Number of all slides
+@frame[options] text  Slide
+@block{title} text  Block with a title
+@alertblock{title} text  Highlighted block
+@exampleblock{title} text  Block for an example
+@columns[options] text  Columns
+@column[position]{width} text  Column
+@overlayarea{width}{height} text  Area with a fixed size
+
+[todonotes]
+todo[options]{text}  Note about something to do
+missingfigure[options]{text}  Placeholder for an image
+listoftodos[title]  List of the notes
+
+[pdfpages]
+includepdf[options]{pdf}  Pages of a PDF
+
+[subfiles]
+subfile{file}  Reads a file that is also a document
+
+[import]
+import*{directory}{file}  Reads a file from another folder
+subimport*{directory}{file}  Reads a file from a folder below this one
+
+[xspace]
+xspace  Space, unless punctuation follows
+
+[ulem]
+uline{text}  Underlined text with line breaks
+sout{text}  Struck text
+uwave{text}  Text with a wave below
+normalem  Keeps \emph italic
+
+[soul]
+hl{text}  Highlighted text
+ul{text}  Underlined text
+st{text}  Struck text
+so{text}  Spaced text
+caps{text}  Spaced small capitals
+sethlcolor{color}  Color of highlighted text
+
+[mhchem]
+ce{formula}  Chemical formula
+
+[microtype]
+microtypesetup{options}  Settings of microtype
+textls[amount]{text}  Text with letter spacing
+
+[multicol]
+columnbreak  Starts the next column
+@multicols{count}[text] text  Text in columns
+
+[imakeidx]
+makeindex[options]  Collects the index
+printindex[name]  Prints the index
+indexsetup{options}  Settings of the index
+
+[makeidx]
+printindex  Prints the index
+
+[nicefrac]
+nicefrac{num}{den}  Fraction with a slash
+
+[lipsum]
+lipsum[range]  Filler text
+
+[blindtext]
+blindtext[count]  Filler text
+Blindtext[count]  More filler text
+
+[etoolbox]
+newtoggle{name}  New switch
+toggletrue{name}  Turns a switch on
+togglefalse{name}  Turns a switch off
+iftoggle{name}{definition}{definition}  Tests a switch
+ifdef{command}{definition}{definition}  Tests whether a command exists
+ifstrequal{text}{text}{definition}{definition}  Compares two texts
+ifstrempty{text}{definition}{definition}  Tests for an empty text
+newrobustcmd*{command}[count][default]{definition}  Defines a robust command
+patchcmd{command}{definition}{definition}{definition}{definition}  Replaces a part of a command
+apptocmd{command}{definition}{definition}{definition}  Adds to the end of a command
+pretocmd{command}{definition}{definition}{definition}  Adds to the start of a command
+
+[ifthen]
+ifthenelse{condition}{definition}{definition}  Condition
+newboolean{name}  New switch
+setboolean{name}{value}  Sets a switch
+whiledo{condition}{definition}  Loop
+
+[calc]
+widthof{text}  Width of a text
+heightof{text}  Height of a text
+
+[xparse]
+
+[verse]
+poemtitle[short]{title}  Title of a poem
+
+[physics]
+abs*{body}  Absolute value
+norm*{body}  Norm
+qty*{body}  Delimiters that grow
+dv*[order]{num}{den}  Derivative
+pdv*[order]{num}{den}  Partial derivative
+dd[order]{body}  Differential
+bra*{body}  Bra
+ket*{body}  Ket
+braket*{body}{body}  Inner product
+expval*{body}  Expectation value
+vb*{body}  Bold vector
+grad  Gradient
+curl  Curl

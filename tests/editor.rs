@@ -1,0 +1,827 @@
+//! What an editor asks for while someone writes, on files in memory. This is
+//! also the way in which a web page uses the server.
+use serde_json::{Value, json};
+use std::path::Path;
+use texls::browser::Browser;
+use texls::build::{Build, labels, messages};
+use texls::library::{KERNEL, Summary};
+
+struct Editor(Browser);
+
+fn uri(path: &str) -> String {
+    format!("file:///project/{path}")
+}
+
+/// A text with `¦` where the cursor is.
+fn cursor(text: &str) -> (String, Value) {
+    let at = text.find('¦').expect("a cursor");
+    let line = text[..at].matches('\n').count();
+    let start = text[..at].rfind('\n').map_or(0, |found| found + 1);
+    let column = text[start..at].encode_utf16().count();
+    (text.replace('¦', ""), json!({"line": line, "character": column}))
+}
+
+fn labels_of(answer: &Value) -> Vec<&str> {
+    let items = answer["items"].as_array().expect("completions").iter();
+    items.map(|item| item["label"].as_str().unwrap()).collect()
+}
+
+impl Editor {
+    fn with(options: Value, capabilities: Value) -> Self {
+        let mut editor = Self(Browser::default());
+        editor.ask(
+            "initialize",
+            json!({"rootUri": "file:///project/", "capabilities": capabilities, "initializationOptions": options}),
+        );
+        editor.ask("initialized", json!({}));
+        editor
+    }
+
+    fn new() -> Self {
+        Self::with(
+            Value::Null,
+            json!({"textDocument": {"completion": {"completionItem": {"snippetSupport": true}}, "diagnostic": {}}}),
+        )
+    }
+
+    /// An installation with a kernel, a class and two packages.
+    fn install(&mut self) {
+        let project = &mut self.0.session.project;
+        project.install(None);
+        project.join();
+        let read =
+            |name: &str, text: &str| (name.to_owned(), Some(Summary::of(Path::new(&format!("/tex/{name}")), text)));
+        project.learn(vec![
+            read(KERNEL, "\\def\\documentclass{}\\def\\section{}\\def\\textbf{}"),
+            read("article.cls", ""),
+            read("amsmath.sty", "% math\n\\newcommand{\\dfrac}[2]{}\n\\newenvironment{gather}{}{}"),
+        ]);
+    }
+
+    fn try_ask(&mut self, method: &str, params: Value) -> Result<Value, String> {
+        let answer = self.0.dispatch(method, &params)?;
+        Ok(serde_json::from_str(&answer).unwrap_or_else(|error| panic!("{method}: {error}: {answer}")))
+    }
+
+    fn ask(&mut self, method: &str, params: Value) -> Value {
+        self.try_ask(method, params).unwrap()
+    }
+
+    fn open(&mut self, path: &str, text: &str) {
+        self.ask(
+            "textDocument/didOpen",
+            json!({"textDocument": {"uri": uri(path), "languageId": "latex", "version": 1, "text": text}}),
+        );
+    }
+
+    fn about(&mut self, method: &str, path: &str, more: Value) -> Value {
+        let mut params = more;
+        params["textDocument"] = json!({"uri": uri(path)});
+        self.ask(&format!("textDocument/{method}"), params)
+    }
+
+    /// Opens a text and asks at its cursor.
+    fn here(&mut self, method: &str, path: &str, text: &str) -> Value {
+        let (text, position) = cursor(text);
+        self.open(path, &text);
+        self.about(method, path, json!({"position": position}))
+    }
+
+    fn codes(&mut self, path: &str) -> Vec<String> {
+        let found = self.about("diagnostic", path, json!({}));
+        let items = found["items"].as_array().unwrap().iter();
+        items.map(|item| item["code"].as_str().unwrap().to_owned()).collect()
+    }
+}
+
+fn apply(text: &str, edits: &Value) -> String {
+    let starts: Vec<usize> = std::iter::once(0).chain(text.match_indices('\n').map(|(at, _)| at + 1)).collect();
+    let place = |position: &Value| {
+        let line = &text[starts[position["line"].as_u64().unwrap() as usize]..];
+        let mut left = position["character"].as_u64().unwrap() as usize;
+        let size = line.char_indices().find(|(_, letter)| {
+            let done = left == 0;
+            left = left.saturating_sub(letter.len_utf16());
+            done
+        });
+        text.len() - line.len() + size.map_or(line.len(), |(at, _)| at)
+    };
+    let edits = edits.as_array().unwrap().iter();
+    let mut edits: Vec<_> = edits
+        .map(|edit| (place(&edit["range"]["start"]), place(&edit["range"]["end"]), edit["newText"].as_str().unwrap()))
+        .collect();
+    edits.sort();
+    let mut out = text.to_owned();
+    for (start, end, new) in edits.into_iter().rev() {
+        out.replace_range(start..end, new);
+    }
+    out
+}
+
+#[test]
+fn completion_knows_what_its_place_expects() {
+    let mut editor = Editor::new();
+    editor.open(
+        "refs.bib",
+        "@string{acm = {ACM}}\n@book{knuth, title = {TeXbook}}\n@article{lamport, title = {LaTeX}}\n",
+    );
+    editor.open("parts/intro.tex", "\\section{Intro}\\label{sec:intro}\n");
+    editor.ask("tex-ls/registerFile", json!({"uri": uri("img/plot.png")}));
+    let head = "\\documentclass{article}\\usepackage{graphicx,xcolor}\\newcommand{\\mine}[1]{}\\newenvironment{remark}{}{}\\bibliography{refs}\\begin{document}\\input{parts/intro}\\label{eq:one}\n";
+    for (text, some, none) in [
+        ("\\mi¦", "mine", "input"),
+        ("\\begin{rem¦", "remark", "mine"),
+        ("\\begin{center}\\begin{rem}\\end{rem}\\end{¦", "center", "remark"),
+        ("\\ref{in¦}", "sec:intro", "eq:one"),
+        ("\\eqref{¦", "eq:one", "knuth"),
+        ("\\cite{knuth,la¦", "lamport", "sec:intro"),
+        ("\\input{parts/¦", "intro", "plot"),
+        ("\\input{pa¦", "parts/", "refs.bib"),
+        ("\\includegraphics{img/p¦", "plot", "intro"),
+        ("\\includegraphics[wi¦", "width", "height"),
+        ("\\textcolor{bl¦", "blue", "red"),
+        ("\\usepackage{geom¦", "geometry", "graphicx"),
+        ("\\documentclass[12¦", "12pt", "11pt"),
+        ("$\\al¦", "alpha", "mine"),
+    ] {
+        let answer = editor.here("completion", "main.tex", &format!("{head}{text}"));
+        let found = labels_of(&answer);
+        assert!(found.contains(&some), "{text}: {some} is not in {found:?}");
+        assert!(!found.contains(&none), "{text}: {none} is in {found:?}");
+    }
+    for (text, some, none) in [
+        ("@art¦", "article", "book"),
+        ("@book{a,\n  tit¦", "title", "author"),
+        ("@book{a,\n  title = {A},\n  ¦", "author", "title"),
+        ("@string{acm = {ACM}}\n@book{a, publisher = ac¦", "acm", "title"),
+    ] {
+        let answer = editor.here("completion", "refs.bib", text);
+        let found = labels_of(&answer);
+        assert!(found.contains(&some), "{text}: {some} is not in {found:?}");
+        assert!(!found.contains(&none), "{text}: {none} is in {found:?}");
+    }
+    // Nothing helps in running text or in a comment.
+    for text in ["wor¦", "% \\sec¦", "\\verb|\\sec¦|"] {
+        assert_eq!(labels_of(&editor.here("completion", "main.tex", text)), [""; 0], "{text}");
+    }
+}
+
+#[test]
+fn a_completion_loads_its_package_and_describes_itself() {
+    let mut editor = Editor::new();
+    editor.open("main.tex", "\\documentclass{article}\n");
+    editor.install();
+    let text = "\\documentclass{article}\n\\begin{document}\n$\\eqr¦$\n\\end{document}\n";
+    let answer = editor.here("completion", "main.tex", text);
+    let item = answer["items"].as_array().unwrap().iter().find(|item| item["label"] == "eqref").expect("eqref");
+    assert_eq!(item["insertTextFormat"], 2);
+    assert_eq!(item["textEdit"]["newText"], "eqref{${1:label}}");
+    let mut edits = item["additionalTextEdits"].as_array().unwrap().clone();
+    edits.push(json!({"range": item["textEdit"]["range"], "newText": "eqref{}"}));
+    let (plain, _) = cursor(text);
+    assert_eq!(
+        apply(&plain, &edits.into()),
+        "\\documentclass{article}\n\\usepackage{amsmath}\n\\begin{document}\n$\\eqref{}$\n\\end{document}\n"
+    );
+    let resolved = editor.ask("completionItem/resolve", item.clone());
+    assert!(resolved["documentation"]["value"].as_str().unwrap().contains("eqref"));
+
+    // A client without snippets gets plain text.
+    let mut plain = Editor::with(Value::Null, json!({}));
+    let answer = plain.here("completion", "main.tex", "\\newcommand{\\mine}[1]{}\\mi¦");
+    assert_eq!(answer["items"][0]["textEdit"]["newText"], "mine");
+    assert_eq!(answer["items"][0]["insertTextFormat"], Value::Null);
+}
+
+#[test]
+fn a_completion_names_its_package_and_fits_what_is_there() {
+    let item = |answer: &Value, label: &str| {
+        let items = answer["items"].as_array().unwrap();
+        items.iter().find(|item| item["label"] == label).unwrap_or_else(|| panic!("no {label}")).clone()
+    };
+    let head = "\\documentclass{article}\\usepackage{graphicx}\\begin{document}\n";
+    // Beside the description, where the editor has a place for it.
+    let mut editor = Editor::new();
+    let answer = editor.here("completion", "main.tex", &format!("{head}\\includeg¦"));
+    assert_eq!(item(&answer, "includegraphics")["detail"], "Image — graphicx");
+    let details = json!({"textDocument": {"completion": {"completionItem": {"labelDetailsSupport": true}}}});
+    let mut editor = Editor::with(Value::Null, details);
+    let answer = editor.here("completion", "main.tex", &format!("{head}\\includeg¦"));
+    let found = item(&answer, "includegraphics");
+    assert_eq!((&found["detail"], &found["labelDetails"]["description"]), (&json!("Image"), &json!("graphicx")));
+
+    let head = "\\documentclass{article}\\begin{document}\n";
+    let mut editor = Editor::new();
+    editor.open("main.tex", head);
+    // An editor may filter a whole answer by itself. It has to ask again when
+    // there are more names, or some that it would not find.
+    for (typed, more) in [("\\textb", false), ("\\sect", true), ("\\", true)] {
+        let answer = editor.here("completion", "main.tex", &format!("{head}{typed}¦"));
+        assert_eq!(answer["isIncomplete"], more, "{typed}");
+    }
+
+    // The brace that an editor adds by itself closes the `\end`.
+    for text in ["\\begin{cent¦", "\\begin{cent¦}"] {
+        let text = format!("{head}{text}\n\\end{{document}}\n");
+        let answer = editor.here("completion", "main.tex", &text);
+        let edit = &item(&answer, "center")["textEdit"];
+        let new = edit["newText"].as_str().unwrap().replace("$0", "").replace("\\}", "}").replace("\\\\", "\\");
+        let after = apply(&cursor(&text).0, &json!([{"range": edit["range"], "newText": new}]));
+        assert_eq!(after.matches('}').count(), after.matches('{').count(), "{after}");
+        assert!(after.contains("\\end{center}\n\\end{document}"), "{after}");
+    }
+}
+
+#[test]
+fn without_an_installation_the_catalog_says_what_exists() {
+    let mut editor = Editor::new();
+    for (text, codes) in [
+        ("\\documentclass{article}\\begin{document}\\gone\\end{document}", &["unknown-command"][..]),
+        ("\\documentclass{article}\\begin{document}\\includegraphics{a}\\end{document}", &["unknown-command"]),
+        ("\\documentclass{article}\\usepackage{gone}", &["unknown-package"]),
+        // A class that nobody knows can define anything.
+        ("\\documentclass{gone}\\begin{document}\\gone\\end{document}", &["unknown-package"]),
+        ("\\documentclass{article}\\begin{document}\\input{gone}\\end{document}", &["missing-file"]),
+        ("\\documentclass{article}\\begin{document}\\input{tikz}\\input{glyphtounicode}\\end{document}", &[]),
+        ("\\documentclass{article}\\begin{document}\\cite{IEEEtran}\\bibliography{IEEEabrv}\\end{document}", &[]),
+        // Names that packages make in a way of their own.
+        ("\\documentclass{article}\\usepackage{ragged2e}\\begin{document}\\justify\\end{document}", &[]),
+        ("\\documentclass{moderncv}\\begin{document}\\maincolumnwidth\\end{document}", &[]),
+    ] {
+        editor.open("main.tex", text);
+        assert_eq!(editor.codes("main.tex"), codes, "{text}");
+    }
+}
+
+#[test]
+fn hovers_signatures_and_definitions_reach_into_packages() {
+    let mut editor = Editor::new();
+    let head = "\\documentclass{article}\\usepackage{amsmath}\\newcommand{\\pair}[2][x]{(#1,#2)}\n\\begin{document}\n";
+    editor.open("main.tex", head);
+    editor.install();
+    let found = editor.here("hover", "main.tex", &format!("{head}\\pa¦ir{{a}}"));
+    assert!(found["contents"]["value"].as_str().unwrap().contains("\\newcommand{\\pair}[2][x]{(#1,#2)}"), "{found}");
+    assert_eq!(found["range"], json!({"start": {"line": 2, "character": 0}, "end": {"line": 2, "character": 5}}));
+    let found = editor.here("definition", "main.tex", &format!("{head}$\\df¦rac12$"));
+    assert_eq!(found[0]["uri"], "file:///tex/amsmath.sty");
+    assert_eq!(found[0]["range"]["start"]["line"], 1);
+
+    let found = editor.here("signatureHelp", "main.tex", &format!("{head}\\pair[a]{{¦"));
+    assert_eq!(found["signatures"][0]["parameters"].as_array().unwrap().len(), 2);
+    assert_eq!(found["activeParameter"], 1);
+    let label = found["signatures"][0]["label"].as_str().unwrap();
+    let last = &found["signatures"][0]["parameters"][1]["label"];
+    let part = &label[last[0].as_u64().unwrap() as usize..last[1].as_u64().unwrap() as usize];
+    assert!(part.starts_with('{') && part.ends_with('}'), "{label}: {part}");
+    assert_eq!(editor.here("signatureHelp", "main.tex", &format!("{head}\\pair[a]{{b}} ¦")), Value::Null);
+}
+
+#[test]
+fn actions_repair_silence_and_change() {
+    let mut editor = Editor::new();
+    let source = "\\begin{center}\n$$x$$ and...\n\\end{center}\n";
+    editor.open("main.tex", source);
+    let ask = |editor: &mut Editor, line: u32, column: u32, only: Value| {
+        let place = json!({"line": line, "character": column});
+        editor.about(
+            "codeAction",
+            "main.tex",
+            json!({"range": {"start": place, "end": place}, "context": {"diagnostics": [], "only": only}}),
+        )
+    };
+    let titles = |found: &Value| -> Vec<String> {
+        found.as_array().unwrap().iter().map(|item| item["title"].as_str().unwrap().to_owned()).collect()
+    };
+    let result = |found: &Value, title: &str| {
+        let item = found
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["title"] == title)
+            .unwrap_or_else(|| panic!("{title}: {found}"));
+        apply(source, &item["edit"]["changes"][uri("main.tex")])
+    };
+    let found = ask(&mut editor, 1, 1, Value::Null);
+    let fix = found.as_array().unwrap().iter().find(|item| item["isPreferred"] == true).unwrap();
+    assert_eq!(fix["diagnostics"][0]["code"], "dollar-display-math");
+    assert_eq!(
+        apply(source, &fix["edit"]["changes"][uri("main.tex")]),
+        "\\begin{center}\n\\[x\\] and...\n\\end{center}\n"
+    );
+    assert_eq!(
+        result(&found, "Ignore dollar-display-math here"),
+        "\\begin{center}\n% tex-ls skip dollar-display-math\n$$x$$ and...\n\\end{center}\n"
+    );
+    assert!(
+        result(&found, "Ignore dollar-display-math in this file")
+            .starts_with("% tex-ls skip-file dollar-display-math\n\\begin")
+    );
+
+    let found = ask(&mut editor, 0, 8, Value::Null);
+    assert_eq!(result(&found, "Change to flushleft"), source.replace("center", "flushleft"));
+    // An editor that asks for one kind gets no other.
+    let found = ask(&mut editor, 1, 1, json!(["source.fixAll"]));
+    assert_eq!(titles(&found), ["Fix all that is certain"]);
+    assert_eq!(titles(&ask(&mut editor, 1, 1, json!(["refactor.extract"]))), [""; 0]);
+}
+
+#[test]
+fn a_table_gets_one_more_column() {
+    let mut editor = Editor::new();
+    let mut grown = |text: &str| {
+        let (source, place) = cursor(text);
+        editor.open("main.tex", &source);
+        let found = editor.about(
+            "codeAction",
+            "main.tex",
+            json!({"range": {"start": place, "end": place}, "context": {"diagnostics": []}}),
+        );
+        let item = found.as_array().unwrap().iter().find(|item| item["title"] == "Add column at end").cloned();
+        item.map(|item| apply(&source, &item["edit"]["changes"][uri("main.tex")]))
+    };
+    let table = "\\begin{tabular}{@{}l|p{2cm}<{x}@{}}\n\\toprule\na & b¦ \\\\ \\hline\nshort \\\\\n\\multicolumn{2}{c}{b & c} % d\n\\\\[2pt]\n\\begin{x}&\\end{x} & \\\\ \\hline\n\\end{tabular}\n";
+    let after = "\\begin{tabular}{@{}l|p{2cm}<{x}c@{}}\n\\toprule\na & b & \\\\ \\hline\nshort \\\\\n\\multicolumn{2}{c}{b & c} & % d\n\\\\[2pt]\n\\begin{x}&\\end{x} & & \\\\ \\hline\n\\end{tabular}\n";
+    assert_eq!(grown(table).as_deref(), Some(after));
+    // The last row needs no end, and lines around columns go on.
+    assert_eq!(
+        grown("$\\begin{array}{|c|c|}¦ a & b \\end{array}$").as_deref(),
+        Some("$\\begin{array}{|c|c|c|} a & b & \\end{array}$")
+    );
+    assert_eq!(grown("\\begin{tabular}{L}¦ a \\end{tabular}"), None);
+    assert_eq!(grown("a ¦ b"), None);
+}
+
+#[test]
+fn colors_are_sent_whole_and_then_as_changes() {
+    let mut editor = Editor::new();
+    let text = "\\section{One} % note\n$a + \\alpha$ \\verb|x|\n\\ref{a} \\textbf{b}\n";
+    editor.open("main.tex", text);
+    let whole = editor.about("semanticTokens/full", "main.tex", json!({}));
+    let mut data: Vec<Value> = whole["data"].as_array().unwrap().clone();
+    assert!(!data.is_empty() && data.len().is_multiple_of(5));
+    editor.ask(
+        "textDocument/didChange",
+        json!({"textDocument": {"uri": uri("main.tex"), "version": 2}, "contentChanges": [{"range": {"start": {"line": 1, "character": 0}, "end": {"line": 1, "character": 0}}, "text": "\\label{b} "}]}),
+    );
+    let delta = editor.about("semanticTokens/full/delta", "main.tex", json!({"previousResultId": whole["resultId"]}));
+    let edits = delta["edits"].as_array().unwrap();
+    assert_eq!(edits.len(), 1);
+    let start = edits[0]["start"].as_u64().unwrap() as usize;
+    let gone = edits[0]["deleteCount"].as_u64().unwrap() as usize;
+    data.splice(start..start + gone, edits[0]["data"].as_array().unwrap().iter().cloned());
+    let again = editor.about("semanticTokens/full", "main.tex", json!({}));
+    assert_eq!(again["data"], Value::from(data));
+    // An unknown past gives everything.
+    let whole = editor.about("semanticTokens/full/delta", "main.tex", json!({"previousResultId": "other"}));
+    assert_eq!(whole["data"], again["data"]);
+}
+
+#[test]
+fn the_outline_shows_what_the_settings_ask_for() {
+    let text = "\\newtheorem{theorem}{Theorem}\\begin{document}\\section{A}\\begin{figure}\\caption{Plot}\\end{figure}\\begin{theorem}[Main]\\end{theorem}\\begin{equation}\\label{e}\\end{equation}\\begin{itemize}\\item one\\end{itemize}\\begin{sidebar}\\end{sidebar}\\end{document}";
+    fn names(symbols: &Value, out: &mut Vec<String>) {
+        for symbol in symbols.as_array().unwrap() {
+            out.push(
+                format!("{} {}", symbol["name"].as_str().unwrap(), symbol["detail"].as_str().unwrap())
+                    .trim()
+                    .to_owned(),
+            );
+            names(&symbol["children"], out);
+        }
+    }
+    let shown = |options: Value| {
+        let mut editor = Editor::with(options, json!({}));
+        editor.open("main.tex", text);
+        let mut out = Vec::new();
+        names(&editor.about("documentSymbol", "main.tex", json!({})), &mut out);
+        out.join(" | ")
+    };
+    let usual = shown(Value::Null);
+    assert!(usual.contains("A | figure: Plot | Theorem: Main") && !usual.contains("one"), "{usual}");
+    let less = shown(json!({"outline": {"floats": false, "theorems": false, "items": true}}));
+    assert!(!less.contains("Plot") && !less.contains("Main") && less.contains("one"), "{less}");
+    let named = shown(json!({"outline": {"environments": true, "environmentNames": {"sidebar": "Side note"}}}));
+    assert!(named.contains("Side note"), "{named}");
+}
+
+#[test]
+fn blocks_fold_and_grow_and_change_their_names_together() {
+    let mut editor = Editor::new();
+    let text = "\\section{A}\n\\begin{center}\n  \\textbf{bo¦ld one}\n\\end{center}\n\\section{B}\n% a\n% b\ntext\n";
+    let (plain, position) = cursor(text);
+    editor.open("main.tex", &plain);
+    let found = editor.about("selectionRange", "main.tex", json!({"positions": [position]}));
+    let starts: Vec<usize> = std::iter::once(0).chain(plain.match_indices('\n').map(|(at, _)| at + 1)).collect();
+    let mut parts = Vec::new();
+    let mut next = &found[0];
+    while next["range"].is_object() {
+        let place = |end: &str| {
+            starts[next["range"][end]["line"].as_u64().unwrap() as usize]
+                + next["range"][end]["character"].as_u64().unwrap() as usize
+        };
+        parts.push(&plain[place("start")..place("end")]);
+        next = &next["parent"];
+    }
+    assert_eq!(parts[..3], ["bold", "bold one", "{bold one}"]);
+    assert!(parts.contains(&"\\begin{center}\n  \\textbf{bold one}\n\\end{center}"), "{parts:?}");
+    assert_eq!(*parts.last().unwrap(), plain);
+    assert!(parts.windows(2).all(|two| two[1].contains(two[0]) && two[1].len() > two[0].len()), "{parts:?}");
+
+    let folds = editor.about("foldingRange", "main.tex", json!({}));
+    let folds: Vec<(u64, u64)> = folds
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|fold| (fold["startLine"].as_u64().unwrap(), fold["endLine"].as_u64().unwrap()))
+        .collect();
+    for wanted in [(0, 3), (5, 6)] {
+        assert!(folds.contains(&wanted), "{folds:?}");
+    }
+    let twins = editor.here("linkedEditingRange", "main.tex", &text.replace('¦', "").replacen("center", "cen¦ter", 1));
+    let lines: Vec<&Value> = twins["ranges"].as_array().unwrap().iter().map(|range| &range["start"]["line"]).collect();
+    assert_eq!(lines, [1, 3]);
+}
+
+#[test]
+fn colors_can_be_picked() {
+    let mut editor = Editor::new();
+    let text = "\\definecolor{a}{HTML}{FF0000}\n\\definecolor{b}{gray}{0.5}\n\\definecolor{c}{rgb}{0,1,0}\n";
+    editor.open("main.tex", text);
+    let found = editor.about("documentColor", "main.tex", json!({}));
+    assert_eq!(found[0]["color"], json!({"red": 1, "green": 0, "blue": 0, "alpha": 1}));
+    assert_eq!(found.as_array().unwrap().len(), 3);
+    let mut pick = |index: usize| {
+        let color = json!({"red": 0.2, "green": 0.4, "blue": 1, "alpha": 1});
+        let made =
+            editor.about("colorPresentation", "main.tex", json!({"color": color, "range": found[index]["range"]}));
+        let mut edits = vec![made[0]["textEdit"].clone()];
+        edits.extend(made[0]["additionalTextEdits"].as_array().into_iter().flatten().cloned());
+        apply(text, &edits.into()).lines().nth(index).unwrap().to_owned()
+    };
+    assert_eq!(pick(0), "\\definecolor{a}{HTML}{3366FF}");
+    assert_eq!(pick(1), "\\definecolor{b}{rgb}{0.2,0.4,1}");
+    assert_eq!(pick(2), "\\definecolor{c}{rgb}{0.2,0.4,1}");
+}
+
+#[test]
+fn loads_follow_files_that_move() {
+    let mut editor = Editor::new();
+    let main = "\\input{parts/a}\\includegraphics{img/plot}\\bibliography{refs}\n";
+    editor.open("main.tex", main);
+    editor.open("parts/a.tex", "\\input{parts/b}\n");
+    editor.open("parts/b.tex", "");
+    editor.open("refs.bib", "");
+    editor.ask("tex-ls/registerFile", json!({"uri": uri("img/plot.png")}));
+    let mut moved = |from: &str, to: &str| {
+        let edit =
+            editor.ask("workspace/willRenameFiles", json!({"files": [{"oldUri": uri(from), "newUri": uri(to)}]}));
+        edit["changes"].get(uri("main.tex")).map(|edits| apply(main, edits))
+    };
+    assert_eq!(moved("parts", "chapters").unwrap(), main.replace("parts/a", "chapters/a"));
+    assert_eq!(moved("refs.bib", "bib/all.bib").unwrap(), main.replace("refs", "bib/all"));
+    assert_eq!(moved("img/plot.png", "img/graph.png").unwrap(), main.replace("plot", "graph"));
+    assert_eq!(moved("other.tex", "else.tex"), None);
+}
+
+#[test]
+fn a_page_says_which_files_there_are() {
+    let mut editor = Editor::new();
+    editor.open("main.tex", "\\documentclass{article}\\begin{document}\\input{part}\\ref{x}\\end{document}\n");
+    assert_eq!(editor.codes("main.tex"), ["missing-file"]);
+    let locate = |editor: &mut Editor, state: Value| {
+        let token =
+            editor.ask("tex-ls/beginExternalRefresh", json!({"uri": "file:///project/", "kind": "files"}))["token"]
+                .clone();
+        assert!(token.is_u64());
+        let locations = json!([["/project/part.tex", {"kind": state, "directory": {"state": "unknown"}}]]);
+        editor.ask(
+            "tex-ls/applyExternalInputs",
+            json!({"token": token, "inputs": {"kind": "files", "locations": locations}}),
+        );
+    };
+    // It exists, and what it defines is not known: silence.
+    locate(&mut editor, json!({"state": "present", "value": "file"}));
+    assert_eq!(editor.codes("main.tex"), [""; 0]);
+    let give = |editor: &mut Editor, text: &str| {
+        editor.ask(
+            "tex-ls/applyExternalInputs",
+            json!({"token": 1, "inputs": {"kind": "files", "backing": [["/project/part.tex", text]]}}),
+        )
+    };
+    give(&mut editor, "\\label{y}\n");
+    assert_eq!(editor.codes("main.tex"), ["undefined-ref"]);
+    editor.open("part.tex", "\\label{x}\n");
+    give(&mut editor, "");
+    assert_eq!(editor.codes("main.tex"), [""; 0], "the open text counts");
+    editor.ask("textDocument/didClose", json!({"textDocument": {"uri": uri("part.tex")}}));
+    locate(&mut editor, json!({"state": "absent"}));
+    assert_eq!(editor.codes("main.tex"), ["missing-file"]);
+}
+
+#[test]
+fn formatting_follows_the_editor_and_its_settings() {
+    let mut editor = Editor::new();
+    let text = "\\begin{center}\none two three\nfour\n\\end{center}\n";
+    editor.open("main.tex", text);
+    let formatted = |editor: &mut Editor, tab: u32| {
+        apply(text, &editor.about("formatting", "main.tex", json!({"options": {"tabSize": tab, "insertSpaces": true}})))
+    };
+    assert_eq!(formatted(&mut editor, 4), "\\begin{center}\n    one two three\n    four\n\\end{center}\n");
+    let set = |editor: &mut Editor, table: Value| {
+        editor.ask("tex-ls/updateSettings", json!({"settings": {"format": table}}))["applied"] == true
+    };
+    assert!(set(&mut editor, json!({"wrap": "reflow", "line-width": 12, "indent-width": 1})));
+    assert_eq!(
+        formatted(&mut editor, 2),
+        "\\begin{center}\n  one two\n  three four\n\\end{center}\n",
+        "the editor's own indentation goes first"
+    );
+    assert!(!set(&mut editor, json!({"wrap": "diagonal"})));
+    assert!(set(&mut editor, json!({})));
+    assert_eq!(formatted(&mut editor, 2), "\\begin{center}\n  one two three\n  four\n\\end{center}\n");
+    editor.open("broken.tex", "\\begin{center}\n");
+    let error = editor.try_ask(
+        "textDocument/formatting",
+        json!({"textDocument": {"uri": uri("broken.tex")}, "options": {"tabSize": 2}}),
+    );
+    assert_eq!(error.unwrap_err(), "line 1 has a brace or an environment without its other half");
+}
+
+#[test]
+fn a_document_without_a_file_works_like_any_other() {
+    let mut editor = Editor::new();
+    let name = json!({"uri": "untitled:Untitled-1", "languageId": "latex", "version": 1, "text": "\\documentclass{article}\n\\label{a}\\ref{b}\n"});
+    editor.ask("textDocument/didOpen", json!({"textDocument": name}));
+    let found = editor.ask("textDocument/diagnostic", json!({"textDocument": {"uri": "untitled:Untitled-1"}}));
+    assert_eq!(found["items"][0]["code"], "undefined-ref");
+    let edit = editor.ask("textDocument/rename", json!({"textDocument": {"uri": "untitled:Untitled-1"}, "position": {"line": 1, "character": 8}, "newName": "c"}));
+    assert!(edit["changes"]["untitled:Untitled-1"].is_array(), "{edit}");
+    editor.ask("textDocument/didClose", json!({"textDocument": {"uri": "untitled:Untitled-1"}}));
+    assert_eq!(editor.ask("workspace/symbol", json!({"query": "a"})), json!([]));
+}
+
+#[test]
+fn a_search_for_nothing_finds_everything() {
+    let mut editor = Editor::new();
+    editor.open("main.tex", &(0..400).map(|index| format!("\\section{{S{index}}}\n")).collect::<String>());
+    editor.open("refs.bib", &(0..400).map(|index| format!("@misc{{k{index}, title = {{T}}}}\n")).collect::<String>());
+    let found = editor.ask("workspace/symbol", json!({"query": ""}));
+    let entries = found
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|symbol| symbol["kind"] == 19 && symbol["location"]["uri"].as_str().unwrap().ends_with("refs.bib"));
+    assert_eq!(entries.count(), 400);
+}
+
+#[test]
+fn sections_with_one_title_are_numbered_by_their_order() {
+    let mut editor = Editor::new();
+    let text = "\\documentclass{book}\\begin{document}\n\\chapter{A}\n\\section{More}\n\\subsection{More}\n\\section{More}\n\\chapter{B}\n\\section{More}\n\\chapter{C}\n\\section{More}\n\\section{More}\n\\end{document}\n";
+    editor.open("main.tex", text);
+    let mut build = Build::default();
+    // The last section was not there yet when TeX ran.
+    let seen = [
+        ("1", "A"),
+        ("1.1", "More"),
+        ("1.1.1", "More"),
+        ("1.2", "More"),
+        ("2", "B"),
+        ("2.1", "More"),
+        ("3", "C"),
+        ("3.1", "More"),
+    ];
+    let aux = seen.map(|(number, title)| {
+        format!("\\@writefile{{toc}}{{\\contentsline {{x}}{{\\numberline {{{number}}}{title}}}{{1}}{{x}}\\protected@file@percent }}\n")
+    });
+    labels(&aux.concat(), &mut build);
+    editor.0.session.project.built(Path::new("/project/main.tex"), Some(build));
+    fn names(symbols: &Value, out: &mut Vec<String>) {
+        for symbol in symbols.as_array().into_iter().flatten() {
+            out.push(symbol["name"].as_str().unwrap().to_owned());
+            names(&symbol["children"], out);
+        }
+    }
+    let mut shown = Vec::new();
+    names(&editor.about("documentSymbol", "main.tex", json!({})), &mut shown);
+    assert_eq!(shown, ["1 A", "1.1 More", "1.1.1 More", "1.2 More", "2 B", "2.1 More", "3 C", "More", "More"]);
+}
+
+#[test]
+fn a_build_gives_numbers_and_messages() {
+    let options = json!({"inlayHints": {"pages": true}});
+    let mut editor = Editor::with(options, json!({"textDocument": {"diagnostic": {"markupMessageSupport": true}}}));
+    // What tex-ls says itself is not shown twice, so it must not be sure here.
+    let text = "\\documentclass{article}\\usepackage{gone}\\begin{document}\n\\section{One}\\label{s}\nSee~\\ref{s}. \\pageref{s} \\foo\n\\end{document}\n";
+    editor.open("main.tex", text);
+    let mut build = Build::default();
+    labels("\\relax\n\\newlabel{s}{{1.2}{7}{One}{section.1}{}}\n", &mut build);
+    let log = "This is pdfTeX\n(./main.tex\n! Undefined control sequence.\nl.3 See~\\ref{s}. \\pageref{s} \\foo\n                      \nThe control sequence\n\n)\n";
+    build.messages = messages(log, Path::new("/project"));
+    editor.0.session.project.built(Path::new("/project/main.tex"), Some(build));
+
+    let range = json!({"start": {"line": 0, "character": 0}, "end": {"line": 9, "character": 0}});
+    let hints = editor.about("inlayHint", "main.tex", json!({"range": range}));
+    let shown: Vec<(u64, &str)> = hints
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|hint| (hint["position"]["line"].as_u64().unwrap(), hint["label"].as_str().unwrap()))
+        .collect();
+    assert_eq!(shown, [(1, "1.2"), (2, "1.2"), (2, "7")]);
+    let hover = editor.about("hover", "main.tex", json!({"position": {"line": 2, "character": 10}}));
+    assert!(hover["contents"]["value"].as_str().unwrap().contains("Number 1.2 on page 7 in the last build"), "{hover}");
+
+    let found = editor.about("diagnostic", "main.tex", json!({}));
+    let from_tex =
+        found["items"].as_array().unwrap().iter().find(|item| item["source"] == "tex").expect("a message of TeX");
+    assert_eq!(from_tex["range"]["start"]["line"], 2);
+    assert!(from_tex["message"].as_str().unwrap().contains("Undefined control sequence"));
+}
+
+#[test]
+fn text_is_painted_by_what_it_is() {
+    let kinds = json!({"textDocument": {"semanticTokens": {"tokenTypes": ["texText", "texLiteral", "texPath", "texMath"], "tokenModifiers": ["texBold", "texItalic"]}}});
+    let mut editor = Editor::with(Value::Null, kinds);
+    let text = "\\begin{customenv}\n\\newcommand{\\custom}{} \\custom \\tem \\item\n$\\alpha+\\unknown$ \\% % \\hidden\n\\verb|\\inline|\n\\usetheme{metropolis}\n\\usetikzlibrary{calc}\n\\bibliographystyle{plain}\n\\end{customenv}";
+    for path in ["beamerthememetropolis.sty", "tikzlibrarycalc.code.tex", "plain.bst"] {
+        editor.ask("tex-ls/registerFile", json!({"uri": uri(path)}));
+    }
+    editor.open("main.tex", text);
+    let legend = editor.0.session.client.legend.types.clone();
+    let data = editor.about("semanticTokens/full", "main.tex", json!({}));
+    let numbers: Vec<usize> =
+        data["data"].as_array().unwrap().iter().map(|number| number.as_u64().unwrap() as usize).collect();
+    let lines: Vec<&str> = text.split('\n').collect();
+    let (mut line, mut column) = (0, 0);
+    let mut of = |kind: &str| {
+        (line, column) = (0, 0);
+        let mut out = Vec::new();
+        for piece in numbers.chunks(5) {
+            column = if piece[0] > 0 { piece[1] } else { column + piece[1] };
+            line += piece[0];
+            if legend[piece[3]] == kind {
+                out.push(&lines[line][column..column + piece[2]]);
+            }
+        }
+        out
+    };
+    assert_eq!(
+        of("macro"),
+        [
+            "\\begin",
+            "\\newcommand",
+            "\\custom",
+            "\\custom",
+            "\\tem",
+            "\\item",
+            "\\alpha",
+            "\\unknown",
+            "\\%",
+            "\\verb",
+            "\\usetheme",
+            "\\usetikzlibrary",
+            "\\bibliographystyle",
+            "\\end"
+        ]
+    );
+    assert_eq!(of("texLiteral"), ["\\inline"]);
+    assert_eq!(of("namespace"), ["metropolis", "calc", "plain"]);
+    for (line, column, target) in
+        [(4, 12, "beamerthememetropolis.sty"), (5, 18, "tikzlibrarycalc.code.tex"), (6, 22, "plain.bst")]
+    {
+        let found = editor.about("definition", "main.tex", json!({"position": {"line": line, "character": column}}));
+        assert_eq!(found[0]["uri"], uri(target).as_str());
+    }
+}
+
+#[test]
+fn one_end_of_a_block_leads_to_the_other() {
+    let mut editor = Editor::new();
+    let text = "\\begin{center}\n  \\begin{tabular}{l}a\\end{tabular}\n\\end{center}\n\\[ x \\]\n";
+    editor.open("main.tex", text);
+    let mut leads = |line: u32, column: u32| {
+        let place = json!({"position": {"line": line, "character": column}});
+        let found = editor.about("definition", "main.tex", place.clone());
+        let hover = editor.about("hover", "main.tex", place);
+        let start = &found[0]["range"]["start"];
+        (
+            start["line"].as_u64(),
+            start["character"].as_u64(),
+            hover["contents"]["value"].as_str().unwrap_or_default().to_owned(),
+        )
+    };
+    let (line, column, hover) = leads(0, 2);
+    assert_eq!((line, column), (Some(2), Some(5)));
+    assert!(hover.contains("ends in line 3"), "{hover}");
+    let (line, column, hover) = leads(2, 7);
+    assert_eq!((line, column), (Some(0), Some(7)));
+    assert!(hover.contains("begins in line 1") && hover.contains("\\begin{center}"), "{hover}");
+}
+
+#[test]
+fn a_fix_for_all_changes_only_what_is_certain() {
+    let mut editor = Editor::new();
+    let text = "😀  one...  $$x$$ {\\bf bold}\n";
+    editor.open("main.tex", text);
+    let place = json!({"line": 0, "character": 0});
+    let found = editor.about("codeAction", "main.tex", json!({"range": {"start": place, "end": place}, "context": {"diagnostics": [], "only": ["source.fixAll.tex-ls"]}}));
+    assert_eq!(apply(text, &found[0]["edit"]["changes"][uri("main.tex")]), "😀  one\\dots{}  \\[x\\] {\\bf bold}\n");
+}
+
+#[test]
+fn listings_have_the_colors_of_their_language() {
+    let all = json!({"textDocument": {"semanticTokens": {"tokenTypes": ["keyword", "string", "comment", "number", "macro"]}}});
+    let colors = |capabilities: &Value, text: &str| {
+        let mut editor = Editor::with(Value::Null, capabilities.clone());
+        editor.open("main.tex", text);
+        let answer = editor.about("semanticTokens/full", "main.tex", json!({}));
+        let legend = editor.0.session.client.legend.types.clone();
+        let (mut line, mut column, mut out) = (0, 0, Vec::new());
+        for piece in answer["data"].as_array().unwrap().chunks(5) {
+            let [down, right, length, kind] = [0, 1, 2, 3].map(|index| piece[index].as_u64().unwrap() as usize);
+            (line, column) = (line + down, if down > 0 { right } else { column + right });
+            let shown = text.lines().nth(line).unwrap().chars().skip(column).take(length).collect::<String>();
+            out.push((legend[kind], shown));
+        }
+        out.retain(|(kind, _)| matches!(*kind, "keyword" | "string" | "comment" | "number"));
+        out.into_iter().map(|(kind, text)| format!("{kind}: {text}")).collect::<Vec<_>>()
+    };
+    let python = "\\begin{lstlisting}[language=Python]\nif don't == f'a\\'b': # é\n  \"\"\"x\n  y\"\"\" 0x1f\n\\end{lstlisting}\n";
+    let wanted =
+        ["keyword: if", "string: 'a\\'b'", "comment: # é", "string: \"\"\"x", "string:   y\"\"\"", "number: 0x1f"];
+    assert_eq!(colors(&all, python), wanted);
+    let sql = "\\begin{minted}[linenos]{sql}\nselect 'it' -- all\n\\end{minted}\n";
+    assert_eq!(colors(&all, sql), ["keyword: select", "string: 'it'", "comment: -- all"]);
+    let c =
+        "\\lstset{basicstyle=\\small, language=[ISO]C++}\n\\begin{lstlisting}\nint x; /* a\nb */\n\\end{lstlisting}\n";
+    assert_eq!(colors(&all, c), ["keyword: int", "comment: /* a", "comment: b */"]);
+    let mut own = all;
+    own["experimental"] = json!({"texEmbeddedHighlighting": true});
+    assert_eq!(colors(&own, c), [""; 0]);
+    assert_eq!(colors(&own, python), wanted);
+}
+
+#[test]
+fn a_page_can_send_files_that_are_not_for_tex() {
+    let mut editor = Editor::new();
+    let file = json!({"uri": uri("tex-ls.toml"), "version": 1});
+    editor.open("tex-ls.toml", "[lint]\n");
+    let changes = json!([{"text": "[format]\n"}]);
+    editor.ask("textDocument/didChange", json!({"textDocument": file, "contentChanges": changes}));
+    assert_eq!(editor.codes("tex-ls.toml"), [""; 0]);
+    assert_eq!(editor.about("formatting", "tex-ls.toml", json!({"options": {}})), Value::Null);
+    editor.ask("textDocument/didClose", json!({"textDocument": file}));
+    let unknown = json!({"textDocument": {"uri": uri("a.tex"), "version": 1}, "contentChanges": []});
+    assert!(editor.try_ask("textDocument/didChange", unknown).is_err());
+}
+
+#[test]
+fn a_page_can_tell_what_tex_has_written() {
+    let mut editor = Editor::new();
+    editor.open(
+        "main.tex",
+        "\\documentclass{article}\n\\begin{document}\n\\section{A}\\label{a}\n\\ref{a}\\input{part}\n\\end{document}\n",
+    );
+    assert_eq!(
+        editor.ask("tex-ls/discoveryNeeds", json!({"uri": uri("main.tex")}))["files"],
+        json!([uri("part"), uri("part.tex")])
+    );
+    let artifact = |state: Value| json!({"inputs": {"kind": "compiler", "artifacts": [["/project/main.aux", state]]}});
+    let present = json!({"state": "present", "value": {"text": "\\newlabel{a}{{7}{3}}\n"}});
+    editor.ask("tex-ls/applyExternalInputs", artifact(present));
+    let hover = |editor: &mut Editor| {
+        editor.about("hover", "main.tex", json!({"position": {"line": 3, "character": 6}})).to_string()
+    };
+    assert!(hover(&mut editor).contains("Number 7 on page 3"));
+    editor.ask("tex-ls/applyExternalInputs", artifact(json!({"state": "absent"})));
+    assert!(!hover(&mut editor).contains("Number 7"));
+}
+
+#[test]
+fn a_page_sends_the_settings_of_a_project() {
+    let mut editor = Editor::new();
+    editor.open(
+        "main.tex",
+        "\\documentclass{article}\\newcommand{\\fig}[1]{}\\begin{document}\n\\section{One}\\fig{x}wait... $$a$$\n\\end{document}\n",
+    );
+    assert_eq!(editor.codes("main.tex"), ["ellipsis", "dollar-display-math"]);
+    let mut set = |settings: Value| editor.ask("tex-ls/updateSettings", json!({ "settings": settings }));
+    let wrong = set(json!({"lint": {"ignore": ["elipsis"]}, "outline": {"sections": false}}));
+    assert_eq!(wrong, json!({"applied": false, "mistakes": ["there is no rule `elipsis`"]}));
+    let right = json!({
+        "lint": {"ignore": ["ellipsis"]}, "commands": {"fig": {"like": "ref"}}, "outline": {"sections": false, "macros": false},
+        "format": {"wrap": "sentence"},
+    });
+    assert_eq!(set(right)["applied"], true);
+    assert_eq!(editor.codes("main.tex"), ["undefined-ref", "dollar-display-math"]);
+    assert_eq!(editor.about("documentSymbol", "main.tex", json!({})), json!([]));
+    editor.ask("tex-ls/updateSettings", json!({"settings": {}}));
+    assert_eq!(editor.codes("main.tex"), ["ellipsis", "dollar-display-math"], "what is absent has its default");
+    editor.ask("tex-ls/updateSettings", json!({"settings": {"lint": {"extend-select": ["unreferenced-label"]}}}));
+    editor.open(
+        "main.tex",
+        "\\documentclass{article}\\begin{document}\n\\section{One}\\label{a}wait...\n\\end{document}\n",
+    );
+    assert_eq!(editor.codes("main.tex"), ["unreferenced-label", "ellipsis"]);
+}

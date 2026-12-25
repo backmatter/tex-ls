@@ -46,7 +46,8 @@ async function main() {
       version: process.env.VSCODE_TEST_VERSION || 'stable',
       extensionTestsEnv: { TEX_LS_TEST_WORKSPACE: temp },
       launchArgs: [workspace, '--user-data-dir', userData, '--extensions-dir', path.join(temp, 'extensions'),
-        ...(process.platform === 'linux' ? ['--ozone-platform=x11'] : []),
+        // Without a display it runs without a window.
+        ...(process.platform === 'linux' ? [`--ozone-platform=${process.env.DISPLAY ? 'x11' : 'headless'}`] : []),
         // Keep the test window responsive when a CI desktop takes focus.
         '--disable-background-timer-throttling', '--disable-renderer-backgrounding',
         '--disable-backgrounding-occluded-windows',

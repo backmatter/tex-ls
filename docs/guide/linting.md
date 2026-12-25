@@ -1,163 +1,102 @@
-# Linting
-
-`tex-ls lint` reports diagnostics with source snippets. It exits non-zero when
-any diagnostic is found.
+# Finding mistakes
 
 ```sh
-tex-ls lint paper.tex
-cat paper.tex | tex-ls lint   # stdin
+tex-ls check              # the project in this folder
+tex-ls check chapters     # only what is in these files or folders
+tex-ls check --all        # also remarks and hints about style
+tex-ls check - < part.tex # standard input; --stdin-filepath says which file it is
 ```
 
-## Parse diagnostics
+`check` always reads the whole project, because a label or a command can be
+defined in any file. An error or a warning means that something is wrong, and
+`check` ends with status 1. Remarks (`information`) and hints are about better
+ways and taste. An editor shows them in open files, and `check` with `--all`.
 
-The linter reports parser recovery errors with rule ID `parse`. Parsing continues
-after malformed input, so a file can have several independent findings. Rule
-selection and suppression comments cannot hide parse diagnostics.
+`tex-ls explain` lists all rules, and `tex-ls explain RULE` is about one. The
+reference shows each with an example: [LaTeX](../reference/linter-rules.md),
+[bibliographies](../reference/bib-linter-rules.md).
 
-## Rules
+## When it stays quiet
 
-Rules have stable IDs used in diagnostics, configuration, and suppression comments.
-See the [LaTeX](../reference/linter-rules.md) and
-[BibTeX](../reference/bib-linter-rules.md) catalogues, or print a rule's explanation:
+A wrong report costs more trust than a missing one, so tex-ls only reports what it
+can be sure of.
 
-```sh
-tex-ls lint --explain deprecated-command
-```
+- `undefined-ref` and `undefined-citation` need a complete document. If a file is
+  missing, that is reported instead, and the names are not.
+- A name that is built while TeX runs cannot be judged. Commands of your own that
+  put a fixed text in front of a label are understood:
+  `\newcommand{\figref}[1]{Figure~\ref{fig:#1}}`. For others there is
+  [`[commands]`](../reference/configuration.md#commands).
+- `unknown-command` looks at everything that the class and the packages load. If
+  one of them cannot be read, it reports nothing. Without a TeX installation, that
+  is so if the names of a package are not in the list that tex-ls brings along.
+- `unknown-package` and `missing-file` know the files of the project, those of the
+  TeX installation, and the names of everything in TeX Live.
+- Braces and environments are not counted in packages, or where the branches of a
+  condition nest differently.
 
-Most rules are on by default. The catalogues identify opt-in rules. Select them
-through the `[lint]` table in
-`tex-ls.toml` or the matching `--select`/`--ignore` CLI flags; see the
-[Configuration reference](../reference/configuration.md#lint).
+## Repairs
 
-Suppress a rule at one site with a comment directive:
+`tex-ls check --fix` makes the repairs that are certain: they leave the printed
+document as it is, or make it what was certainly meant. `--unsafe-fixes` adds
+those that change what is printed, such as a space that no longer allows a line
+to end. In an editor, each is a quick fix, and *Fix all* makes the certain ones.
+
+## Comments
+
+A comment turns a rule off for a part of the file:
 
 ```tex
-% tex-ls skip deprecated-command: legacy code
-{\bf here}
+% tex-ls skip deprecated-command: this is how the template does it
+{\bf Title}
 ```
 
-The `unknown-command` rule is enabled by default. It checks document commands
-against core metadata, metadata for the loaded class and packages, and scanned
-definitions. A package provides the commands of every package it loads, including
-those an option brings in, so `\boldsymbol` is known with `amsmath` and
-`\rowcolor` with `\usepackage[table]{xcolor}`.
-Completion suggestions from an unloaded package do not make its commands available.
-A misspelling such
-as `\tem` gets a warning and, where available, a spelling suggestion.
+| For | Comment |
+| --- | --- |
+| what follows, or the line it is behind | `% tex-ls skip RULE` |
+| a part of the file | `% tex-ls off RULE` … `% tex-ls on RULE` |
+| the whole file | `% tex-ls skip-file RULE` |
 
-The rule only judges a document it knows in full: one root with a
-`\documentclass`, every included file available, and bundled metadata or project
-sources for the class and each loaded package. A fragment linted on its own, a file
-shared by several roots, or a document that loads a package tex-ls has no
-vocabulary for gets no `unknown-command` findings at all, because a name missing
-from an incomplete picture proves nothing.
+Without a rule, they are for all of them and for the
+[formatter](formatting.md#turning-it-off). `% tex-ls-lint` is only for rules, and
+`% tex-ls-format` only for the formatter. Behind a colon there is room for a
+reason. In a bibliography, use `@comment{tex-ls skip RULE}`.
 
-It does not execute TeX, so package-generated commands may need an exception:
+`inert-suppression` reports a comment that does nothing. What `parse` reports is
+always shown, because everything behind an open brace is in doubt.
 
-```tex
-% tex-ls skip unknown-command: generated by our package
-\generatedheading{Results}
-```
+To choose rules for a project, see
+[the configuration](../reference/configuration.md#lint). `--select RULE,..` and
+`--ignore RULE,..` do so for one run.
 
-The editor offers quick fixes to ignore `unknown-command` for the current construct
-or the whole file. These insert suppression comments and are never included in Fix
-All or marked as preferred corrections.
+## For programs
 
-`unknown-package` and `missing-file` report a `\usepackage`, `\documentclass`,
-`\input`, `\include`, or `\subfile` that names something that does not exist. Both
-need to know which files the project contains. The editor reports them once it has
-supplied a complete listing of the directories TeX would search. The CLI reads the
-file system for files it lints from disk, not for standard input: a target is missing
-when its directory can be read and does not hold it, and neither the bundled TeX Live
-names nor TeX's own search finds it. That search covers `TEXINPUTS` and, through
-`kpsewhich`, the installed TeX trees, so a package or input found there is never
-reported.
+`--output` chooses the form, and `--json` is short for one of them.
 
-`undefined-ref` and `unreferenced-label` read project macros that pass an argument
-on to `\label` or a `\ref` command behind a literal prefix, such as
-`\newcommand{\figlabel}[1]{\label{fig:#1}}` or `\def\figref#1{Figure~\ref{fig:#1}}`.
-Each `\figlabel{plot}` defines `fig:plot` and each `\figref{plot}` references it.
-A macro whose keys cannot be read this way (a text after the parameter, several
-computed keys, delimited parameters, conflicting definitions) leaves the document
-unchecked. Labels imported with xr's `\externaldocument[prefix]{file}` are looked
-up in that document when the project contains it; keys under an import whose
-document is not part of the project are not judged. `\hyperref[key]{text}` counts as
-a reference to `key`. Text after `\end{document}` is never read by TeX, so labels and
-references written there count for nothing.
-
-The editor also checks definitions in acquired TeX sources that the document loads.
-Displayed listings, graphics, and BibTeX style files do not supply commands.
-The CLI checks the source files supplied to the lint invocation. Both follow
-package declarations and the bundled metadata's unconditional package dependencies.
-Option-dependent metadata imports are not inferred; acquired source definitions
-can make additional names available.
-When piping a package or class source into the CLI, set `--stdin-filepath` to its
-filename so document-only rules stay disabled. Reports still name it `<stdin>`.
-
-Choose the suppression scope:
-
-  | Scope              | Directive                                                |
-  | ------------------ | -------------------------------------------------------- |
-  | The next construct | `% tex-ls skip <rule>: <reason>`                   |
-  | A region           | `% tex-ls off <rule>` … `% tex-ls on <rule>` |
-  | The whole file     | `% tex-ls skip-file <rule>: <reason>`              |
-
-Omit `<rule>` to suppress all rules over that span. An unmatched `off` runs to the
-end of the file. The optional `: reason` documents your choice.
-
-With a rule name, `tex-ls` suppresses only that lint rule and keeps formatting enabled.
-The explicit `tex-ls-lint` spelling remains supported. Without a rule name,
-`tex-ls` directives also disable formatting:
-`% tex-ls skip`, `% tex-ls off` / `% tex-ls on`, and `% tex-ls skip-file`.
-For layout only, use the `% tex-ls-format` spellings described in
-[Formatting](formatting.md#turning-the-formatter-off).
-
-In `.bib` files, put directives in `@comment` entries:
-
-```bib
-@comment{tex-ls skip missing-required-field: publisher long gone}
-@book{oldbook, title = {An Orphaned Book}}
-```
-
-The `inert-suppression` rule reports directives that cannot act, such as a
-dangling `skip`, an unmatched `on`, an unclosed `off`, a directive written as
-typeset prose on a `.dtx` documentation line, or a format-only directive in a
-`.bib` file.
-
-`tex-ls lint --fix` applies safe fixes. Add `--unsafe-fixes` to permit changes to
-typeset output, such as ties that prevent line breaks or commands that adjust
-sentence spacing.
-
-## Machine-readable output
-
-`tex-ls lint --output json` writes a JSON array to stdout. The `pretty` and
-`concise` modes write to stderr. A clean run emits `[]`; findings use exit code 1.
-JSON path fields require UTF-8. If a report contains an unrepresentable path,
-the CLI reports a serialization error on stderr, writes no JSON and exits with
-code 2.
+| Form | What it is |
+| --- | --- |
+| `full` | with the line of the source, as in a terminal |
+| `concise` | `path:line:column: severity: message [rule]`, as everywhere else |
+| `json` | one list with everything, including repairs |
+| `github` | annotations for the lines of a pull request |
 
 ```json
 [
   {
-    "rule": "ellipsis",
-    "severity": "warning",
     "path": "paper.tex",
-    "start": 5,
-    "end": 8,
-    "message": "literal `...` ellipsis; use `\\dots`",
+    "line": 4, "column": 5, "endLine": 4, "endColumn": 8,
+    "severity": "information",
+    "code": "ellipsis",
+    "message": "`...` has the wrong spacing; use `\\dots`",
     "fix": {
-      "edits": [{ "content": "\\dots", "start": 5, "end": 8 }],
-      "applicability": "safe",
-      "description": "Replace `...` with `\\dots`"
-    },
-    "related": []
+      "title": "Replace with \\dots{}",
+      "safe": true,
+      "edits": [{ "path": "paper.tex", "line": 4, "column": 5, "endLine": 4, "endColumn": 8, "newText": "\\dots{}" }]
+    }
   }
 ]
 ```
 
-Ranges are 0-indexed byte offsets into the named file (no line/column
-resolution). `severity` is one of `error`, `warning`, `info`, or `hint`;
-`applicability` is `safe` or `unsafe` (the `--fix`/`--unsafe-fixes` split). The
-`fix` key is omitted when a finding has no auto-fix. An edit carries a `path`
-key only when it targets a *different* file than the diagnostic (a cross-file
-fix); `related` lists secondary "see also" locations.
+Lines and columns count from one, and columns are bytes. `fix` is absent if there
+is no repair. `related` is another place that the message is about. The status is
+0 if nothing is shown, 1 if something is, and 2 if the command was wrong.
