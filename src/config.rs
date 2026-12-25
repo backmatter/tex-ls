@@ -140,6 +140,8 @@ pub struct Config {
     pub exclude: Vec<String>,
     pub format: Format,
     pub select: Option<Vec<&'static str>>,
+    /// Rules that run on top of those.
+    pub extend_select: Vec<&'static str>,
     pub ignore: Vec<&'static str>,
     pub external: External,
     pub build: Build,
@@ -157,7 +159,7 @@ impl Config {
             Some(select) => select.contains(&rule.id),
             None => rule.on,
         };
-        chosen && !self.ignore.contains(&rule.id)
+        (chosen || self.extend_select.contains(&rule.id)) && !self.ignore.contains(&rule.id)
     }
 
     pub fn parse(text: &str, folder: PathBuf) -> Self {
@@ -340,6 +342,7 @@ impl Reader {
         for (key, value) in self.table(value) {
             match key.get_ref().as_ref() {
                 "select" => out.select = Some(self.rules(value)),
+                "extend-select" => out.extend_select = self.rules(value),
                 "ignore" => out.ignore = self.rules(value),
                 "external" => {
                     for (key, value) in self.table(value) {
@@ -474,6 +477,7 @@ pub const EXAMPLE: &str = r#"# Settings of tex-ls. Everything here is optional a
 
 [lint]
 # select = []              # Only these rules, also ones that are off.
+# extend-select = []       # These rules as well.
 # ignore = []              # Rules that do not run.
 
 [build]

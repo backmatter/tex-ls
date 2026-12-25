@@ -142,14 +142,15 @@ impl Summary {
                     let part = out.keep(name);
                     out.options.push(part);
                 }
+            } else if let Some(names) = line.strip_prefix('?') {
+                out.words.extend(names.split(',').map(|name| hash(name.as_bytes()) as u32));
             } else {
                 let environment = line.starts_with('@');
                 let (name, signature) =
                     line.trim_start_matches('@').split_once(' ').unwrap_or((line.trim_start_matches('@'), ""));
                 let signature = signature.replace("[]", "[arg]").replace("{}", "{arg}");
-                if !environment {
-                    out.words.push(hash(name.as_bytes()) as u32);
-                }
+                // `\begin{x}` is `\x`, which works as well.
+                out.words.push(hash(name.as_bytes()) as u32);
                 let item = Definition { name: out.keep(name), signature: out.keep(&signature), line: 0, environment };
                 out.definitions.push(item);
             }
@@ -160,6 +161,11 @@ impl Summary {
     /// Names of files that this one can load.
     pub fn loads(&self) -> &[String] {
         &self.loads
+    }
+
+    /// Names of files that it may load, too.
+    pub fn beside(&self) -> &[String] {
+        &self.beside
     }
 
     pub fn of(path: &Path, text: &str) -> Self {

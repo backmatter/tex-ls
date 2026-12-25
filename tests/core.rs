@@ -241,12 +241,12 @@ fn names_of_other_documents_are_found_behind_their_prefix() {
         (
             "/p/a.tex",
             &format!(
-                "\\externaldocument[b-]{{b}}\\externaldocument[c:]{{gone}}{class}\\ref{{b-x}}\\ref{{b-y}}\\ref{{c:x}}\\ref{{x}}\\end{{document}}"
+                "\\usepackage{{xr}}\\externaldocument[b-]{{b}}\\externaldocument[c:]{{gone}}{class}\\ref{{b-x}}\\ref{{b-y}}\\ref{{c:x}}\\ref{{x}}\\end{{document}}"
             ),
         ),
         ("/p/b.tex", &format!("{class}\\label{{x}}\\ref{{x}}\\end{{document}}")),
     ]);
-    assert_eq!(messages(&made), ["a.tex:104 label `b-y` is not defined", "a.tex:122 label `x` is not defined"]);
+    assert_eq!(messages(&made), ["a.tex:119 label `b-y` is not defined", "a.tex:137 label `x` is not defined"]);
     let uses = made.name_of("b-x");
     assert_eq!(made.definition(&uses[0])[0].file, 1);
     let sites = made.references(&uses[0]);
@@ -258,7 +258,7 @@ fn names_of_other_documents_are_found_behind_their_prefix() {
     made.take_dirty();
     put(&mut made, "/p/b.tex", &format!("{class}\\label{{y}}\\end{{document}}"));
     assert!(made.take_dirty().contains(&0));
-    assert_eq!(messages(&made)[0], "a.tex:95 label `b-x` is not defined");
+    assert_eq!(messages(&made)[0], "a.tex:110 label `b-x` is not defined");
 }
 
 #[test]
@@ -270,7 +270,7 @@ fn macros_that_wrap_names_are_learned_from_their_definition() {
         ),
         (
             "/p/macros.tex",
-            "\\newcommand{\\sect}[2]{\\section{#1}\\label{sec:#2}}\\newcommand*\\secref[2][Section]{#1~\\ref{sec:#2}}\\NewDocumentCommand{\\both}{s m}{\\cref{#2}}\\newcommand{\\newsec}[1]{\\sect{New}{new-#1}}",
+            "\\usepackage{cleveref}\\newcommand{\\sect}[2]{\\section{#1}\\label{sec:#2}}\\newcommand*\\secref[2][Section]{#1~\\ref{sec:#2}}\\NewDocumentCommand{\\both}{s m}{\\cref{#2}}\\newcommand{\\newsec}[1]{\\sect{New}{new-#1}}",
         ),
     ]);
     assert_eq!(
@@ -722,7 +722,8 @@ fn packages_are_known_without_tex() {
     let made = project(&[("/p/a.tex", &text.replace("\\usepackage{newer}", ""))]);
     let found = messages(&made);
     assert!(found.iter().any(|text| text.contains("did you mean `\\citeauthor`?")), "{found:?}");
-    assert!(!found.iter().any(|text| text.contains("hskip") || text.contains("frobnicate")), "{found:?}");
+    assert!(found.iter().any(|text| text.contains("`\\frobnicate` is not defined")), "{found:?}");
+    assert!(!found.iter().any(|text| text.contains("hskip")), "{found:?}");
 }
 
 /// What the name at `|` of the first file is defined as, and its uses.

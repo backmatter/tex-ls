@@ -391,6 +391,13 @@
       "additionalProperties": false,
       "description": "Which findings are shown.",
       "properties": {
+        "extend-select": {
+          "description": "Rules that run as well.",
+          "items": {
+            "$ref": "#/definitions/rule"
+          },
+          "type": "array"
+        },
         "external": {
           "additionalProperties": false,
           "description": "Messages of the last TeX run, which editors show next to the findings of tex-ls.",

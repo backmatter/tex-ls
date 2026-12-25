@@ -132,16 +132,17 @@ impl Project {
                 found = found.replace(other, false);
             }
             if problem.fault == Fault::OpenEnvironment {
-                // Before the end of what is around it, on a line of its own.
+                // Before the end of what is around it, on a line of its own. An
+                // empty line above it would end a formula.
                 let outer = problem.other.and_then(|(start, _)| file.text[..start as usize].rfind("\\end"));
                 let at = outer.unwrap_or(file.text.len());
-                let line = file.text[..at].rfind('\n').map_or(0, |line| line + 1);
+                let last = file.text[..at].trim_end().len();
                 let begin = file.text[..problem.start as usize].rfind('\n').map_or(0, |line| line + 1);
                 let blank = &file.text[begin..];
                 let blank = &blank[..blank.len() - blank.trim_start_matches([' ', '\t']).len()];
-                let (at, new) = match file.text[line..at].trim().is_empty() {
-                    true => (line, format!("{blank}\\end{{{name}}}\n")),
-                    false => (at, format!("\n{blank}\\end{{{name}}}\n")),
+                let (at, new) = match file.text[last..at].find('\n') {
+                    Some(end) => (last + end + 1, format!("{blank}\\end{{{name}}}\n")),
+                    None => (at, format!("\n{blank}\\end{{{name}}}\n")),
                 };
                 let title = format!("Add missing `\\end{{{name}}}`");
                 found = found.edit(&title, vec![(at as u32, at as u32, new)], false);
@@ -179,9 +180,6 @@ impl Project {
                     {
                         found.message.push_str(&format!("; did you mean `{near}`?"));
                         found = found.replace(near, false);
-                    } else if installed.is_catalog() {
-                        // It may be newer than the catalog.
-                        continue;
                     }
                     out.push(found);
                 }
@@ -373,8 +371,7 @@ impl Project {
             }
             let guess = reports.len() < 20;
             let found = reports.entry(word).or_insert_with(|| self.unknown_command(id, word, guess));
-            // Without all words of the packages, a guess has to confirm it.
-            if let Some(mut found) = found.clone().filter(|found| depth == Depth::Words || found.fix.is_some()) {
+            if let Some(mut found) = found.clone() {
                 (found.start, found.end) = (start as u32 - 1, end as u32);
                 // A replacement is for the place of the first one.
                 if let Some(edit) = found.fix.as_mut().and_then(|fix| fix.edits.first_mut())

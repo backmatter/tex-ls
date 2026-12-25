@@ -47,8 +47,9 @@ package cannot say: what a command is for, and what values a setting takes.
 
 Without a TeX installation, `catalog.rs` takes its place: the names of all files in
 TeX Live, and what about 900 packages and classes define. `lab/catalog.rs` makes
-both from an installation. The catalog may be older than a package, so an unknown
-name is then only reported if it looks like a misspelled one.
+both from an installation. A package can make a name in a way of its own, so its
+part also lists the names that it uses and nothing explains. With a package that is
+not in the list, no command is called unknown.
 
 A name that a package mentions is not a package that it loads. The kernel
 mentions many and loads none, so a plain article reads about 50 files and not

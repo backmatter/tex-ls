@@ -233,6 +233,27 @@ fn a_completion_names_its_package_and_fits_what_is_there() {
 }
 
 #[test]
+fn without_an_installation_the_catalog_says_what_exists() {
+    let mut editor = Editor::new();
+    for (text, codes) in [
+        ("\\documentclass{article}\\begin{document}\\gone\\end{document}", &["unknown-command"][..]),
+        ("\\documentclass{article}\\begin{document}\\includegraphics{a}\\end{document}", &["unknown-command"]),
+        ("\\documentclass{article}\\usepackage{gone}", &["unknown-package"]),
+        // A class that nobody knows can define anything.
+        ("\\documentclass{gone}\\begin{document}\\gone\\end{document}", &["unknown-package"]),
+        ("\\documentclass{article}\\begin{document}\\input{gone}\\end{document}", &["missing-file"]),
+        ("\\documentclass{article}\\begin{document}\\input{tikz}\\input{glyphtounicode}\\end{document}", &[]),
+        ("\\documentclass{article}\\begin{document}\\cite{IEEEtran}\\bibliography{IEEEabrv}\\end{document}", &[]),
+        // Names that packages make in a way of their own.
+        ("\\documentclass{article}\\usepackage{ragged2e}\\begin{document}\\justify\\end{document}", &[]),
+        ("\\documentclass{moderncv}\\begin{document}\\maincolumnwidth\\end{document}", &[]),
+    ] {
+        editor.open("main.tex", text);
+        assert_eq!(editor.codes("main.tex"), codes, "{text}");
+    }
+}
+
+#[test]
 fn hovers_signatures_and_definitions_reach_into_packages() {
     let mut editor = Editor::new();
     let head = "\\documentclass{article}\\usepackage{amsmath}\\newcommand{\\pair}[2][x]{(#1,#2)}\n\\begin{document}\n";
@@ -590,7 +611,8 @@ fn sections_with_one_title_are_numbered_by_their_order() {
 fn a_build_gives_numbers_and_messages() {
     let options = json!({"inlayHints": {"pages": true}});
     let mut editor = Editor::with(options, json!({"textDocument": {"diagnostic": {"markupMessageSupport": true}}}));
-    let text = "\\documentclass{article}\\begin{document}\n\\section{One}\\label{s}\nSee~\\ref{s}. \\pageref{s} \\foo\n\\end{document}\n";
+    // What tex-ls says itself is not shown twice, so it must not be sure here.
+    let text = "\\documentclass{article}\\usepackage{gone}\\begin{document}\n\\section{One}\\label{s}\nSee~\\ref{s}. \\pageref{s} \\foo\n\\end{document}\n";
     editor.open("main.tex", text);
     let mut build = Build::default();
     labels("\\relax\n\\newlabel{s}{{1.2}{7}{One}{section.1}{}}\n", &mut build);
@@ -767,14 +789,14 @@ fn a_page_sends_the_settings_of_a_project() {
     let mut editor = Editor::new();
     editor.open(
         "main.tex",
-        "\\documentclass{article}\\begin{document}\n\\section{One}\\fig{x}wait... $$a$$\n\\end{document}\n",
+        "\\documentclass{article}\\newcommand{\\fig}[1]{}\\begin{document}\n\\section{One}\\fig{x}wait... $$a$$\n\\end{document}\n",
     );
     assert_eq!(editor.codes("main.tex"), ["ellipsis", "dollar-display-math"]);
     let mut set = |settings: Value| editor.ask("tex-ls/updateSettings", json!({ "settings": settings }));
     let wrong = set(json!({"lint": {"ignore": ["elipsis"]}, "outline": {"sections": false}}));
     assert_eq!(wrong, json!({"applied": false, "mistakes": ["there is no rule `elipsis`"]}));
     let right = json!({
-        "lint": {"ignore": ["ellipsis"]}, "commands": {"fig": {"like": "ref"}}, "outline": {"sections": false},
+        "lint": {"ignore": ["ellipsis"]}, "commands": {"fig": {"like": "ref"}}, "outline": {"sections": false, "macros": false},
         "format": {"wrap": "sentence"},
     });
     assert_eq!(set(right)["applied"], true);
@@ -782,4 +804,10 @@ fn a_page_sends_the_settings_of_a_project() {
     assert_eq!(editor.about("documentSymbol", "main.tex", json!({})), json!([]));
     editor.ask("tex-ls/updateSettings", json!({"settings": {}}));
     assert_eq!(editor.codes("main.tex"), ["ellipsis", "dollar-display-math"], "what is absent has its default");
+    editor.ask("tex-ls/updateSettings", json!({"settings": {"lint": {"extend-select": ["unreferenced-label"]}}}));
+    editor.open(
+        "main.tex",
+        "\\documentclass{article}\\begin{document}\n\\section{One}\\label{a}wait...\n\\end{document}\n",
+    );
+    assert_eq!(editor.codes("main.tex"), ["unreferenced-label", "ellipsis"]);
 }

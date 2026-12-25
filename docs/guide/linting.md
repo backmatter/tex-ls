@@ -28,8 +28,8 @@ can be sure of.
   `\newcommand{\figref}[1]{Figure~\ref{fig:#1}}`. For others there is
   [`[commands]`](../reference/configuration.md#commands).
 - `unknown-command` looks at everything that the class and the packages load. If
-  one of them cannot be read, it reports nothing. Without a TeX installation, it
-  only reports a command that looks like a misspelled one.
+  one of them cannot be read, it reports nothing. Without a TeX installation, that
+  is so if the names of a package are not in the list that tex-ls brings along.
 - `unknown-package` and `missing-file` know the files of the project, those of the
   TeX installation, and the names of everything in TeX Live.
 - Braces and environments are not counted in packages, or where the branches of a

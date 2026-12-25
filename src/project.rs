@@ -406,6 +406,7 @@ impl Project {
         for config in &mut self.configs {
             if select.is_some() {
                 config.select.clone_from(&select);
+                config.extend_select.clear();
                 config.ignore.clear();
             }
             config.ignore.extend(&ignore);

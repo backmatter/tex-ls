@@ -8,7 +8,7 @@ use texls::installed::{Installed, Search};
 use texls::known::known;
 use texls::library::{KERNEL, NAMED, Summary};
 
-const ENDINGS: [&str; 8] = [".sty", ".cls", ".bst", ".bbx", ".cbx", ".lbx", ".ldf", "enc.def"];
+const ENDINGS: [&str; 9] = [".bib", ".sty", ".cls", ".bst", ".bbx", ".cbx", ".lbx", ".ldf", "enc.def"];
 
 fn names(database: &str) -> String {
     let mut found: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
@@ -21,9 +21,9 @@ fn names(database: &str) -> String {
     for line in database.lines().filter_map(|line| line.strip_prefix(" RELOC/").or(line.strip_prefix(" texmf-dist/"))) {
         let path = line.split(' ').next().unwrap_or_default();
         let name = path.rsplit('/').next().unwrap_or_default();
-        if !(path.starts_with("tex/") || path.starts_with("bibtex/bst/"))
+        if !["tex/", "bibtex/bst/", "bibtex/bib/"].iter().any(|start| path.starts_with(start))
             || !name.is_ascii()
-            || path.starts_with("tex/plain/")
+            || path.starts_with("tex/plain/") && !path.ends_with(".tex")
         {
             continue;
         }
@@ -33,6 +33,11 @@ fn names(database: &str) -> String {
             name.strip_suffix(".code.tex").filter(|name| libraries.iter().any(|before| name.starts_with(before)))
         {
             found.entry(".code.tex").or_default().insert(library);
+        } else if let Some(name) = name.strip_suffix(".tex")
+            && ["generic", "latex", "lualatex", "luatex", "plain", "xelatex"]
+                .contains(&path.split('/').nth(1).unwrap_or_default())
+        {
+            found.entry(".tex").or_default().insert(name);
         }
     }
     let release = database.lines().find_map(|line| line.strip_prefix("depend release/")).unwrap_or("?");
@@ -114,6 +119,33 @@ fn describe(
     out
 }
 
+/// Commands that a file and those behind it use, with nothing to tell where they
+/// come from. Packages have many ways to define a name.
+fn unexplained(
+    seen: &[String],
+    files: &HashMap<String, Option<Summary>>,
+    installed: &Installed,
+    explained: &HashSet<String>,
+) -> BTreeSet<String> {
+    let beside = seen.iter().filter_map(|file| files[file].as_ref()).flat_map(|summary| summary.beside());
+    let mut out = BTreeSet::new();
+    for path in seen.iter().chain(beside).filter_map(|name| installed.path(name)) {
+        let Ok(text) = std::fs::read(path) else {
+            continue;
+        };
+        for line in String::from_utf8_lossy(&text).lines() {
+            for word in line.split('%').next().unwrap_or_default().split('\\').skip(1) {
+                let end = word.find(|letter: char| !letter.is_ascii_alphabetic()).unwrap_or(word.len());
+                let inner = word[end..].starts_with(['@', '_', ':']);
+                if (2..40).contains(&end) && !inner && !explained.contains(&word[..end]) {
+                    out.insert(word[..end].to_owned());
+                }
+            }
+        }
+    }
+    out
+}
+
 fn main() {
     let mut arguments = std::env::args().skip(1);
     let database = arguments.next().expect("the path of texlive.tlpdb");
@@ -152,6 +184,16 @@ fn main() {
     for name in listed.iter().filter(|name| *name != KERNEL) {
         let (seen, loads) = reach(name, &listed, &mut files, &installed);
         parts.insert(name.clone(), describe(name, &seen, &loads, &files, &format));
+    }
+    let mut explained: HashSet<String> = known().items.iter().map(|item| item.name.to_owned()).collect();
+    let words = parts.values().flat_map(|text| text.lines()).filter(|line| !line.starts_with(['>', '=']));
+    explained.extend(words.filter_map(|line| line.trim_start_matches('@').split(' ').next()).map(str::to_owned));
+    for (name, text) in &mut parts {
+        let seen = reach(name, &listed, &mut files, &installed).0;
+        let words: Vec<String> = unexplained(&seen, &files, &installed, &explained).into_iter().collect();
+        if !words.is_empty() {
+            writeln!(text, "?{}", words.join(",")).unwrap();
+        }
     }
     let mut out = "What common packages define, by lab/catalog.rs\n".to_owned();
     for (name, text) in parts {

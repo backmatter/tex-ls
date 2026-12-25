@@ -12,9 +12,10 @@ MISTAKES = {
     "reference": "\\ref{planted-nowhere}",
     "citation": "\\cite{planted-nowhere}",
     "duplicate": "\\label{planted-twice} \\label{planted-twice}",
+    "command": "\\plantednowhere",
     "environment": "\\begin{itemize}",
 }
-RULES = {"undefined-reference": "reference", "undefined-ref": "reference", "undefined-citation": "citation", "duplicate-label": "duplicate", "syntax": "environment", "parse": "environment", "missing-file": "file"}
+RULES = {"undefined-reference": "reference", "undefined-ref": "reference", "undefined-citation": "citation", "unknown-command": "command", "duplicate-label": "duplicate", "syntax": "environment", "parse": "environment", "missing-file": "file"}
 
 
 def main_file(folder):

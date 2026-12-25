@@ -145,6 +145,15 @@ the reference says which are on.
 
 Only these rules run, also those that are off by default.
 
+### `extend-select`
+
+These rules run as well.
+
+```toml
+[lint]
+extend-select = ["unreferenced-label", "unused-entry"]
+```
+
 ### `ignore`
 
 These rules do not run.
