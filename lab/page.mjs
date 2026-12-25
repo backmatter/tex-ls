@@ -28,7 +28,7 @@ await import(pathToFileURL(worker).href);
 let revision = 0;
 let number = 0;
 const send = (message) => globalThis.onmessage({ data: message });
-const change = (message) => send({ ...message, projectRevision: ++revision });
+const change = (message) => send({ ...message, paperRevision: ++revision });
 const wait = (message) =>
   new Promise((done, stop) => {
     if (failed) stop(new Error(failed));
@@ -44,7 +44,7 @@ for (const path of files.filter((path) => /\.(tex|bib|sty|cls)$/.test(path)))
   texts.set(path, (await readFile(join(project, path), "utf8")).replaceAll("\r\n", "\n"));
 
 const start = performance.now();
-send({ type: "initialize", projectRevision: 0 });
+send({ type: "initialize", paperRevision: 0 });
 change({ type: "files", paths: files });
 for (const path of files.filter((path) => !texts.has(path))) change({ type: "asset", path });
 for (const [path, text] of texts) change({ type: "open", path, text, version: 0 });
@@ -55,7 +55,7 @@ const main = [...texts].filter(([, text]) => text.includes("\\begin{document}"))
 let lines = texts.get(main).split("\n");
 let version = 0;
 const ask = async (query, line, column, more = {}) => {
-  const answer = await wait({ type: "query", projectRevision: revision, query, path: main, version, line, column, ...more });
+  const answer = await wait({ type: "query", paperRevision: revision, query, path: main, version, line, column, ...more });
   if (answer.type === "error") throw new Error(`${query} ${more.language?.method ?? ""}: ${answer.message}`);
   return answer;
 };
