@@ -309,16 +309,16 @@ fn actions_repair_silence_and_change() {
         "\\begin{center}\n\\[x\\] and...\n\\end{center}\n"
     );
     assert_eq!(
-        result(&found, "Ignore `dollar-display-math` here"),
+        result(&found, "Ignore dollar-display-math here"),
         "\\begin{center}\n% tex-ls skip dollar-display-math\n$$x$$ and...\n\\end{center}\n"
     );
     assert!(
-        result(&found, "Ignore `dollar-display-math` in this file")
+        result(&found, "Ignore dollar-display-math in this file")
             .starts_with("% tex-ls skip-file dollar-display-math\n\\begin")
     );
 
     let found = ask(&mut editor, 0, 8, Value::Null);
-    assert_eq!(result(&found, "Change to `flushleft`"), source.replace("center", "flushleft"));
+    assert_eq!(result(&found, "Change to flushleft"), source.replace("center", "flushleft"));
     // An editor that asks for one kind gets no other.
     let found = ask(&mut editor, 1, 1, json!(["source.fixAll"]));
     assert_eq!(titles(&found), ["Fix all that is certain"]);
@@ -760,6 +760,20 @@ fn listings_have_the_colors_of_their_language() {
     own["experimental"] = json!({"texEmbeddedHighlighting": true});
     assert_eq!(colors(&own, c), [""; 0]);
     assert_eq!(colors(&own, python), wanted);
+}
+
+#[test]
+fn a_page_can_send_files_that_are_not_for_tex() {
+    let mut editor = Editor::new();
+    let file = json!({"uri": uri("tex-ls.toml"), "version": 1});
+    editor.open("tex-ls.toml", "[lint]\n");
+    let changes = json!([{"text": "[format]\n"}]);
+    editor.ask("textDocument/didChange", json!({"textDocument": file, "contentChanges": changes}));
+    assert_eq!(editor.codes("tex-ls.toml"), [""; 0]);
+    assert_eq!(editor.about("formatting", "tex-ls.toml", json!({"options": {}})), Value::Null);
+    editor.ask("textDocument/didClose", json!({"textDocument": file}));
+    let unknown = json!({"textDocument": {"uri": uri("a.tex"), "version": 1}, "contentChanges": []});
+    assert!(editor.try_ask("textDocument/didChange", unknown).is_err());
 }
 
 #[test]

@@ -89,7 +89,7 @@ To choose rules for a project, see
     "code": "ellipsis",
     "message": "`...` has the wrong spacing; use `\\dots`",
     "fix": {
-      "title": "Replace with `\\dots{}`",
+      "title": "Replace with \\dots{}",
       "safe": true,
       "edits": [{ "path": "paper.tex", "line": 4, "column": 5, "endLine": 4, "endColumn": 8, "newText": "\\dots{}" }]
     }

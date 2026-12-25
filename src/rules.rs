@@ -139,7 +139,7 @@ pub fn report(code: &'static str, range: (u32, u32), message: impl Into<String>)
 impl Diagnostic {
     pub fn replace(mut self, new: impl Into<String>, safe: bool) -> Self {
         let new = new.into();
-        self.fix = Some(Fix { title: format!("Replace with `{new}`"), edits: vec![(self.start, self.end, new)], safe });
+        self.fix = Some(Fix { title: format!("Replace with {new}"), edits: vec![(self.start, self.end, new)], safe });
         self
     }
 
@@ -290,7 +290,7 @@ impl<'a> Checker<'a> {
                             (close.start, close.end, "\\]".to_owned()),
                         ];
                         let found = self.add("dollar-display-math", index, "`$$` is plain TeX; use `\\[` and `\\]`");
-                        *found = found.clone().edit("Replace with `\\[` and `\\]`", edits, true);
+                        *found = found.clone().edit("Replace with \\[ and \\]", edits, true);
                     }
                     self.around.push(Around { owner: "", token: index, end: token.mate as usize, lefts: Vec::new() });
                 }
@@ -588,7 +588,7 @@ impl<'a> Checker<'a> {
                     let place = |(open, _): (usize, usize)| (t.all[open].end, t.all[open].end + name.len() as u32);
                     let ((a, b), (c, d)) = (place(from), place(to));
                     let edits = vec![(a, b, new.clone()), (c, d, new.clone())];
-                    let title = format!("Replace with `{new}`");
+                    let title = format!("Replace with {new}");
                     self.out.push(report("obsolete-environment", (a, b), message).edit(&title, edits, false));
                 }
             }

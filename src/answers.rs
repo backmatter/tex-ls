@@ -215,7 +215,8 @@ impl<H: Host> Session<H> {
             _ => return Err((-32601, format!("unknown request {method}"))),
         };
         let Some(id) = self.document(params) else {
-            out.null();
+            // The only answer that has to be more than nothing.
+            out.raw(if method == "textDocument/diagnostic" { "{\"kind\":\"full\",\"items\":[]}" } else { "null" });
             return Ok(());
         };
         let position = match &params["position"] {
@@ -555,7 +556,7 @@ impl<H: Host> Session<H> {
                     let Some(edit) = self.project.ignore(id, item, whole) else {
                         continue;
                     };
-                    next(out, &format!("Ignore `{}` {title}", item.code), "quickfix");
+                    next(out, &format!("Ignore {} {title}", item.code), "quickfix");
                     out.raw("\"diagnostics\":[");
                     self.diagnostic(out, id, item);
                     out.raw("],");
@@ -569,7 +570,7 @@ impl<H: Host> Session<H> {
             && let Some(Others { places, names }) = others
         {
             for name in names {
-                next(out, &format!("Change to `{name}`"), "refactor.rewrite");
+                next(out, &format!("Change to {name}"), "refactor.rewrite");
                 self.edits(out, id, &places.map(|(from, to)| (from, to, name.to_owned())));
                 out.raw("}");
             }

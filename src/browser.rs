@@ -119,12 +119,14 @@ impl Browser {
             }
             "initialized" | "exit" | "textDocument/didSave" | "$/cancelRequest" | "$/setTrace" => out.null(),
             "textDocument/didOpen" | "textDocument/didChange" | "textDocument/didClose" => {
-                if method != "textDocument/didOpen" && self.session.document(params).is_none() {
+                // A page also sends files that are not for TeX, such as `tex-ls.toml`.
+                let path = params["textDocument"]["uri"].as_str().and_then(from_uri);
+                let other = path.filter(|path| FileKind::of(path).is_none());
+                if method != "textDocument/didOpen" && other.is_none() && self.session.document(params).is_none() {
                     return Err("the document is not open".to_owned());
                 }
-                if let Some(path) = self.session.notify(method, params)
-                    && method == "textDocument/didOpen"
-                {
+                let path = self.session.notify(method, params).or(other);
+                if let Some(path) = path.filter(|_| method == "textDocument/didOpen") {
                     self.session.host.0.insert(path, false);
                 }
                 out.null();

@@ -126,7 +126,13 @@ impl Project {
                 Fault::OpenVerb => (format!("this `\\verb` needs a second `{name}` in the same line"), ""),
                 Fault::OpenEntry => (format!("`{name}` entry is never closed"), ""),
             };
-            let mut found = report("parse", (problem.start, problem.end), message);
+            let mut place = (problem.start, problem.end);
+            if matches!(problem.fault, Fault::ExtraEnd | Fault::OpenEnvironment) {
+                // All of `\begin{x}`, so that its repair is offered anywhere in it.
+                place.0 = file.text[..place.0 as usize].rfind('\\').map_or(place.0, |at| at as u32);
+                place.1 += u32::from(file.text[place.1 as usize..].starts_with('}'));
+            }
+            let mut found = report("parse", place, message);
             found.related = problem.other.map(|(start, end)| (id, start, end, related));
             if problem.fault == Fault::WrongEnd {
                 found = found.replace(other, false);
@@ -144,7 +150,7 @@ impl Project {
                     Some(end) => (last + end + 1, format!("{blank}\\end{{{name}}}\n")),
                     None => (at, format!("\n{blank}\\end{{{name}}}\n")),
                 };
-                let title = format!("Add missing `\\end{{{name}}}`");
+                let title = format!("Add missing \\end{{{name}}}");
                 found = found.edit(&title, vec![(at as u32, at as u32, new)], false);
             }
             out.push(found);
@@ -408,7 +414,7 @@ impl Project {
         };
         let found = report("unknown-command", place, format!("`\\{word}` needs the package `{package}`"));
         Some(match self.load_edit(id, package) {
-            Some((line, new)) => found.edit(&format!("Load `{package}`"), vec![(line, line, new)], false),
+            Some((line, new)) => found.edit(&format!("Load {package}"), vec![(line, line, new)], false),
             None => found,
         })
     }

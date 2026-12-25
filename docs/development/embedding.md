@@ -1,6 +1,6 @@
 # Use in a web page
 
-`browser/` is the language server as a WebAssembly module, about 0.8 MB compressed.
+`browser/` is the language server as a WebAssembly module, about 0.9 MB compressed.
 It has everything that the native server has and no disk: the page says which files
 there are and gives it the texts.
 

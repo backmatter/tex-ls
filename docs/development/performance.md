@@ -52,7 +52,7 @@ the ratio in time was between 4 and 139 for everything but the empty request.
 * After the start, tex-ls reads the packages that the document loads, in
   the background. It needs them for completion, for hover and to report unknown
   commands. In the small project that is 38 of its 44 ms of processor time and 5
-  of its 11 MB. On a machine without TeX, it takes 6 ms and 6 MB.
+  of its 11 MB. On a machine without TeX, it takes 8 ms and 6 MB.
 
 tex-ls 0.1.7, the current release, needs 159 ms to start on the small project,
 21 ms for a letter, 2.6 ms for completion and 29 MB. tex-ls answers between
@@ -74,7 +74,7 @@ a busy machine.
 | folds | 0.3 | 11 |
 | format | 26 | 241 |
 | memory, MB | 4 | 5 |
-| module, MB | 2.5 | 7.7 |
+| module, MB | 2.7 | 7.7 |
 | module, compressed | 0.8 | 2.5 |
 
 ## How it is measured
