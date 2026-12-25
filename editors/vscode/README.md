@@ -1,55 +1,74 @@
 # tex-ls for VS Code
 
-tex-ls helps you write LaTeX documents and manage BibTeX references in VS Code.
-It suggests commands as you type, points out mistakes, and helps you find your
-way around a document.
+Write LaTeX and BibTeX with autocomplete, a linter that suggests repairs, and a
+formatter. tex-ls reads your whole project, so labels, citations and your own
+commands work across all files.
+
+![Typing a citation, a reference and a wrong label that gets a quick fix, then lining up a table](https://raw.githubusercontent.com/backmatter/tex-ls/main/editors/vscode/images/demo.gif)
+
+- **Nothing to set up.** Install it and open a `.tex` or `.bib` file. The language
+  server is included, and you do not need a TeX installation.
+- **Fast.** A project of 1,000 files opens in about a hundredth of a second, and
+  most answers take well under a millisecond
+  ([how it was measured](https://github.com/backmatter/tex-ls/blob/main/docs/development/performance.md)).
+- **Quiet when unsure.** It reports a mistake only if it can be sure of it.
+- **Careful with your text.** The formatter changes only blanks and line ends,
+  never what is printed.
+
+tex-ls does not create or show PDFs. Use it next to the tool that does.
+
+## What you get
+
+### Suggestions that know the place
+
+After `\cite{` you see the entries of your bibliography, after `\ref{` your labels,
+and after `\usepackage{` the packages. Commands of your own count too: if `\figref`
+wraps `\ref`, it is offered your figures. Choosing a command from a package that is
+not loaded yet adds the `\usepackage`.
+
+### Mistakes, with a fix
+
+Undefined references and citations, misspelled commands, environments without an
+end, missing files, and more. Click the light bulb to repair one, or run
+**tex-ls: Fix All Safe Issues** for the whole file.
+
+![A misspelled label is underlined, and the quick fix offers the right one](https://raw.githubusercontent.com/backmatter/tex-ls/main/editors/vscode/images/quick-fix.png)
+
+### Find and rename across files
+
+**Go to Definition**, **Find All References** and **Rename Symbol** work for labels,
+citations, commands and environments, in every file of the document.
+
+![All uses of an equation's label, in three files](https://raw.githubusercontent.com/backmatter/tex-ls/main/editors/vscode/images/references.png)
+
+### Formatting
+
+**Format Document** indents, lines up tables and tidies blanks in LaTeX and BibTeX
+files. To do it whenever you save, add this to your settings:
+
+```json
+"[latex]": { "editor.formatOnSave": true },
+"[bibtex]": { "editor.formatOnSave": true }
+```
+
+### And also
+
+- Hover shows what a command or a package is.
+- The **Outline** shows sections, figures, tables, theorems and labels.
+- Code in `lstlisting`, `minted` and similar environments has the colors of its
+  language, for about 25 languages.
+- After a run of TeX, its errors and warnings appear at their lines.
 
 ## Get started
 
-1. Open **Extensions** in VS Code.
-2. Search for **tex-ls** by **Backmatter** and click **Install**.
-3. Open your document's folder, then a `.tex` or `.bib` file.
+1. Click **Install**.
+2. Open the folder of your document, then a `.tex` or `.bib` file.
 
 If VS Code asks whether you trust the folder, allow it if it is your own project
 or comes from someone you trust. tex-ls starts automatically.
 
-You can also [open the extension in the Marketplace](https://marketplace.visualstudio.com/items?itemName=backmatter.tex-ls).
-Use the desktop version of VS Code. You do not need to install a compiler to use
-these editing tools. Creating and viewing PDFs still needs a separate tool.
-
-## While you write
-
-- Get suggestions for LaTeX commands, labels, and citations as you type.
-- Hover over an underlined passage to see a problem. Click the light bulb for
-  available fixes.
-- Right-click a reference and choose **Go to Definition** to jump to its label.
-- Use **Rename Symbol** to rename a label and update its references together.
-- Use the **Outline** panel to move between sections.
-
-To tidy up indentation and spacing, right-click your document, choose
-**Format Document With...**, then **tex-ls**. You can undo the changes as usual.
-
-## Syntax colors
-
-tex-ls distinguishes commands, references, resource paths, math structure,
-comments, literal content, and ordinary text. Your theme chooses their colors.
-Headings and `\textbf` mark prose as bold; emphasis marks it as italic. Nested
-commands and references retain their own colors.
-
-Enable semantic highlighting if your theme disables it:
-
-```json
-"editor.semanticHighlighting.enabled": true
-```
-
-Themes can customize `texText`, `texLiteral`, `texPath`, and `texMath` with
-`editor.semanticTokenColorCustomizations`. The extension supplies font defaults
-for `texBold`, `texItalic`, and `declaration`. Use language-qualified selectors,
-such as `texText:latex` or `*.texBold:latex`, to override them.
-
-Code in `lstlisting`, `minted` and similar environments has the colors of its
-language, for about 25 languages. Completion and diagnostics for that code need a
-separate language tool.
+It runs on Linux, macOS and Windows, on Intel/AMD and ARM64, and over Remote SSH, WSL
+and development containers. It does not run in the browser version of VS Code.
 
 ## Useful commands
 
@@ -62,26 +81,49 @@ Open the **Command Palette** from the **View** menu and type `tex-ls`.
 | Show Language Server Output | Open the logs when you need help with a problem. |
 | Inspect Project | See which files tex-ls thinks belong to your document. This technical report can help diagnose missing references. |
 
-## Settings and help
+## Settings
 
 The defaults are enough to get started. For preferences, open **Settings** and
-search for `tex-ls`.
+search for `tex-ls`. A `tex-ls.toml` in your project shares formatting and checking
+rules with coauthors; see the
+[configuration reference](https://github.com/backmatter/tex-ls/blob/main/docs/reference/configuration.md).
 
 If you see duplicate suggestions or error messages, another LaTeX extension may
 be providing the same features. Disable its overlapping features, or disable
-that extension for this workspace.
+that extension for this workspace. If your build extension already reports compiler
+errors, set `tex-ls.diagnostics.compiler` to `false`; source linting and label
+numbers remain available.
 
 For a project-local or pinned toolchain, set `tex-ls.texmf.roots` in workspace
 settings and enable `tex-ls.texmf.explicitOnly`. Relative roots use the workspace
 folder; automatic refresh picks up installed or removed packages. These TEXMF
 settings can be overridden per workspace folder, including in remote workspaces.
-If your build extension already reports compiler errors, set
-`tex-ls.diagnostics.compiler` to `false`; source linting and label numbers remain
-available. A `[build]`-only `tex-ls.toml` does not override editor formatting widths.
+A `[build]`-only `tex-ls.toml` does not override editor formatting widths.
+
+### Colors
+
+tex-ls distinguishes commands, references, resource paths, math structure,
+comments, literal content, and ordinary text. Your theme chooses their colors.
+Enable semantic highlighting if your theme disables it:
+
+```json
+"editor.semanticHighlighting.enabled": true
+```
+
+Themes can customize `texText`, `texLiteral`, `texPath`, and `texMath` with
+`editor.semanticTokenColorCustomizations`. The extension supplies font defaults
+for `texBold`, `texItalic`, and `declaration`. Use language-qualified selectors,
+such as `texText:latex` or `*.texBold:latex`, to override them.
+
+## Help
 
 If something is not working, [report the problem](https://github.com/backmatter/tex-ls/issues).
 Include your operating system, what you expected, and what happened.
 A short example that shows the problem helps.
 
-For formatting on save, remote computers, and other setup options, see the
+For offline installation, remote computers, and other setup options, see the
 [additional setup guide](https://github.com/backmatter/tex-ls/blob/main/docs/guide/vscode.md).
+
+tex-ls is free and [open source](https://github.com/backmatter/tex-ls). If it helps
+you, a [rating](https://marketplace.visualstudio.com/items?itemName=backmatter.tex-ls&ssr=false#review-details)
+helps others to find it.

@@ -1,7 +1,7 @@
 {
   "name": "tex-ls",
-  "displayName": "tex-ls",
-  "description": "LaTeX and BibTeX completion, navigation, formatting, and linting.",
+  "displayName": "tex-ls: LaTeX Language Server, Formatter and Linter",
+  "description": "LaTeX and BibTeX autocomplete, formatting, linting with quick fixes, rename and go to definition across all files. Fast, and works without a TeX installation.",
   "version": "0.1.7",
   "publisher": "backmatter",
   "license": "MIT",
@@ -22,8 +22,25 @@
     "latex",
     "tex",
     "bibtex",
-    "lsp"
+    "biblatex",
+    "language server",
+    "lsp",
+    "formatter",
+    "linter",
+    "autocomplete",
+    "completion",
+    "intellisense",
+    "diagnostics",
+    "syntax highlighting",
+    "bibliography",
+    "citation",
+    "dtx"
   ],
+  "galleryBanner": {
+    "color": "#4F4945",
+    "theme": "dark"
+  },
+  "qna": "https://github.com/backmatter/tex-ls/issues",
   "main": "./dist/extension.js",
   "extensionKind": [
     "workspace"
