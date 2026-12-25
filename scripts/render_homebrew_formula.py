@@ -28,7 +28,6 @@ for platform, suffix in [('macos', 'apple-darwin'), ('linux', 'unknown-linux-mus
     print('  end\n')
 print('''  def install
     bin.install "tex-ls"
-    pkgshare.install "unicode-math.LICENSE", "unicode-math.NOTICE"
   end
 
   test do
@@ -36,6 +35,6 @@ print('''  def install
     (testpath/"main.tex").write("\\\\section{Hello}\\nA short paragraph.\\n")
     system bin/"tex-ls", "--no-config", "format", "main.tex"
     system bin/"tex-ls", "--no-config", "format", "--check", "main.tex"
-    system bin/"tex-ls", "--no-config", "lint", "main.tex"
+    system bin/"tex-ls", "--no-config", "check", "main.tex"
   end
 end''')

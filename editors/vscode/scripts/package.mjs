@@ -31,9 +31,6 @@ mkdirSync(output, { recursive: true });
 const destination = join(extension, 'server', values.target.startsWith('win32-') ? 'tex-ls.exe' : 'tex-ls');
 copyFileSync(binary, destination);
 chmodSync(destination, 0o755);
-for (const notice of ['unicode-math.LICENSE', 'unicode-math.NOTICE']) {
-  copyFileSync(join(root, 'crates/tex-ls-parser/data', notice), join(extension, 'server', notice));
-}
 // Bundle the client, then package without node_modules: the bundle carries every runtime dependency.
 execFileSync(process.execPath, [join(extension, 'node_modules/vite-plus/bin/vp'), 'pack'],
   { cwd: extension, stdio: 'inherit' });

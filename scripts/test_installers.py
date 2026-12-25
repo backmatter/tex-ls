@@ -25,8 +25,7 @@ class InstallerTests(unittest.TestCase):
             stage.mkdir()
             (stage / 'tex-ls').write_text('#!/bin/sh\necho "tex-ls 0.1.0"\n')
             (stage / 'tex-ls').chmod(0o755)
-            for name in ['LICENSE', 'unicode-math.LICENSE', 'unicode-math.NOTICE']:
-                (stage / name).write_text('notice\n')
+            (stage / 'LICENSE').write_text('license\n')
             cpu = 'aarch64' if arch in ['arm64', 'aarch64'] else 'x86_64'
             platform = 'apple-darwin' if system == 'Darwin' else 'unknown-linux-musl'
             archive = root / f'tex-ls-{cpu}-{platform}.tar.gz'

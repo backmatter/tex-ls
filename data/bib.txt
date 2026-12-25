@@ -1,0 +1,49 @@
+# Entry types with the fields they need. `a|b` means that one of them is enough.
+# The rest of a line are fields that are common for the type.
+article: author title journaltitle|journal date|year; volume number pages doi issn url month eid
+book: author|editor title date|year; publisher address|location edition volume series isbn pages doi url
+mvbook: author|editor title date|year; publisher location volumes isbn
+inbook: author title booktitle date|year; publisher pages chapter editor location isbn
+bookinbook: author title booktitle date|year; publisher pages
+suppbook: author title booktitle date|year; publisher pages
+booklet: title date|year; author howpublished location type
+collection: editor title date|year; publisher location volume series isbn
+mvcollection: editor title date|year; publisher location volumes isbn
+incollection: author title booktitle date|year; editor publisher pages location chapter
+suppcollection: author title booktitle date|year; editor publisher pages
+dataset: author|editor title date|year; publisher version doi url
+manual: title date|year; author|editor organization edition version url
+misc: ; title author howpublished date|year note url
+online: author|editor title url|doi|eprint date|year|urldate; urldate organization
+electronic: title url|doi|eprint; author date|year urldate
+www: title url|doi|eprint; author date|year urldate
+patent: author title number date|year; holder type location
+periodical: editor title date|year; volume number issn
+suppperiodical: author title journaltitle|journal date|year; volume number pages
+proceedings: title date|year; editor publisher location series volume isbn
+mvproceedings: title date|year; editor publisher volumes
+inproceedings: author title booktitle date|year; pages editor publisher location series doi url
+conference: author title booktitle date|year; pages editor publisher location series doi url
+reference: editor title date|year; publisher location isbn
+mvreference: editor title date|year; publisher volumes
+inreference: author title booktitle date|year; editor publisher pages
+report: author title type institution|school date|year; number doi url
+techreport: author title institution|school date|year; number type url
+thesis: author title type institution|school date|year; url
+phdthesis: author title institution|school date|year; type url
+mastersthesis: author title institution|school date|year; type url
+unpublished: author title date|year|note; howpublished note
+software: author|editor title date|year; version url publisher
+artwork: title;
+audio: title;
+image: title;
+movie: title;
+music: title;
+performance: title;
+video: title;
+set: entryset;
+xdata:;
+
+# Every other field that a bibliography style or tool knows.
+fields: abstract addendum afterword annotation annotator annote archiveprefix authortype bookauthor bookpagination booksubtitle booktitleaddon commentator crossref editora editorb editorc editoratype editorbtype editorctype editortype eprintclass eprinttype eventdate eventtitle eventtitleaddon execute file foreword gender ids indexsorttitle indextitle introduction isan ismn isrn issue issuesubtitle issuetitle issuetitleaddon iswc journalsubtitle journaltitleaddon key keywords label langid langidopts language library mainsubtitle maintitle maintitleaddon nameaddon options origdate origlanguage origlocation origpublisher origtitle pagetotal pagination part pdf presort primaryclass pubstate related relatedoptions relatedstring relatedtype reprinttitle shortauthor shorteditor shorthand shorthandintro shortjournal shortseries shorttitle sortkey sortname sortshorthand sorttitle sortyear subtitle timestamp titleaddon translator urlday urlmonth urlyear usera userb userc userd usere userf venue verba verbb verbc xdata xref lista listb listc listd liste listf namea nameb namec day owner added-at biburl bibsource interhash intrahash mendeley-groups mendeley-tags numpages articleno acmid price copyright collaboration
+strings: jan feb mar apr may jun jul aug sep oct nov dec

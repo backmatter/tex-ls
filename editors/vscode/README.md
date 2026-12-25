@@ -47,11 +47,9 @@ Themes can customize `texText`, `texLiteral`, `texPath`, and `texMath` with
 for `texBold`, `texItalic`, and `declaration`. Use language-qualified selectors,
 such as `texText:latex` or `*.texBold:latex`, to override them.
 
-Python listings and minted bodies have built-in highlighting. Explicit C, C++,
-JavaScript, TypeScript, JSON, CSS, and HTML headers can use VS Code's embedded
-language grammars. Completion and diagnostics for embedded languages require a
-separate language tool. Dynamic listing settings and unsupported languages keep
-literal styling because tex-ls does not execute TeX to infer their meaning.
+Code in `lstlisting`, `minted` and similar environments has the colors of its
+language, for about 25 languages. Completion and diagnostics for that code need a
+separate language tool.
 
 ## Useful commands
 

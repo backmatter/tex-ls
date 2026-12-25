@@ -2,9 +2,9 @@
 
 The release-binaries workflow builds tagged source with native Cargo on Linux,
 macOS, and Windows. Each x86-64 and ARM64 executable must pass version, formatting,
-linting, and LSP initialization/shutdown checks before it is archived. Linux uses
+checking, and LSP initialization/shutdown checks before it is archived. Linux uses
 musl; Windows links the C runtime statically. macOS builds target macOS 11 or later.
-Archives include the MIT license and the unicode-math notices.
+Archives include the MIT license.
 
 Use Conventional Commit PR titles and squash merges. Release-plz opens a release
 PR on `main`, computes the server version, and generates the changelog. The
@@ -14,8 +14,8 @@ policy.
 
 The server, VS Code extension, lockfiles, and `vVERSION` tag use one version.
 Older extension-only releases used independent versions; the first synchronized
-release is 0.1.2. Internal unpublished Rust crates
-keep their own implementation versions.
+release is 0.1.2. The unpublished module for web pages
+keeps its own version.
 
 Run `python3 scripts/sync_release_versions.py` to check consistency. The release
 workflow runs it with `--write --changelog` on the release PR after release-plz
@@ -54,7 +54,7 @@ changes follow the same release process. After each native executable passes
 its smoke tests, the binary workflow packages that
 executable in a VSIX for `linux-x64`, `linux-arm64`, `darwin-x64`, `darwin-arm64`,
 `win32-x64`, or `win32-arm64`. Packaging checks the server version against the
-`texLsServerVersion` field and includes the MIT license and unicode-math notices.
+`texLsServerVersion` field and includes the MIT license.
 Tags that predate the extension skip this packaging step.
 
 VSIX files join the existing release assets and checksum manifest. Publishing the

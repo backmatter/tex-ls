@@ -10,8 +10,6 @@
 !bibtex-configuration.json
 !server/tex-ls
 !server/tex-ls.exe
-!server/unicode-math.LICENSE
-!server/unicode-math.NOTICE
 !README.md
 !CHANGELOG.md
 !LICENSE

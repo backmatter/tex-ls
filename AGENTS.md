@@ -1,33 +1,29 @@
 # Agent instructions
 
-- For LSP implementation work, follow `docs/development/architecture.md` and
-  keep the architecture and user-facing documentation current with changes.
-- Fix syntax errors in the parser, not in formatter or linter workarounds.
-- Parsing must preserve every input byte and make progress on malformed input.
-  Parse shape depends only on source text and explicit project declarations.
-- Incremental reparsing must match a full parse in tree and errors. Fall back
-  to full parsing when equivalence cannot be proved.
-- Formatting changes trivia only and must be idempotent. Preserve protected
-  bodies and comments except configured line endings. A consumed space versus
-  single newline must not decide layout.
-- Safe lint fixes must preserve semantics without relying on later formatting.
-- Keep filesystem access, threads, and processes in the native host. Shared
-  parser, formatter, analysis, and protocol runtime code must remain wasm-compatible.
-- Iterate with targeted runs: `cargo test -p <crate> --test all <module>::`
-  (each crate links its integration tests into one `all` binary) or a test-name
-  filter. Build dev profiles; use `--release` only when the release binary
-  itself is checked.
-- Run commands that take over a minute in the background and wait for their
-  completion notification. Keep one cargo command per checkout running at a
-  time, and stop the background jobs you started before handing off.
-- Before handing off substantial code changes, run the full gate once at the
-  end: `cargo fmt --all -- --check`,
-  `cargo clippy --workspace --all-targets --all-features --locked -- -D warnings`,
-  `cargo test --workspace --all-features --locked`, and
-  `python3 scripts/check_architecture.py`. Build `tex-ls-browser`, `tex-ls-parser`
-  and `tex-ls-formatter` for `wasm32-unknown-unknown` with all features.
-- Run `bash scripts/check_host_parity.sh` when changing shared language or host code.
-  Build the release executable and run `bash scripts/check_typeset_stability.sh`
-  when changing keyval signatures or optional-argument lowering.
-- Use native Cargo, rustup, Python and Node commands. Do not add a task runner,
-  environment manager, bootstrap wrapper, release system or documentation framework.
+- Read `docs/development/architecture.md` first. Keep it and the guides current
+  with your changes.
+- Doubt means silence: a report, fix or rename needs proof. If a file, package or
+  definition cannot be read, say nothing about what depends on it.
+- The formatter changes only blanks, and a second pass changes nothing. Fix wrong
+  results in the scanner or the tokens and not in the formatter or a rule.
+- The core has no IO, starts no threads and compiles for web pages. `disk.rs`,
+  `exclude.rs`, `server.rs`, `viewer.rs`, `installed.rs`, `library.rs` and
+  `main.rs` are the exceptions.
+- No syntax tree, no incremental parser, no query cache. If something is slow,
+  measure it with `lab/speed.py` and make it faster where it is.
+- Every rule has a case in `tests/rules/cases.rs`: a mistake, its repair, and a
+  text that looks alike and is right. The reference is made from them:
+  `UPDATE=1 cargo test --test rules`.
+- `data/latex.txt` is written by hand, in our own words. `data/packages.txt` and
+  `data/catalog.txt` are made by `lab/catalog.rs`.
+- A test checks what somebody using tex-ls would notice. No tests of tables,
+  getters or wording.
+- Before handing off code changes: `cargo fmt --all -- --check`,
+  `cargo clippy --workspace --all-targets --locked -- -D warnings`,
+  `cargo test --locked`. After changes to `browser.rs`, `session.rs` or
+  `answers.rs`, build and run the module for web pages as well (see
+  `browser/test.mjs`). After changes to the scanner or the formatter, run
+  `lab/tidy.py` on real documents.
+- Use plain Cargo, rustup, Python and Node commands. Do not add a task runner,
+  environment manager, bootstrap wrapper, release system or documentation
+  framework.

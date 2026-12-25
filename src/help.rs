@@ -1,0 +1,397 @@
+//! What an editor says about the thing under the cursor, and where it leads.
+use crate::complete::place;
+use crate::hash::hash;
+use crate::installed::Installed;
+use crate::known::{Item, arguments, known};
+use crate::library::{Definition, Depth, Summary, signature};
+use crate::project::{File, FileId, FileKind, Project, Space};
+use crate::query::Site;
+use crate::scan::{Fact, Kind};
+use std::path::{Path, PathBuf};
+
+/// Where something is defined.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Target {
+    Site(Site),
+    /// A file, and a line in it.
+    Installed(PathBuf, u32),
+    /// A file that the host has to look for: names that it can have.
+    Path(Vec<String>),
+}
+
+pub struct Signature {
+    pub label: String,
+    pub about: String,
+    /// Byte ranges of the label.
+    pub arguments: Vec<(u32, u32)>,
+    pub active: Option<u32>,
+}
+
+/// `\frac{num}{den}` or `\begin{tabular}[pos]{cols}`.
+fn written(name: &str, environment: bool, signature: &str) -> String {
+    if environment { format!("\\begin{{{name}}}{signature}") } else { format!("\\{name}{signature}") }
+}
+
+/// What a package or class says that it is, without date and version:
+/// `\ProvidesPackage{array}[2025/09/25 v2.6n Tabular extension package (FMi)]`.
+fn purpose(text: &str) -> Option<String> {
+    let at = ["Package{", "Class{", "ExplPackage{", "ExplClass{", "Package\n", "Class\n"];
+    let at = at.iter().filter_map(|end| text.find(&format!("\\Provides{end}"))).min()?;
+    let source: Vec<&str> = text[at..].lines().take(8).map(|line| line.split('%').next().unwrap_or(line)).collect();
+    let source = source.join(" ");
+    let rest = &source[source.find('{')?..];
+    let words = if source.starts_with("\\ProvidesExpl") {
+        rest.split('{').nth(4)?.split('}').next()?
+    } else {
+        rest.split_once('}')?.1.trim_start().strip_prefix('[')?.split_once(']')?.0
+    };
+    let version = |word: &&str| word.contains(|one: char| one == '\\' || one.is_ascii_digit()) || *word == "version";
+    let words: Vec<&str> = words.split_whitespace().skip_while(version).collect();
+    // Initials of the author.
+    let end = words.last().is_some_and(|word| word.starts_with('(') && word.ends_with(')'));
+    let words = words[..words.len() - usize::from(end)].join(" ");
+    let count = |sign| words.matches(sign).count();
+    (!words.is_empty() && !words.contains('\\') && words.len() < 300 && count('(') == count(')')).then_some(words)
+}
+
+/// Comment lines right above a definition.
+fn comment(text: &str, start: usize) -> String {
+    let mut lines = Vec::new();
+    let mut above = text[..start].rsplit('\n');
+    if above.next().is_none_or(|line| !line.trim().is_empty()) {
+        return String::new();
+    }
+    for line in above.take(8) {
+        match line.trim().strip_prefix('%') {
+            Some(words) if words.contains(char::is_alphanumeric) => lines.push(words.trim_matches(['%', ' '])),
+            _ => break,
+        }
+    }
+    lines.reverse();
+    lines.join(" ")
+}
+
+impl Project {
+    /// The definition in an installed file.
+    fn installed_definition(&self, id: FileId, word: &str, environment: bool) -> Option<(&Summary, &Definition)> {
+        self.reaches(id).find_map(|reach| reach.find(word, environment))
+    }
+
+    /// The same for a command that is not for users.
+    fn inner_definition(&self, id: FileId, word: &str) -> Option<(&Path, u32, String)> {
+        let mut files = self.reaches(id).flat_map(|reach| &reach.files);
+        files.find_map(|file| file.inner(word).map(|(line, signature)| (file.path.as_path(), line, signature)))
+    }
+
+    /// Where the packages of a document define a command or an environment.
+    pub fn installed_site(&self, id: FileId, word: &str, environment: bool) -> Option<(PathBuf, u32)> {
+        let public =
+            self.installed_definition(id, word, environment).filter(|(summary, _)| summary.depth == Depth::Words);
+        let public = public.map(|(summary, item)| (summary.path.clone(), item.line));
+        let inner = || self.inner_definition(id, word).filter(|_| !environment);
+        public.or_else(|| inner().map(|(path, line, _)| (path.to_owned(), line)))
+    }
+
+    /// The table's entry whose package is loaded, or else any.
+    fn item(&self, id: FileId, word: &str, environment: bool) -> Option<&'static Item> {
+        let key = hash(word.as_bytes());
+        let all = || -> Box<dyn Iterator<Item = &'static Item>> {
+            match environment {
+                true => Box::new(known().environments(key)),
+                false => Box::new(known().commands(key)),
+            }
+        };
+        all().find(|item| self.loads(id, item.package)).or_else(|| all().next())
+    }
+
+    /// The load under the cursor, such as a package or a file.
+    pub fn load_at(&self, id: FileId, offset: usize) -> Option<(&File, usize, &Fact)> {
+        let file = self.file(id)?;
+        let before = file.scan.facts.partition_point(|fact| fact.start as usize <= offset);
+        let near = file.scan.facts[..before].iter().enumerate().rev().take(64);
+        let mut loads = near.filter(|(_, fact)| {
+            use Kind::{Bib, Class, External, Graphics, Input, Library, Package};
+            offset <= fact.end as usize
+                && matches!(fact.kind, Input | Package | Class | Bib | Graphics | External | Library)
+        });
+        loads.next().map(|(index, fact)| (file, index, fact))
+    }
+
+    fn installed_load(&self, file: &File, fact: &Fact) -> Option<PathBuf> {
+        let installed = self.installed()?;
+        let mut names = Vec::new();
+        crate::library::names_of(fact.kind, fact.level, file.str(fact), &mut names);
+        names.iter().find_map(|name| installed.path_from(&file.path, name))
+    }
+
+    /// What a fact loads, if it loads something.
+    pub fn load(&self, id: FileId, index: usize) -> Option<Target> {
+        use Kind::{Bib, Class, External, Graphics, Input, Library, Package};
+        let file = self.file(id)?;
+        let fact = &file.scan.facts[index];
+        if !matches!(fact.kind, Input | Package | Class | Bib | Graphics | External | Library) {
+            return None;
+        }
+        if !matches!(fact.kind, Graphics | Library)
+            && let Ok(target) = self.target(file, index)
+        {
+            return Some(Target::Site(Site { file: target, start: 0, end: 0, definition: true }));
+        }
+        Some(match self.installed_load(file, fact) {
+            Some(path) => Target::Installed(path, 0),
+            None if fact.kind == Library => {
+                let mut names = Vec::new();
+                crate::library::names_of(fact.kind, fact.level, file.str(fact), &mut names);
+                Target::Path(names)
+            }
+            None => Target::Path(vec![file.str(fact).to_owned()]),
+        })
+    }
+
+    /// The `\begin` or `\end` around the cursor, and its other half.
+    fn halves(&self, id: FileId, offset: usize) -> Option<(&Fact, &Fact)> {
+        let file = self.file(id)?;
+        let here = |fact: &Fact| fact.from as usize <= offset && offset <= fact.end as usize;
+        let mut open: Vec<&Fact> = Vec::new();
+        for fact in &file.scan.facts {
+            match fact.kind {
+                Kind::Begin => open.push(fact),
+                Kind::End => {
+                    let begin = open.pop()?;
+                    match (here(begin), here(fact)) {
+                        _ if begin.hash != fact.hash => {}
+                        (true, _) => return Some((begin, fact)),
+                        (_, true) => return Some((fact, begin)),
+                        _ => {}
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+
+    /// The range of what is under the cursor, and where it leads.
+    pub fn targets(&self, id: FileId, offset: usize) -> Option<(u32, u32, Vec<Target>)> {
+        if let Some((here, there)) = self.halves(id, offset) {
+            let on_name = here.start as usize <= offset;
+            if !on_name || self.definitions(Space::Environment, here.hash, id).next().is_none() {
+                let site = Site { file: id, start: there.start, end: there.end, definition: true };
+                let (start, end) = if on_name { (here.start, here.end) } else { (here.from, here.start - 1) };
+                return Some((start, end, vec![Target::Site(site)]));
+            }
+        }
+        if let Some((_, index, fact)) = self.load_at(id, offset) {
+            return Some((fact.start, fact.end, self.load(id, index).into_iter().collect()));
+        }
+        let name = self.name_at(id, offset)?;
+        let sites = self.definition(&name);
+        let mut targets: Vec<Target> = sites.into_iter().map(Target::Site).collect();
+        if targets.is_empty() && matches!(name.space, Space::Macro | Space::Environment) {
+            let (word, _) = self.resolved(&name);
+            let found = self.installed_site(id, &word, name.space == Space::Environment);
+            targets.extend(found.map(|(path, line)| Target::Installed(path, line)));
+        }
+        Some((name.start, name.end, targets))
+    }
+
+    /// Markdown for the thing under the cursor, and its range.
+    pub fn hover(&self, id: FileId, offset: usize) -> Option<(String, u32, u32)> {
+        if let Some((file, index, fact)) = self.load_at(id, offset) {
+            return Some((self.hover_load(file, index)?, fact.start, fact.end));
+        }
+        if let Some((here, there)) = self.halves(id, offset) {
+            let file = self.file(id)?;
+            let name = file.str(here);
+            let line = file.scan.lines.partition_point(|&start| start <= there.from);
+            let mut out = self.hover_defined(id, id, name, true).unwrap_or_default();
+            out.push_str(if out.is_empty() { "" } else { "\n\n" });
+            if here.kind == Kind::Begin {
+                out.push_str(&format!("This `{name}` ends in line {line}"));
+            } else {
+                let source = file.text[there.from as usize..].lines().next().unwrap_or_default();
+                out.push_str(&format!("This `{name}` begins in line {line}:\n```latex\n{}\n```", source.trim_end()));
+            }
+            let on_name = here.start as usize <= offset;
+            let (start, end) = if on_name { (here.start, here.end) } else { (here.from, here.start - 1) };
+            return Some((out, start, end));
+        }
+        let Some(name) = self.name_at(id, offset) else {
+            return self.hover_entry(id, offset);
+        };
+        let (word, from) = self.resolved(&name);
+        let text = match name.space {
+            Space::Macro => self.hover_defined(id, from, &word, false),
+            Space::Environment => self.hover_defined(id, from, &word, true),
+            _ => {
+                let (id, fact) = self.definitions(name.space, hash(word.as_bytes()), from).next()?;
+                let file = self.file(id)?;
+                let mut out = format!("`{}` — ", file.name(fact));
+                self.describe(file, fact, &mut out);
+                if let Some(label) = self.number(id, fact.hash).filter(|label| !label.number.is_empty()) {
+                    out.push_str(&format!("\n\nNumber {} on page {} in the last build", label.number, label.page));
+                }
+                Some(out)
+            }
+        };
+        let slash = name.space == Space::Macro && self.file(id)?.text[..name.start as usize].ends_with('\\');
+        text.map(|text| (text, name.start - u32::from(slash), name.end))
+    }
+
+    /// The file behind a name, and what it says about itself.
+    fn hover_load(&self, file: &File, index: usize) -> Option<String> {
+        let fact = &file.scan.facts[index];
+        if fact.kind != Kind::Graphics
+            && let Ok(target) = self.target(file, index)
+        {
+            return Some(format!("`{}`", self.file(target)?.path.display()));
+        }
+        let path = self.installed_load(file, fact);
+        if !matches!(fact.kind, Kind::Package | Kind::Class) {
+            return Some(format!("`{}`", path?.display()));
+        }
+        let name = file.str(fact);
+        let mut out = match path {
+            Some(path) => {
+                let purpose = crate::library::read_text(&path).and_then(|text| purpose(&text));
+                format!("{}`{}`", purpose.map_or(String::new(), |words| format!("{words}\n\n")), path.display())
+            }
+            None if !self.in_tex_live(fact.kind, name) => return None,
+            None if self.installed()?.is_catalog() => format!("`{name}` is part of TeX Live"),
+            None => format!("`{name}` is part of TeX Live, but not installed here"),
+        };
+        out.push_str(&format!("\n\n[Documentation](https://texdoc.org/pkg/{name})"));
+        Some(out)
+    }
+
+    /// Whether TeX Live has a package or class, installed here or not.
+    pub(crate) fn in_tex_live(&self, kind: Kind, name: &str) -> bool {
+        Installed::catalog().has(&format!("{name}.{}", if kind == Kind::Class { "cls" } else { "sty" }))
+    }
+
+    /// The same for a command or environment by its name.
+    pub fn manual(&self, id: FileId, word: &str, space: Space) -> Option<String> {
+        self.hover_defined(id, id, word, space == Space::Environment)
+    }
+
+    fn hover_defined(&self, id: FileId, from: FileId, word: &str, environment: bool) -> Option<String> {
+        let space = if environment { Space::Environment } else { Space::Macro };
+        if let Some((id, fact)) = self.definitions(space, hash(word.as_bytes()), from).next() {
+            let file = self.file(id)?;
+            let source = &file.text[fact.from as usize..fact.to as usize];
+            let shown: Vec<&str> = source.lines().take(12).collect();
+            let more = if source.lines().nth(12).is_some() { "\n…" } else { "" };
+            let mut out = format!("```latex\n{}{more}\n```", shown.join("\n"));
+            let about = comment(&file.text, fact.from as usize);
+            if !about.is_empty() {
+                out.push_str(&format!("\n{about}"));
+            }
+            return Some(out);
+        }
+        let item = self.item(id, word, environment);
+        let found = self.installed_definition(id, word, environment);
+        let signature = item.map(|item| item.signature).filter(|signature| !signature.is_empty());
+        let signature = signature.or(found.map(|(summary, item)| summary.signature(item))).unwrap_or_default();
+        if item.is_none() && found.is_none() {
+            let (path, line, signature) = self.inner_definition(id, word).filter(|_| !environment)?;
+            let file = path.file_name().unwrap_or_default().to_string_lossy();
+            return Some(format!(
+                "```latex\n{}\n```\nDefined in `{file}`, line {}",
+                written(word, false, &signature),
+                line + 1
+            ));
+        }
+        let mut out = format!("```latex\n{}\n```", written(word, environment, signature));
+        if let Some(item) = item {
+            out.push_str(&format!("\n{}", item.about));
+            if !item.package.is_empty() {
+                let loaded = self.loads(id, item.package);
+                out.push_str(&format!(" — `{}`{}", item.package, if loaded { "" } else { ", which is not loaded" }));
+            }
+        } else if let Some((summary, item)) = found {
+            out.push_str(&format!("\nDefined in `{}`", summary.file_name()));
+            if summary.depth == Depth::Words {
+                out.push_str(&format!(", line {}", item.line + 1));
+            }
+        }
+        Some(out)
+    }
+
+    /// Types and fields of a bibliography.
+    fn hover_entry(&self, id: FileId, offset: usize) -> Option<(String, u32, u32)> {
+        let file = self.file(id).filter(|file| file.kind == FileKind::Bib)?;
+        let entries = crate::bib::entries(&file.text);
+        let entry = entries.iter().find(|entry| entry.kind.0 <= offset && offset <= entry.kind.1)?;
+        let kind = known().entry(&file.text[entry.kind.0..entry.kind.1])?;
+        let needed: Vec<String> = kind.required.iter().map(|names| names.join(" or ")).collect();
+        let needed = if needed.is_empty() { "nothing".to_owned() } else { needed.join(", ") };
+        let text = format!("**{}** needs {needed}\n\nOften also: {}", kind.name, kind.common.join(", "));
+        Some((text, entry.kind.0 as u32, entry.kind.1 as u32))
+    }
+
+    pub fn signature(&self, id: FileId, offset: usize) -> Option<Signature> {
+        let file = self.file(id).filter(|file| file.kind != FileKind::Bib)?;
+        let from = offset.saturating_sub(4000);
+        let from = (from..=offset).find(|&at| file.text.is_char_boundary(at))?;
+        let place = place(file.text.get(from..offset)?)?;
+        let word = place.command;
+        let space = if place.environment { Space::Environment } else { Space::Macro };
+        let own = self.definitions(space, hash(word.as_bytes()), id).next();
+        let own = own.and_then(|(id, fact)| Some((self.file(id)?, fact)));
+        let (shape, about) = if let Some((file, fact)) = own {
+            let before = &file.text[fact.from as usize..fact.start as usize];
+            let source = &file.text[fact.start as usize..fact.to as usize];
+            (signature(before, source, word.len()), comment(&file.text, fact.from as usize))
+        } else if let Some(item) = self.item(id, word, place.environment).filter(|item| !item.signature.is_empty()) {
+            (item.signature.to_owned(), item.about.to_owned())
+        } else {
+            let (summary, item) = self.installed_definition(id, word, place.environment)?;
+            (summary.signature(item).to_owned(), format!("Defined in `{}`", summary.file_name()))
+        };
+        if shape.is_empty() {
+            return None;
+        }
+        let label = written(word, place.environment, &shape);
+        let mut at = (label.len() - shape.len()) as u32;
+        let (mut ranges, mut active, mut needed, mut optional) = (Vec::new(), None, 0, 0);
+        let count = file.text[from..offset].get(place.start..place.open).unwrap_or_default();
+        let (braces, brackets) = groups(count);
+        for argument in arguments(&shape) {
+            let length = if argument.name == "*" { 1 } else { argument.name.len() as u32 + 2 };
+            if argument.name != "*" {
+                let turn = if argument.optional { optional == brackets } else { needed == braces };
+                if active.is_none() && argument.optional == place.optional && turn {
+                    active = Some(ranges.len() as u32);
+                }
+                if argument.optional {
+                    optional += 1;
+                } else {
+                    needed += 1;
+                }
+                ranges.push((at, at + length));
+            }
+            at += length;
+        }
+        Some(Signature { label, about, arguments: ranges, active })
+    }
+}
+
+/// How many `{..}` and `[..]` are closed in the text between a command and the
+/// argument with the cursor.
+fn groups(text: &str) -> (usize, usize) {
+    let (mut depth, mut braces, mut brackets) = (0usize, 0usize, 0);
+    let named = text.starts_with("\\begin{");
+    for byte in text.bytes() {
+        match byte {
+            b'{' | b'[' => depth += 1,
+            b'}' | b']' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    *(if byte == b'}' { &mut braces } else { &mut brackets }) += 1;
+                }
+            }
+            _ => {}
+        }
+    }
+    (braces.saturating_sub(named.into()), brackets)
+}

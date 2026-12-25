@@ -23,7 +23,7 @@ with tempfile.TemporaryDirectory() as directory:
     stage = pathlib.Path(directory)
     paper = stage / 'smoke.tex'
     paper.write_text('\\section{Hello}\nA short paragraph.\n', encoding='utf-8')
-    for command in [('format', str(paper)), ('format', '--check', str(paper)), ('lint', str(paper))]:
+    for command in [('format', str(paper)), ('format', '--check', str(paper)), ('check', str(paper))]:
         subprocess.run([str(binary), '--no-config', *command], check=True)
     messages = [
         {'jsonrpc': '2.0', 'id': 1, 'method': 'initialize', 'params': {'capabilities': {}}},
@@ -49,8 +49,6 @@ with tempfile.TemporaryDirectory() as directory:
     paper.unlink()
     shutil.copy2(binary, stage / name)
     shutil.copy2(args.source / 'LICENSE', stage / 'LICENSE')
-    for notice in ['unicode-math.LICENSE', 'unicode-math.NOTICE']:
-        shutil.copy2(args.source / 'crates/tex-ls-parser/data' / notice, stage / notice)
     args.output.mkdir(parents=True, exist_ok=True)
     suffix = '.zip' if 'windows' in args.target else '.tar.gz'
     archive = args.output / f'tex-ls-{args.target}{suffix}'

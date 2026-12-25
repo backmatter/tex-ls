@@ -1,0 +1,14 @@
+{
+  "tex-ls": {
+    "command": "tex-ls",
+    "args": ["lsp"],
+    "extensionToLanguage": {
+      ".tex": "latex",
+      ".ltx": "latex",
+      ".tikz": "latex",
+      ".sty": "latex",
+      ".cls": "latex",
+      ".bib": "bibtex"
+    }
+  }
+}

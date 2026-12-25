@@ -1,101 +1,72 @@
 # Formatting
 
-Format LaTeX documents, packages, and classes (`.tex`, `.sty`, `.cls`, `.clo`, `.dtx`,
-`.ins`, `.def`, and `.lco`), and BibTeX bibliographies (`.bib` and `.bibtex`).
+The formatter indents, lines up tables, tidies blanks and, if you ask for it,
+fills paragraphs. It handles documents (`.tex`, `.ltx`, `.tikz`), packages and
+classes (`.sty`, `.cls`, `.def` and their relatives), their documented sources
+(`.dtx`), and bibliographies (`.bib`).
 
 ```sh
-tex-ls format paper.tex bibliography.bib  # rewrite files
-tex-ls format - < paper.tex              # stdin → stdout
-tex-ls format --check paper.tex          # diff; non-zero if unformatted
+tex-ls format paper.tex      # change a file
+tex-ls format .              # change every file of the project
+tex-ls format --diff .       # change nothing, show what would change
+tex-ls format --check .      # change nothing, list the files that would change
+tex-ls format - < paper.tex  # from standard input to standard output
 ```
 
-Piped input also works without `-`; interactive use requires paths. `--check`
-requires files and prints a diff and summary to stdout. Add `--quiet` for just
-filenames and the summary. `--color always|never` overrides terminal detection;
-`NO_COLOR` disables automatic color.
+`--check` and `--diff` end with status 1 if something would change.
+`--stdin-filepath PATH` says which file standard input is, so that its settings
+apply and a bibliography is formatted as one.
 
 ## Paragraphs
 
-By default the formatter keeps the line breaks inside a paragraph as written and
-normalizes spacing and indentation around them, so a first run produces a small
-diff. To fill paragraphs, choose a width or a wrap mode:
+Line ends in a paragraph stay as they are, so the first run changes little. To
+fill paragraphs, choose a width or another mode:
 
 ```sh
-tex-ls format --line-width 80 paper.tex   # fill to 80 columns
-tex-ls format --wrap sentence paper.tex   # one sentence per line
+tex-ls format --line-width 80 paper.tex  # lines of up to 80 characters
+tex-ls format --wrap sentence paper.tex  # a line for each sentence
 ```
 
-The same choices are `line-width` and `wrap` under `[format]`.
+The [configuration](../reference/configuration.md#format) has the same settings
+under `[format]`, and options of the command line take precedence. `tex-ls init`
+writes a file that shows them all.
 
-## Style options
+## What it does not touch
 
-CLI flags such as `--line-width`, `--indent-width`, `--item-indent`, and `--wrap`
-override `[format]` settings for one run. See the
-[configuration reference](../reference/configuration.md#format) for defaults.
-Run `tex-ls init` for a starter configuration. `--config PATH` selects a file;
-`--no-config` ignores discovered configuration.
+Only blanks and line ends change, and only where TeX does not print the
+difference. So a command that tex-ls does not know cannot be damaged, and a
+second run changes nothing.
 
-## Turning the formatter off
+- What TeX reads as it is stays: `verbatim`, `lstlisting`, `\verb`, URLs and
+  comments. Declare environments of your own that work like them in
+  [`[environments]`](../reference/configuration.md#environments).
+- Definitions, TikZ pictures and other programs keep their shape. They move as a
+  whole.
+- In a `.dtx` file, the documentation is formatted behind its `%`. The code of the
+  package stays.
+- A file with an unbalanced brace or environment is left alone, and so is one
+  that is not UTF-8. The command says so and goes on with the others.
+- Files that [`exclude`](../reference/configuration.md#exclude) or `.gitignore`
+  leaves out are only formatted if you name them.
+
+Changes of the text itself, such as `$$a$$` to `\[a\]`, are
+[repairs](linting.md#repairs): `tex-ls check --fix`.
+
+## Turning it off
 
 ```tex
-% tex-ls-format skip: hand-aligned table
+% tex-ls-format skip: lined up by hand
 \begin{tabular}{ll}
   a   &   b \\
   ccc &   d \\
 \end{tabular}
 ```
 
-| Scope | Directive |
+| For | Comment |
 | --- | --- |
-| Next construct | `% tex-ls-format skip` |
-| Region | `% tex-ls-format off` … `% tex-ls-format on` |
-| Whole file | `% tex-ls-format skip-file` |
+| what follows | `% tex-ls-format skip` |
+| a part of the file | `% tex-ls-format off` … `% tex-ls-format on` |
+| the whole file | `% tex-ls-format skip-file` |
 
-An unmatched `off` runs to the end of the file. Any directive can carry an optional
-`: reason`. Bare `% tex-ls skip`, `off`/`on`, and `skip-file` also suppress linting;
-`% tex-ls-lint` suppresses only diagnostics (see [linting](linting.md)).
-
-Directives must be `%` comments. A `.dtx` documentation margin is not a comment;
-directives work inside its `macrocode` chunks. Exclude files by path with
-`exclude`/`extend-exclude` in [configuration](../reference/configuration.md).
-
-## Guarantees
-
-The formatter refuses inputs with parser diagnostics and leaves those files
-unchanged. Run `tex-ls lint` to locate the parse errors. Arbitrary catcode
-changes and macro-generated delimiters are outside the surface grammar; for
-example, changing `%` into an ordinary character can make balanced TeX appear
-unclosed to the parser. Extremely deep nesting also produces a diagnostic.
-BibTeX values ending in a concatenation `#`, empty `@string` or `@preamble`
-bodies, and a missing comma between a citation key and its fields also produce
-diagnostics and remain unchanged. Empty value groups such as `@string{x={}}` are
-valid. Bibliography comments retain their attachment across LF, CRLF, and CR line
-endings.
-The default `comment` reader requires an exact physical `\end{comment}` line.
-An exact verbatim-package setup in the source enables its spaced or midline closer
-and keeps the text after that closer active. Altered or ambiguous definitions use
-the default profile.
-
-Standalone `\IncludeInRelease` calls assume the standard kernel reader when the
-source defines neither the command nor its forwarding helpers. Dates remain
-ordinary source, an initial name token is stringified, and the description is
-protected token data. Local bindings require the complete, exact kernel definition
-profile. Ordinary replacements and altered or partial helper definitions retain
-ordinary arguments.
-
-When source catcode changes leave lexical ownership uncertain, formatting preserves
-those tokens and their immediately adjacent whitespace except configured line
-endings. Independent prose gaps still normalize. Range formatting refuses that
-document because it cannot prove a safe replacement.
-
-Formatting is idempotent and changes trivia only. Comments and protected bodies
-such as `verbatim`, `lstlisting`, and `\verb` are preserved except configured line
-endings, including trailing spaces and tabs inside comment tokens. Declare custom
-protected environments or begin/end aliases in
-[`[environments]`](../reference/configuration.md#environments).
-
-With stable prose wrapping, overflow takes precedence over authored line breaks.
-If a continuation indent would cause greater overflow, the formatter can retain a
-small overflow on the preceding line instead.
-
-Content rewrites such as `x^{2}` to `x^2` are lint fixes; use `tex-ls lint --fix`.
+Behind a colon there is room for a reason. `% tex-ls skip` and its relatives,
+without `-format`, turn off the [rules](linting.md#comments) as well.

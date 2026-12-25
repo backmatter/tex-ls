@@ -1,0 +1,184 @@
+use std::path::{Path, PathBuf};
+use texls::config::Config;
+use texls::format::Part;
+use texls::project::{FileKind, Project, scan_file};
+
+fn edited(path: &str, text: &str, config: &str, part: &Part) -> Result<String, String> {
+    let mut project = Project::new(vec![PathBuf::from("/p")]);
+    project.install(None);
+    let mut config = Config::parse(config, PathBuf::from("/p"));
+    config.source = PathBuf::from("/p/tex-ls.toml");
+    project.configure(Path::new("/p"), Some(config));
+    let path = Path::new(path);
+    let scan = scan_file(text, FileKind::of(path).unwrap(), project.wrappers());
+    project.set(path, text.to_owned(), scan, None);
+    project.join();
+    let id = project.id(path).unwrap();
+    let mut edits = project.format(id, None, part)?;
+    edits.sort_by_key(|edit| edit.0);
+    let mut out = text.to_owned();
+    for (start, end, new) in edits.iter().rev() {
+        out.replace_range(*start as usize..*end as usize, new);
+    }
+    Ok(out)
+}
+
+/// Formats a text, and checks that doing it again changes nothing.
+#[track_caller]
+fn becomes(text: &str, config: &str, wanted: &str) {
+    let once = edited("/p/a.tex", text, config, &Part::All).unwrap();
+    assert_eq!(once, wanted);
+    assert_eq!(edited("/p/a.tex", &once, config, &Part::All).unwrap(), wanted, "a second pass");
+}
+
+#[test]
+fn environments_items_and_groups_are_indented() {
+    becomes(
+        "\\section{One} Text   starts. \\begin{itemize} \\item one\ntwo \\item[x] three\n\\begin{center}\nfour\n\\end{center}\n\\end{itemize}\n\n\n\n{\\small\nfive\n}\n",
+        "",
+        "\\section{One}\nText starts.\n\\begin{itemize}\n  \\item one\n        two\n  \\item[x] three\n        \\begin{center}\n          four\n        \\end{center}\n\\end{itemize}\n\n{\\small\n  five\n}\n",
+    );
+    becomes(
+        "\\begin{itemize}\n\\item one\ntwo\n\\end{itemize}\n",
+        "[format]\nindent-width = 4\nitem-indent = \"none\"\n",
+        "\\begin{itemize}\n    \\item one\n    two\n\\end{itemize}\n",
+    );
+}
+
+#[test]
+fn no_blank_appears_where_it_would_print() {
+    // The missing blanks matter to TeX, and so do the ones after `%`.
+    let text = "word\\begin{center}a\\end{center}word\\footnote{%\n  note}%\nword\n";
+    let out = edited("/p/a.tex", text, "[format]\nwrap = \"reflow\"\n", &Part::All).unwrap();
+    let squeezed = |text: &str| text.split_whitespace().map(str::to_owned).collect::<Vec<_>>();
+    assert_eq!(squeezed(&out), squeezed(text));
+    assert!(out.contains("word\\begin{center}a\\end{center}word\\footnote{%\n"), "{out}");
+}
+
+#[test]
+fn what_tex_reads_as_it_is_stays() {
+    let text = "\\begin{verbatim}\n  a   b\n     c\n\\end{verbatim}\n\\verb|a   b| and\n% tex-ls-format off\na    b\n% tex-ls-format on\n";
+    becomes(text, "", text);
+    // A program keeps its shape and moves as a whole.
+    becomes(
+        "\\begin{center}\n\\begin{tikzpicture}\n      \\draw (0,0)\n         -- (1,1);\n\\end{tikzpicture}\n\\end{center}\n",
+        "",
+        "\\begin{center}\n  \\begin{tikzpicture}\n    \\draw (0,0)\n       -- (1,1);\n  \\end{tikzpicture}\n\\end{center}\n",
+    );
+}
+
+#[test]
+fn tables_line_up_if_they_fit() {
+    becomes(
+        "\\begin{tabular}{ll} \\hline\na&b\\\\ \\hline\nccc & d \\\\[2pt]\n\\multicolumn{2}{c}{long} \\\\\n\\end{tabular}\n",
+        "",
+        "\\begin{tabular}{ll}\n  \\hline\n  a   & b \\\\ \\hline\n  ccc & d \\\\[2pt]\n  \\multicolumn{2}{c}{long} \\\\\n\\end{tabular}\n",
+    );
+    becomes(
+        "\\begin{align}\na&=b\\\\\nccc&=d+e\n\\end{align}\n",
+        "",
+        "\\begin{align}\n  a   &=b   \\\\\n  ccc &=d+e\n\\end{align}\n",
+    );
+    let wide = format!("\\begin{{tabular}}{{ll}}\n  a & {} \\\\\n  bbbb & c \\\\\n\\end{{tabular}}\n", "x".repeat(90));
+    becomes(&wide, "", &wide);
+}
+
+#[test]
+fn text_is_wrapped_in_the_way_that_was_asked_for() {
+    let text = "One two three four. Five six\nseven, e.g. eight nine. Ten eleven\n\\cite{a} twelve.\n";
+    let mode = |name: &str| format!("[format]\nwrap = \"{name}\"\nline-width = 30\n");
+    becomes(text, &mode("preserve"), text);
+    becomes(
+        text,
+        &mode("reflow"),
+        "One two three four. Five six\nseven, e.g. eight nine. Ten\neleven \\cite{a} twelve.\n",
+    );
+    becomes(
+        text,
+        &mode("sentence"),
+        "One two three four.\nFive six seven, e.g. eight nine.\nTen eleven \\cite{a} twelve.\n",
+    );
+    becomes(
+        text,
+        &mode("semantic"),
+        "One two three four.\nFive six\nseven, e.g. eight nine.\nTen eleven\n\\cite{a} twelve.\n",
+    );
+    // Lines that fit stay, so that a small edit gives a small change.
+    let steady = "One two three four five\nsix seven eight nine ten\neleven twelve.\n";
+    becomes(steady, &mode("stable"), steady);
+    becomes(
+        "Das gilt z.B. Hier nicht. Ende\n",
+        "[format]\nwrap = \"sentence\"\nlang = \"de\"\n",
+        "Das gilt z.B. Hier nicht.\nEnde\n",
+    );
+    becomes(
+        "Read Abk. Two is one. End\n",
+        "[format]\nwrap = \"sentence\"\n[format.no-break-abbreviations]\ndefault = [\"Abk.\"]\n",
+        "Read Abk. Two is one.\nEnd\n",
+    );
+    // `\\citep` belongs to the sentence before it, and `\\cite` to where it is.
+    becomes(
+        "One.\n\\citep{a} Two. \\cite{b} three.\n\\cite{c} four.\n",
+        &mode("sentence"),
+        "One. \\citep{a} Two. \\cite{b} three.\n\\cite{c} four.\n",
+    );
+    // A line with nothing but commands is no text.
+    becomes("\\maketitle\n\\noindent\nWord\nword\n", &mode("reflow"), "\\maketitle\n\\noindent\nWord word\n");
+}
+
+#[test]
+fn long_formulas_break_before_a_relation() {
+    let settings = |math: &str| format!("[format]\nline-width = 30\nwrap = \"reflow\"\nmath-wrap = \"{math}\"\n");
+    let text = "\\begin{equation}\na = b + c\n+ dddddddddd + eeeeeeeeee\n+ f\n\\end{equation}\n";
+    becomes(
+        text,
+        &settings("preserve"),
+        "\\begin{equation}\n  a = b + c\n  + dddddddddd + eeeeeeeeee\n  + f\n\\end{equation}\n",
+    );
+    becomes(
+        text,
+        &settings("break"),
+        "\\begin{equation}\n  a = b + c + dddddddddd\n  + eeeeeeeeee + f\n\\end{equation}\n",
+    );
+    becomes(
+        text,
+        &settings("single-line"),
+        "\\begin{equation}\n  a = b + c + dddddddddd + eeeeeeeeee + f\n\\end{equation}\n",
+    );
+}
+
+#[test]
+fn line_ends_follow_the_file_or_the_settings() {
+    becomes("a  b\r\nc\r\n", "", "a b\r\nc\r\n");
+    becomes("a  b\r\nc", "[format]\nline-ending = \"lf\"\n", "a b\nc\n");
+    becomes(
+        "a\n\\begin{verbatim}\nb\n\\end{verbatim}\n",
+        "[format]\nline-ending = \"crlf\"\n",
+        "a\r\n\\begin{verbatim}\r\nb\r\n\\end{verbatim}\r\n",
+    );
+}
+
+#[test]
+fn only_the_wanted_lines_change() {
+    let text = "a  b\nc  d\ne  f\n";
+    assert_eq!(edited("/p/a.tex", text, "", &Part::Lines(vec![(6, 8)])).unwrap(), "a  b\nc d\ne  f\n");
+    let typed = "\\begin{center}\n  a  b\n    \\end{center}\n";
+    assert_eq!(edited("/p/a.tex", typed, "", &Part::Indent(38)).unwrap(), "\\begin{center}\n  a  b\n\\end{center}\n");
+}
+
+#[test]
+fn broken_files_are_left_alone() {
+    for text in ["\\begin{center}\na  b\n", "a  {b\n", "a  $b\n\nc\n"] {
+        let error = edited("/p/a.tex", text, "", &Part::All).unwrap_err();
+        assert!(error.starts_with("line "), "{error}");
+    }
+}
+
+#[test]
+fn entries_have_one_field_in_each_line() {
+    let text = "@Article{b,Title={B\n  c},\nYEAR=2000}\n@string{x = \"y\"}\nA note.\n@book{a, title = {A},}\n";
+    let wanted = "@article{b,\n  title = {B\n           c},\n  year  = 2000\n}\n@string{x = \"y\"}\nA note.\n@book{a,\n  title = {A},\n}\n";
+    let once = edited("/p/a.bib", text, "", &Part::All).unwrap();
+    assert_eq!(once, wanted);
+    assert_eq!(edited("/p/a.bib", &once, "", &Part::All).unwrap(), wanted);
+}

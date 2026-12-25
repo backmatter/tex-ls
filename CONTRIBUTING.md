@@ -1,12 +1,10 @@
 # Contributing
 
-Install rustup, a native linker, Python 3.11+, and Node for host replay.
-`rust-toolchain.toml` pins the compiler, components, and WASM target.
-The wasm-bindgen CLI must match `Cargo.lock`:
+Install rustup and a native linker. `rust-toolchain.toml` pins the compiler, its
+components and the target for web pages. There is nothing else to set up:
 
 ```sh
-cargo install --locked wasm-bindgen-cli --version 0.2.130
-cargo build --workspace --locked
+cargo run -- check path/to/project
 cargo run -- lsp
 ```
 
@@ -14,79 +12,65 @@ cargo run -- lsp
 
 ```sh
 cargo fmt --all -- --check
-cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
-cargo test --workspace --all-features --locked
-RUSTDOCFLAGS="-D warnings" cargo doc --workspace --all-features --no-deps --locked
-python3 scripts/check_architecture.py
-cargo build -p tex-ls-browser -p tex-ls-parser -p tex-ls-formatter --all-features --locked --target wasm32-unknown-unknown
-bash scripts/check_host_parity.sh
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --locked
+RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked
 ```
 
-Host replay needs Bash, Node, and wasm-bindgen. Run timing checks without concurrent
-builds. See [performance checks](benches/README.md) for benchmarks.
+One test formats and edits random texts. `ROUNDS=100000 cargo test --test core
+arbitrary` runs it longer, and `ROUNDS=5000..9000` runs it on other texts.
 
-For keyval signatures or optional-argument lowering, install `pdflatex` and
-`pdftotext` and `pdftoppm` (Poppler). The fixtures use geometry, graphicx, PGF/TikZ, listings, pgfplots,
-siunitx, enumitem, caption, hyperref, tabularray, amsmath, and empheq, plus the
-`example-image` asset from mwe. Then run:
+The module for web pages needs Node and the version of wasm-bindgen that
+`Cargo.lock` has:
 
 ```sh
-cargo build --release --locked
-bash scripts/check_typeset_stability.sh
+cargo install --locked wasm-bindgen-cli --version 0.2.130
+cargo build -p tex-ls-browser --profile browser --locked --target wasm32-unknown-unknown
+wasm-bindgen --target nodejs --out-dir target/page target/wasm32-unknown-unknown/browser/tex_ls_browser.wasm
+node browser/test.mjs target/page
 ```
 
-This check compares extracted text and rendered pages, including graphics, color,
-and geometry. Compiler errors fail the check; failed runs retain logs, PDFs and
-page images in `target/typeset-stability/`.
+`lab/` has what is not a test because it needs real documents, TeX or another
+server. Each script says how it is used. `CORPUS` is a folder with one LaTeX
+project per folder.
 
-Optional parser and corpus checks:
-
-```sh
-TEX_LS_PROPERTY_CASES=4096 cargo test -p tex-ls-parser --test all property_losslessness::
-bash scripts/fetch_gate_corpora.sh
-cargo build --release --locked
-bash scripts/check_gate_baselines.sh
-bash scripts/check_reparse_baselines.sh
-```
+| Script | What it checks |
+| --- | --- |
+| `tidy.py` | Formatting twice changes nothing more, and the PDFs keep their pages. With `--fix`: TeX has no more errors after all safe repairs. |
+| `plant.py` | How many mistakes are found that it puts into copies of real documents. |
+| `agree.py` | Where two servers disagree on the same documents. |
+| `answers.py` | What two servers answer at the same places. |
+| `tally.py` | How often each rule reports something. |
+| `speed.py` | [How fast servers are](docs/development/performance.md). |
+| `page.mjs` | The module in the worker of a web editor. |
 
 ## Changes
 
-Use Conventional Commit PR titles, for example `feat: support project-local
-builds` or `fix: refresh installed packages`. PRs are squash-merged, using the PR
+Use Conventional Commit PR titles, for example `feat: complete the options of a
+class` or `fix: find labels in subfigures`. PRs are squash-merged, using the PR
 title as the commit subject. Release-plz prepares versions and changelogs from
-those commits; the server and bundled VS Code extension share one release version.
-See [distribution](docs/development/distribution.md) for the release procedure.
+those commits. The server and the VS Code extension share one version. See
+[distribution](docs/development/distribution.md) for releases.
 
-Follow the [architecture](docs/development/architecture.md). Include a regression
-case for bug fixes and describe how the change was checked. Review snapshot diffs
-when updating them with `INSTA_UPDATE=always cargo test --workspace`.
+Follow the [architecture](docs/development/architecture.md). Add a case for a bug
+that you fix, and say how you checked the change.
 
-Language metadata lives in `crates/tex-ls-parser/data/`. Run `scripts/gen_*.py`
-without arguments to check generated data, or with `--write` to regenerate it.
-All generators use pinned sources. CWL, math-symbol and package-name generators
-also have offline `--selftest` checks. The BibLaTeX generator fetches the 3.21
-model; `--def PATH` accepts an offline copy with the same SHA-256. The package
-generator likewise validates the decompressed TeX Live 2025 database hash.
-Edit curated signatures directly.
+A new rule goes into `src/rules.rs`, or into `src/check.rs` if it needs more than
+its own file, with a case in `tests/rules/cases.rs`. Then
+`UPDATE=1 cargo test --test rules` writes the reference pages and the list of
+rules in `tex-ls.schema.json`.
 
-New lint rules belong in `crates/tex-ls-analysis/src/linter/rules/` or its BibTeX
-counterpart. Register their metadata and add positive and negative cases. Regenerate
-rule references with `cargo run --locked --example docgen`. Update the configuration
-schema with `UPDATE_EXPECTED=1 cargo test --test all config_schema`.
+What LaTeX's own commands are for is in `data/latex.txt`, written by hand. Do not
+copy descriptions from manuals or other projects. What the packages of TeX Live
+define is in `data/packages.txt` and `data/catalog.txt`. To make them again from
+an installation:
 
-Retain upstream attribution and licenses. Contributions use the project's MIT license.
+```sh
+cargo run --release --example catalog -- /usr/share/tlpkg/texlive.tlpdb
+```
 
-Run `cargo deny --all-features check` for advisories, sources, dependency versions
-and production licenses. The policy enables all features. Advisory and source checks
-include development dependencies;
-the license policy excludes test-only dependencies, including the pinned GPL texlab
-comparison parser. Adding one to production would subject it to the production policy.
+`cargo deny check` looks at advisories, sources and licenses of dependencies.
+Contributions use the project's MIT license.
 
-## Distribution
-
-VS Code client changes live in `editors/vscode`. Run `vp install`, `vp pm audit`, `vp run test`, and
-the real-editor integration tests described in the
+VS Code client changes live in `editors/vscode`. See the
 [extension development guide](docs/development/vscode.md).
-
-See [distribution](docs/development/distribution.md) for prebuilt executables,
-installers, Homebrew, and Mason updates.

@@ -16,9 +16,9 @@ TEX_LS_TEST_SERVER="$PWD/../../target/debug/tex-ls" vp run test:integration
 
 On Windows, set `TEX_LS_TEST_SERVER` to the absolute path of `tex-ls.exe` before
 running the test command. The integration test launches an isolated VS Code with
-temporary user settings and projects. On headless Linux, use
-`xvfb-run -a vp run test:integration`. Linux tests use X11 so focus-sensitive
-commands also work on an isolated display. `VSCODE_EXECUTABLE_PATH` selects an existing
+temporary user settings and projects. On Linux it opens no window if there is no
+display, so `env -u DISPLAY -u WAYLAND_DISPLAY vp run test:integration` leaves your
+screen alone. `VSCODE_EXECUTABLE_PATH` selects an existing
 VS Code Electron executable, such as `/usr/share/code/code`, rather than the
 `bin/code` or `/usr/bin/code` launcher. Otherwise the test downloads VS Code. `VSCODE_TEST_VERSION`
 selects a version, defaulting to stable.
@@ -33,9 +33,8 @@ Build a release binary, then package a VSIX:
 node scripts/package.mjs --binary ../../target/release/tex-ls --target linux-x64
 ```
 
-The script verifies the binary against `texLsServerVersion` in `package.json`, includes the
-server's license notices, rebuilds the bundle, and runs `vsce package --no-dependencies`, so
-no `node_modules` ship. `.vscodeignore` lists the files the VSIX contains. Output goes to the repository's `dist/` directory.
+The script verifies the binary against `texLsServerVersion` in `package.json`, rebuilds the
+bundle, and runs `vsce package --no-dependencies`, so no `node_modules` ship. `.vscodeignore` lists the files the VSIX contains. Output goes to the repository's `dist/` directory.
 For an Extension Development Host, open this directory in VS Code and launch it
 with `--extensionDevelopmentPath` pointing here. Configure `tex-ls.server.path`
 in that window or package once to populate `server/`. Run `vp run build` first.
