@@ -75,7 +75,7 @@ a busy machine.
 | format | 26 | 241 |
 | memory, MB | 4 | 5 |
 | module, MB | 2.7 | 7.7 |
-| module, compressed | 0.8 | 2.5 |
+| module, compressed | 0.9 | 2.5 |
 
 ## How it is measured
 
