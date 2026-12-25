@@ -7,3 +7,6 @@ overrides:
   "@azure/identity": "4.14.1"
   # GHSA-g3hv-75wg-m249; vsce still requests ^10.
   "minimatch": "^11.0.4"
+  # GHSA-wp8c-jm64-5g84 and GHSA-rfgr-cjwv-66j6; vsce requests older ones.
+  "parse5": "^8.1.1"
+  "semver": "^7.8.6"

@@ -235,7 +235,6 @@ hyphenation{words}  Where words may be divided
 frenchspacing  Same space after sentences as after words
 nonfrenchspacing  More space after sentences
 listfiles  Lists the used files in the log
-includegraphics*[options]{image}  Image
 frontmatter  Pages before the main part of a book
 mainmatter  Main part of a book
 backmatter  Pages after the main part of a book
@@ -886,6 +885,7 @@ qedsymbol  End mark of a proof
 bm{body}  Bold math
 
 [graphicx]
+includegraphics*[options]{image}  Image
 graphicspath{directories}  Folders to look for images in
 DeclareGraphicsExtensions{extensions}  Endings to try for images
 rotatebox[options]{angle}{text}  Turned box

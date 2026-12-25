@@ -81,6 +81,8 @@ pub struct Client {
     pub links: bool,
     pub shared_range: bool,
     pub snippets: bool,
+    /// It shows a package next to a name.
+    pub label_details: bool,
     /// It takes diagnostics from the server instead of asking for them.
     pub takes_reports: bool,
     pub shows_documents: bool,
@@ -277,6 +279,7 @@ impl<H: Host> Session<H> {
             links: text["definition"]["linkSupport"] == true,
             shared_range: has(&text["completion"]["completionList"]["itemDefaults"], "editRange"),
             snippets: text["completion"]["completionItem"]["snippetSupport"] == true,
+            label_details: text["completion"]["completionItem"]["labelDetailsSupport"] == true,
             takes_reports: !text["publishDiagnostics"].is_null() || text["diagnostic"].is_null(),
             shows_documents: client["window"]["showDocument"]["support"] == true,
             watches: workspace["didChangeWatchedFiles"]["dynamicRegistration"] == true,

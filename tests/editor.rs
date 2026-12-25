@@ -194,6 +194,45 @@ fn a_completion_loads_its_package_and_describes_itself() {
 }
 
 #[test]
+fn a_completion_names_its_package_and_fits_what_is_there() {
+    let item = |answer: &Value, label: &str| {
+        let items = answer["items"].as_array().unwrap();
+        items.iter().find(|item| item["label"] == label).unwrap_or_else(|| panic!("no {label}")).clone()
+    };
+    let head = "\\documentclass{article}\\usepackage{graphicx}\\begin{document}\n";
+    // Beside the description, where the editor has a place for it.
+    let mut editor = Editor::new();
+    let answer = editor.here("completion", "main.tex", &format!("{head}\\includeg¦"));
+    assert_eq!(item(&answer, "includegraphics")["detail"], "Image — graphicx");
+    let details = json!({"textDocument": {"completion": {"completionItem": {"labelDetailsSupport": true}}}});
+    let mut editor = Editor::with(Value::Null, details);
+    let answer = editor.here("completion", "main.tex", &format!("{head}\\includeg¦"));
+    let found = item(&answer, "includegraphics");
+    assert_eq!((&found["detail"], &found["labelDetails"]["description"]), (&json!("Image"), &json!("graphicx")));
+
+    let head = "\\documentclass{article}\\begin{document}\n";
+    let mut editor = Editor::new();
+    editor.open("main.tex", head);
+    // An editor may filter a whole answer by itself. It has to ask again when
+    // there are more names, or some that it would not find.
+    for (typed, more) in [("\\textb", false), ("\\sect", true), ("\\", true)] {
+        let answer = editor.here("completion", "main.tex", &format!("{head}{typed}¦"));
+        assert_eq!(answer["isIncomplete"], more, "{typed}");
+    }
+
+    // The brace that an editor adds by itself closes the `\end`.
+    for text in ["\\begin{cent¦", "\\begin{cent¦}"] {
+        let text = format!("{head}{text}\n\\end{{document}}\n");
+        let answer = editor.here("completion", "main.tex", &text);
+        let edit = &item(&answer, "center")["textEdit"];
+        let new = edit["newText"].as_str().unwrap().replace("$0", "").replace("\\}", "}").replace("\\\\", "\\");
+        let after = apply(&cursor(&text).0, &json!([{"range": edit["range"], "newText": new}]));
+        assert_eq!(after.matches('}').count(), after.matches('{').count(), "{after}");
+        assert!(after.contains("\\end{center}\n\\end{document}"), "{after}");
+    }
+}
+
+#[test]
 fn hovers_signatures_and_definitions_reach_into_packages() {
     let mut editor = Editor::new();
     let head = "\\documentclass{article}\\usepackage{amsmath}\\newcommand{\\pair}[2][x]{(#1,#2)}\n\\begin{document}\n";

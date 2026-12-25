@@ -736,6 +736,11 @@ impl Project {
         self.stale = true;
     }
 
+    /// Whether more is known soon: the host still looks for or reads packages.
+    pub fn is_reading(&self) -> bool {
+        self.installed.is_none() || !self.unread.is_empty()
+    }
+
     pub fn installed(&self) -> Option<&Arc<Installed>> {
         self.installed.as_ref()
     }

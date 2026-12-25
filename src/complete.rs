@@ -34,6 +34,8 @@ pub struct Completion<'a> {
     pub snippet: Option<String>,
     /// A package that has to be loaded for it.
     pub needs: Option<&'a str>,
+    /// The package that defines it, or nothing.
+    pub package: &'a str,
     pub source: Source<'a>,
 }
 
@@ -247,7 +249,7 @@ impl<'a> List<'a> {
             true => 0,
             false => self.counts.get(&(hash(label.as_bytes()) as u32)).copied().unwrap_or(0),
         };
-        let item = Completion { label, sort, snippet: None, needs: None, source };
+        let item = Completion { label, sort, snippet: None, needs: None, package: "", source };
         self.items.push(((rank, class, Reverse(count), item.label.len()), item));
         self.items.last_mut().map(|(_, item)| item)
     }
@@ -273,6 +275,11 @@ fn stops(signature: &str, from: usize) -> String {
         name => format!("{{${{{}:{name}}}}}", index + from),
     });
     stops.collect()
+}
+
+/// `graphicx` for `graphicx.sty`.
+fn package_name(file: &str) -> &str {
+    file.strip_suffix(".sty").or(file.strip_suffix(".cls")).unwrap_or(file)
 }
 
 fn escape(text: &str) -> String {
@@ -511,7 +518,14 @@ impl Project {
                     Cow::Owned(name[name.len() - length - suffix.len()..name.len() - suffix.len()].to_owned())
                 }
             };
-            Completion { label, sort: Sort::Reference, snippet: None, needs: None, source: Source::Fact(file, fact) }
+            Completion {
+                label,
+                sort: Sort::Reference,
+                snippet: None,
+                needs: None,
+                package: "",
+                source: Source::Fact(file, fact),
+            }
         });
         items.collect()
     }
@@ -555,23 +569,24 @@ impl Project {
         for item in known().items.iter().filter(|item| item.nature.is_none() && self.loads(id, item.package)) {
             if let Some(found) = list.add(1, item.name, Sort::Command, about(item)) {
                 found.snippet = snippet(item.name, item.signature);
+                found.package = item.package;
             }
         }
         for summary in self.reaches(id).flat_map(|reach| &reach.files) {
             for item in summary.definitions.iter().filter(|item| !item.environment) {
                 let name = summary.name(item);
-                if typed.is_empty() || typed.starts_with(|first: char| name.starts_with(first)) {
-                    let source = Source::Text(summary.file_name().into());
-                    if let Some(found) = list.add(2, name, Sort::Command, source) {
-                        found.snippet = snippet(name, summary.signature(item));
-                    }
+                if (typed.is_empty() || typed.starts_with(|first: char| name.starts_with(first)))
+                    && let Some(found) = list.add(2, name, Sort::Command, Source::None)
+                {
+                    found.snippet = snippet(name, summary.signature(item));
+                    found.package = package_name(summary.file_name());
                 }
             }
         }
         for item in known().items.iter().filter(|item| item.nature.is_none() && !item.package.is_empty()) {
             if let Some(found) = list.add(3, item.name, Sort::Command, about(item)) {
                 found.snippet = snippet(item.name, item.signature);
-                found.needs = Some(item.package);
+                (found.needs, found.package) = (Some(item.package), item.package);
             }
         }
         list.finish(limit)
@@ -615,12 +630,14 @@ impl Project {
             if let Some(found) =
                 list.add(if loaded { 2 } else { 4 }, item.name, Sort::Environment, Source::Text(item.about.into()))
             {
-                found.needs = (!loaded).then_some(item.package);
+                (found.needs, found.package) = ((!loaded).then_some(item.package), item.package);
             }
         }
         for summary in self.reaches(id).flat_map(|reach| &reach.files) {
             for item in summary.definitions.iter().filter(|item| item.environment) {
-                list.add(3, summary.name(item), Sort::Environment, Source::Text(summary.file_name().into()));
+                if let Some(found) = list.add(3, summary.name(item), Sort::Environment, Source::None) {
+                    found.package = package_name(summary.file_name());
+                }
             }
         }
         out.items = list.finish(limit);
@@ -636,7 +653,9 @@ impl Project {
         if !begins || !matches!(line, "" | "}") || closed {
             return;
         }
-        out.end = offset + line.len();
+        // A brace that is there closes the `\end`. Some editors insert at the
+        // cursor and do not replace what is behind it.
+        let brace = if line.is_empty() { "\\}" } else { "" };
         for item in &mut out.items {
             let (nature, stops) = self.shape(id, &item.label);
             let (inner, last) = match nature {
@@ -644,7 +663,7 @@ impl Project {
                 _ => ("", ""),
             };
             let label = escape(&item.label);
-            item.snippet = Some(format!("{label}\\}}{stops}\n\t{inner}$0{last}\n\\\\end{{{label}\\}}"));
+            item.snippet = Some(format!("{label}\\}}{stops}\n\t{inner}$0{last}\n\\\\end{{{label}{brace}"));
         }
     }
 

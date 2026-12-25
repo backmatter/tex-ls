@@ -10,9 +10,9 @@ use crate::rules::{self, Diagnostic, Severity};
 use crate::scan::Kind;
 use crate::session::{Host, Reply, Session, write_range};
 use crate::text::position;
-use crate::uri::{from_uri, to_uri};
+use crate::uri::{from_uri, slashed, to_uri};
 use serde_json::Value;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 const INVALID: i32 = -32602;
 const FAILED: i32 = -32803;
@@ -322,7 +322,8 @@ impl<H: Host> Session<H> {
 
     fn completion(&self, id: FileId, at: usize, _: &Value, out: &mut Json) -> Reply {
         self.completed.set(id);
-        let mut answer = self.project.complete(id, at, 200);
+        const LIMIT: usize = 200;
+        let mut answer = self.project.complete(id, at, LIMIT);
         if let Some(files) = answer.files.take() {
             self.complete_files(id, &files, at, &mut answer);
         }
@@ -331,7 +332,13 @@ impl<H: Host> Session<H> {
         let range = std::str::from_utf8(&range.0).unwrap_or_default();
         let file = self.project.file(id);
         let typed = file.and_then(|file| file.text.get(answer.start..at)).unwrap_or_default();
-        out.raw("{\"isIncomplete\":true,");
+        // An editor may go on by itself with all names that start like this. It
+        // cannot find the ones that match in the middle.
+        let whole = answer.items.len() < LIMIT
+            && typed.len() != 1
+            && answer.items.iter().all(|item| item.label.starts_with(typed))
+            && !self.project.is_reading();
+        out.raw("{\"isIncomplete\":").raw(if whole { "false," } else { "true," });
         if self.client.shared_range {
             out.raw("\"itemDefaults\":{\"editRange\":").raw(range).raw("},");
         }
@@ -350,6 +357,12 @@ impl<H: Host> Session<H> {
             });
             detail.clear();
             self.project.describe_completion(item, &mut detail);
+            if self.client.label_details && !item.package.is_empty() {
+                out.raw(",\"labelDetails\":{\"description\":").text(item.package).raw("}");
+            } else if item.needs.is_none() && !item.package.is_empty() {
+                detail.push_str(if detail.is_empty() { "" } else { " — " });
+                detail.push_str(item.package);
+            }
             if let Some(package) = item.needs {
                 detail.push_str(if detail.is_empty() { "needs " } else { " — needs " });
                 detail.push_str(package);
@@ -426,6 +439,7 @@ impl<H: Host> Session<H> {
             sort: if is_folder { Sort::Folder } else { Sort::File },
             snippet: None,
             needs: None,
+            package: "",
             source: Source::None,
         }));
     }
@@ -892,20 +906,19 @@ impl<H: Host> Session<H> {
             return Err((FAILED, "the file is not part of a project".to_owned()));
         };
         let file = self.project.file(id).expect("just found");
-        let shown = |path: &Path| path.display().to_string();
-        out.raw("{\"path\":").text(&shown(&file.path));
+        out.raw("{\"path\":").text(&slashed(&file.path));
         let config = self.project.config(&file.path);
         out.raw(",\"settings\":");
         match config.source.as_os_str().is_empty() {
             true => out.null(),
-            false => drop(out.text(&shown(&config.source)).raw("")),
+            false => drop(out.text(&slashed(&config.source)).raw("")),
         }
         out.raw(",\"installation\":").raw(match &self.project.installed {
             None => "\"searching\"",
             Some(installed) if installed.is_catalog() => "\"none\"",
             Some(_) => "\"found\"",
         });
-        let roots = self.project.roots_of(id).map(shown);
+        let roots = self.project.roots_of(id).map(slashed);
         out.raw(",\"candidateRoots\":").list(roots, |out, root| {
             out.text(&root);
         });
@@ -922,11 +935,11 @@ impl<H: Host> Session<H> {
             })
         });
         out.raw(",\"edges\":").list(edges, |out, (from, to)| {
-            out.raw("{\"from\":").text(&shown(&from.path)).raw(",\"to\":").text(&shown(&to.path)).raw("}");
+            out.raw("{\"from\":").text(&slashed(&from.path)).raw(",\"to\":").text(&slashed(&to.path)).raw("}");
         });
         out.raw(",\"documents\":").list(self.project.documents(id), |out, &document| {
             let files = self.project.document_files(document);
-            let paths = files.iter().filter_map(|&id| self.project.file(id)).map(|file| shown(&file.path));
+            let paths = files.iter().filter_map(|&id| self.project.file(id)).map(|file| slashed(&file.path));
             out.raw("{\"root\":").text(&paths.clone().next().unwrap_or_default());
             out.raw(",\"files\":").list(paths, |out, path| {
                 out.text(&path);
