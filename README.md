@@ -15,7 +15,7 @@ A language server, formatter, and linter for LaTeX and BibTeX.
   before.
 - **Answers scripts and agents** on the command line with the same knowledge.
 
-It opens a project of a thousand files in about a hundredth of a second, and most
+It opens a project of a thousand files in a few hundredths of a second, and most
 answers take well under a millisecond. See
 [the measurements](docs/development/performance.md).
 
