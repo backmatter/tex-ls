@@ -13,5 +13,5 @@ crate-type = ["cdylib"]
 
 [dependencies]
 serde_json.workspace = true
-tex-ls = { path = ".." }
+tex-ls = { path = "..", version = "0.1" }
 wasm-bindgen = "=0.2.130"

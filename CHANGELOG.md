@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## [0.1.9](https://github.com/backmatter/tex-ls/compare/v0.1.8...v0.1.9) - 2026-12-26
+
+### Added
+- Find what stops TeX, and explain it like texe ([#24](https://github.com/backmatter/tex-ls/pull/24))
+- Finish what you type in VS Code ([#25](https://github.com/backmatter/tex-ls/pull/25))
+
+### Fixed
+- Accept the best suggestion in VS Code: `\cit` inserted `\nocite`, and `$\alp` inserted `\Alph` ([#25](https://github.com/backmatter/tex-ls/pull/25))
+
 ## [0.1.8](https://github.com/backmatter/tex-ls/compare/v0.1.7...v0.1.8) - 2026-12-26
 
 ### Added

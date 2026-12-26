@@ -21,8 +21,7 @@ def configuration(tag):
     manifests = ["Cargo.toml"] + [f"{member}/Cargo.toml" for member in root["workspace"]["members"]]
     for path in manifests:
         manifest = tomllib.loads(git("show", f"{revision}:{path}"))
-        if path != "Cargo.toml":
-            patches[manifest["package"]["name"]] = {"git": repository, "rev": revision}
+        patches[manifest["package"]["name"]] = {"git": repository, "rev": revision}
         for section in ["dependencies", "dev-dependencies", "build-dependencies"]:
             for name, dependency in manifest.get(section, {}).items():
                 if isinstance(dependency, dict) and "git" in dependency:
