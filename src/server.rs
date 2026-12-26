@@ -613,7 +613,15 @@ impl<W: Write> Server<W> {
 
     /// Lets the editor show a line that a PDF viewer asks for.
     fn show(&mut self, path: &Path, line: u32, column: u32) -> io::Result<()> {
-        let known = self.session.project.id(path).and_then(|id| self.session.project.file(id));
+        let project = &self.session.project;
+        let known = project.id(path).and_then(|id| project.file(id));
+        // The viewer can know the same folder by another name.
+        let real = |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
+        let inside = || project.roots.iter().any(|root| real(path).starts_with(real(root)));
+        if known.is_none() && !project.roots.is_empty() && !inside() {
+            // It belongs in another editor.
+            return Err(io::ErrorKind::NotFound.into());
+        }
         let mut params = Json::default();
         params.raw("{\"uri\":").text(&known.map_or_else(|| to_uri(path), |file| file.uri.clone()));
         params.raw(",\"takeFocus\":true,\"selection\":");

@@ -326,12 +326,10 @@ fn a_viewer_and_the_editor_find_each_other() {
     let source = client.folder.join("c/a.tex");
     assert_eq!(text.unwrap(), format!("2 {} {}\n", source.display(), pdf.display()));
 
+    let meeting = client.folder.join("ipc");
     let inverse = |file: &std::path::Path| {
         let mut command = Command::new(env!("CARGO_BIN_EXE_tex-ls"));
-        command
-            .args(["inverse-search", "--line1", "2", "--input"])
-            .arg(file)
-            .env("TEX_LS_IPC_DIR", client.folder.join("ipc"));
+        command.args(["inverse-search", "--line1", "2", "--input"]).arg(file).env("TEX_LS_IPC_DIR", &meeting);
         command.stderr(Stdio::null()).status().unwrap().success()
     };
     assert!(inverse(&source));
@@ -343,6 +341,16 @@ fn a_viewer_and_the_editor_find_each_other() {
     };
     assert_eq!(asked["params"]["uri"], client.uri("c/a.tex").as_str());
     assert_eq!(asked["params"]["selection"]["start"]["line"], 1);
+    // The same folder by another name, and a file of somebody else.
+    let link = client.folder.with_extension("link");
+    let _ = std::fs::remove_file(&link);
+    std::os::unix::fs::symlink(&client.folder, &link).unwrap();
+    assert!(inverse(&link.join("c/a.tex")));
+    std::fs::remove_file(&link).unwrap();
+    let other = client.folder.with_extension("tex");
+    std::fs::write(&other, "").unwrap();
+    assert!(!inverse(&other));
+    std::fs::remove_file(&other).unwrap();
     client.close();
 }
 

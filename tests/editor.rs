@@ -437,6 +437,14 @@ fn blocks_fold_and_grow_and_change_their_names_together() {
     for wanted in [(0, 3), (5, 6)] {
         assert!(folds.contains(&wanted), "{folds:?}");
     }
+    // Two packages of one command are in one place.
+    editor.open(
+        "loads.tex",
+        "\\documentclass{article}\n\\usepackage{amsmath,amsthm}\n\\usepackage{\n  graphicx,\n  xcolor,\n}\n",
+    );
+    let loads = editor.about("foldingRange", "loads.tex", json!({}));
+    let loads: Vec<_> = loads.as_array().unwrap().iter().map(|fold| (&fold["startLine"], &fold["endLine"])).collect();
+    assert_eq!(loads, [(&json!(1), &json!(5))]);
     let twins = editor.here("linkedEditingRange", "main.tex", &text.replace('¦', "").replacen("center", "cen¦ter", 1));
     let lines: Vec<&Value> = twins["ranges"].as_array().unwrap().iter().map(|range| &range["start"]["line"]).collect();
     assert_eq!(lines, [1, 3]);
