@@ -1,5 +1,9 @@
 import * as path from 'node:path';
 
+// Documents that belong to tex-ls. Other extensions, and VS Code itself, have
+// names of their own for packages, classes and documented sources.
+export const languages = ['latex', 'tex', 'latex-expl3', 'doctex', 'bibtex'];
+
 interface Configuration {
   get<T>(key: string): T | undefined;
 }
@@ -18,6 +22,10 @@ export function serverSettings(config: Configuration) {
     diagnostics: { compiler: config.get<boolean>('diagnostics.compiler') },
     outline: config.get<object>('outline'),
     inlayHints: config.get<object>('inlayHints'),
+    forwardSearch: {
+      executable: config.get<string>('forwardSearch.executable')?.trim() || null,
+      args: config.get<string[]>('forwardSearch.args'),
+    },
   };
 }
 
@@ -27,6 +35,18 @@ export function serverCommand(extensionPath: string, override: string, platform 
     return override;
   }
   return path.join(extensionPath, 'server', platform === 'win32' ? 'tex-ls.exe' : 'tex-ls');
+}
+
+// What to tell somebody whose place in the PDF could not be shown.
+export function forwardSearchProblem(answer: { outcome?: string; path?: string; message?: string } | null) {
+  switch (answer?.outcome) {
+    case 'launched': return undefined;
+    case 'unconfigured': return 'Choose a PDF viewer first: set tex-ls.forwardSearch.executable and its arguments.';
+    case 'missingPdf': return `There is no PDF yet at ${answer.path}. Build the document with SyncTeX data first.`;
+    case 'ambiguousRoot': return 'Several documents contain this file. Name the main one with root in [build] of tex-ls.toml.';
+    case 'launchFailed': return `The PDF viewer did not start. ${answer.message}`;
+    default: return 'This file is not part of a document that has a PDF.';
+  }
 }
 
 export async function withCurrentDocument<T>(

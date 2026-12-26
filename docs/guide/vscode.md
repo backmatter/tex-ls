@@ -18,6 +18,33 @@ If your project has a `tex-ls.toml` file, tex-ls uses its formatting and checkin
 rules. This lets coauthors use the same preferences. See the
 [configuration reference](../reference/configuration.md) for the available options.
 
+## Show a line in your PDF viewer
+
+Let TeX write SyncTeX data, for example with `latexmk -pdf -synctex=1`. Then name your
+viewer in the settings:
+
+```json
+{
+  "tex-ls.forwardSearch.executable": "zathura",
+  "tex-ls.forwardSearch.args": ["--synctex-forward", "%l:1:%f", "%p"]
+}
+```
+
+`%f` is the source file, `%p` the PDF and `%l` the line. The arguments for other
+viewers are in [Between source and PDF](editor-setup.md#between-source-and-pdf), and
+so is the way back from the PDF.
+
+Run **tex-ls: Show in PDF Viewer**, or give it a key in **Keyboard Shortcuts**:
+
+```json
+{ "key": "ctrl+alt+j", "command": "tex-ls.showInPdf", "when": "editorLangId == latex" }
+```
+
+## Next to other LaTeX extensions
+
+Other extensions, and VS Code itself, have names of their own for some files: `tex`,
+`latex-expl3` and `doctex`. tex-ls works in those as well.
+
 ## Supported systems
 
 The extension needs VS Code 1.91 or later. Packages are prepared for Linux,
@@ -48,5 +75,5 @@ select **tex-ls**, and choose **Trace**. For full message contents, also set
 `tex-ls.trace.server` to `verbose`. Logs may include document text and file paths;
 review them before sharing.
 
-tex-ls helps edit your source files. Compiler setup and PDF tools are separate;
+tex-ls helps edit your source files. Compiler and PDF viewer are separate programs;
 see [texe](https://github.com/backmatter/texe) for that project.

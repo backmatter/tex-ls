@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { test } = require('node:test');
-const { serverCommand, serverSettings, withCurrentDocument } = require('../src/settings.ts');
+const { forwardSearchProblem, languages, serverCommand, serverSettings, withCurrentDocument } = require('../src/settings.ts');
 const { Registry, parseRawGrammar } = require('vscode-textmate');
 const oniguruma = require('vscode-oniguruma');
 
@@ -17,13 +17,36 @@ test('configuration preserves nested server settings and excludes client setting
   const values = {
     'lineWidth': 72, 'texmf.enabled': false, 'texmf.roots': ['/packages'],
     'forwardSearch.args': ['%p', '%l', '%f'], 'outline': { labels: false },
-    'server.path': '/unrelated', 'trace.server': 'verbose',
+    'forwardSearch.executable': ' zathura ', 'server.path': '/unrelated', 'trace.server': 'verbose',
   };
   const settings = JSON.parse(JSON.stringify(serverSettings({ get: (key) => values[key] })));
   assert.deepEqual(settings, {
     lineWidth: 72, texmf: { enabled: false, roots: ['/packages'] },
     diagnostics: {}, outline: { labels: false },
+    forwardSearch: { executable: 'zathura', args: ['%p', '%l', '%f'] },
   });
+  assert.equal(serverSettings({ get: () => undefined }).forwardSearch.executable, null);
+});
+
+test('a place that the PDF viewer cannot show is explained', () => {
+  assert.equal(forwardSearchProblem({ outcome: 'launched' }), undefined);
+  assert.match(forwardSearchProblem({ outcome: 'unconfigured' }), /tex-ls\.forwardSearch\.executable/);
+  assert.match(forwardSearchProblem({ outcome: 'missingPdf', path: '/p/main.pdf' }), /\/p\/main\.pdf/);
+  assert.match(forwardSearchProblem({ outcome: 'launchFailed', message: 'x: not found' }), /x: not found/);
+  assert.ok(forwardSearchProblem(null));
+});
+
+test('documents that other extensions name differently start the server', () => {
+  const { activationEvents, contributes } = require('../package.json');
+  const own = contributes.languages.map((language) => language.id);
+  for (const language of languages) {
+    // VS Code starts an extension by itself only for its own languages.
+    assert.ok(own.includes(language) || activationEvents.includes(`onLanguage:${language}`), language);
+    for (const command of contributes.commands.filter((command) => command.enablement)) {
+      const pattern = new RegExp(command.enablement.match(/=~ \/(.*)\/$/)[1]);
+      assert.ok(pattern.test(language), `${command.command} in ${language}`);
+    }
+  }
 });
 
 test('formatting rejects edits after document changes, close, or cancellation', async () => {
@@ -281,7 +304,7 @@ test('semantic purposes have neutral theme fallbacks and font-only defaults', ()
 
 
 test('client advertises custom semantic purposes after the standard feature', () => {
-  const { semanticHighlighting } = require('../src/semanticHighlighting.ts');
+  const { semanticHighlighting } = require('../src/features.ts');
   const capabilities = {
     experimental: { existingCapability: true },
     textDocument: { semanticTokens: { tokenTypes: ['macro', 'variable'], tokenModifiers: ['declaration'] } },

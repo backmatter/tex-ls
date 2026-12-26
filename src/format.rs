@@ -259,6 +259,14 @@ impl Project {
         if let Some(at) = memchr::memchr_iter(b'\r', text.as_bytes()).find(|&at| alone(at)) {
             return Err(format!("line {} ends with a carriage return alone", line(at as u32)));
         }
+        // Only a line that ends an environment moves while somebody types.
+        let ends = |at: u32| {
+            let words = text[file.scan.lines[line(at) - 1] as usize..at as usize].trim_start();
+            words.starts_with("\\end{") && words.ends_with('}')
+        };
+        if matches!(part, Part::Indent(at) if !ends(*at)) {
+            return Ok(Vec::new());
+        }
         let style = self.style(id, file, tab);
         let silence = Silence::read(text, &file.scan, file.kind == FileKind::Bib);
         let keeps = |start: u32, end: u32| silence.as_ref().is_some_and(|silence| silence.keeps(start, end));
@@ -293,11 +301,7 @@ impl Project {
             Part::Indent(at) => {
                 let start = file.scan.lines[line(*at) - 1] as usize;
                 let typed = &text[start..*at as usize];
-                let words = typed.trim_start();
-                if !words.starts_with("\\end{") || !words.ends_with('}') {
-                    return Ok(Vec::new());
-                }
-                let first = (*at as usize - words.len()) as u32;
+                let first = (*at as usize - typed.trim_start().len()) as u32;
                 let found = edits.into_iter().find(|(_, end, _)| *end == first);
                 let new = found.and_then(|(.., new)| new.rsplit('\n').next().map(str::to_owned));
                 return Ok(new.map(|new| (start as u32, first, new)).into_iter().collect());

@@ -75,3 +75,8 @@ algorithm2e.sty: ruled vlined boxed linesnumbered noend longend shortend comment
 titlesec.sty: rm sf tt md bf up it sl sc big medium small tiny raggedleft center raggedright compact explicit
 parskip.sty: skip= indent= tocskip=
 setspace.sty: singlespacing onehalfspacing doublespacing
+\newgeometry: =\geometry
+\tcbset: =tcolorbox
+\microtypesetup: =microtype.sty
+\ExecuteBibliographyOptions: =biblatex.sty
+\setcitestyle: =natbib.sty

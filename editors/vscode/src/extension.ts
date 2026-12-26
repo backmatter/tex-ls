@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 import { LanguageClient, type LanguageClientOptions } from 'vscode-languageclient/node';
-import { semanticHighlighting } from './semanticHighlighting';
-import { serverCommand, serverSettings, withCurrentDocument } from './settings';
+import { semanticHighlighting, suggestArguments } from './features';
+import { forwardSearchProblem, languages, serverCommand, serverSettings, withCurrentDocument } from './settings';
 
 let controller: Controller | undefined;
 
@@ -37,7 +37,7 @@ class Controller {
     const command = serverCommand(this.context.extensionPath,
       vscode.workspace.getConfiguration('tex-ls').get<string>('server.path', ''));
     const options: LanguageClientOptions = {
-      documentSelector: ['latex', 'bibtex'].flatMap((language) =>
+      documentSelector: languages.flatMap((language) =>
         ['file', 'untitled'].map((scheme) => ({ language, scheme }))),
       initializationOptions: settings(),
       outputChannel: this.output,
@@ -64,7 +64,7 @@ class Controller {
     };
     this.output.appendLine(`Starting ${command} lsp`);
     const client = new LanguageClient('tex-ls', 'tex-ls', { command, args: ['lsp'] }, options);
-    client.registerFeature(semanticHighlighting);
+    client.registerFeatures([semanticHighlighting, suggestArguments]);
     this.client = client;
     try {
       await client.start();
@@ -81,14 +81,12 @@ class Controller {
     }
   }
 
-  async inspectProject(uri: vscode.Uri): Promise<unknown> {
+  async execute<T>(command: string, argument: object): Promise<T> {
     await this.pending;
     if (!this.client?.isRunning()) {
       throw new Error('tex-ls is not running. Use tex-ls: Restart Language Server.');
     }
-    return this.client.sendRequest('workspace/executeCommand', {
-      command: 'tex-ls.inspectProject', arguments: [{ uri: uri.toString() }],
-    });
+    return this.client.sendRequest('workspace/executeCommand', { command, arguments: [argument] });
   }
 
   async dispose(): Promise<void> {
@@ -114,7 +112,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   register('tex-ls.showOutput', () => output.show());
   const sourceDocument = () => {
     const document = vscode.window.activeTextEditor?.document;
-    if (!document || !['latex', 'bibtex'].includes(document.languageId)
+    if (!document || !languages.includes(document.languageId)
       || !['file', 'untitled'].includes(document.uri.scheme)) {
       throw new Error('Open a LaTeX or BibTeX document first.');
     }
@@ -127,12 +125,26 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       'vscode.executeCodeActionProvider', document.uri,
       new vscode.Range(0, 0, 0, 0), 'source.fixAll.tex-ls',
     );
-    if (document.isClosed || document.version !== version
-      || vscode.window.activeTextEditor?.document !== document) return false;
+    // The edit is for this text, whatever has the focus by now.
+    if (document.isClosed || document.version !== version) return false;
     const fix = actions?.find((action): action is vscode.CodeAction =>
       'edit' in action && action.kind?.value === 'source.fixAll.tex-ls' && !!action.edit);
     if (!fix?.edit) return false;
     return vscode.workspace.applyEdit(fix.edit);
+  });
+
+  register('tex-ls.showInPdf', async () => {
+    const source = sourceDocument();
+    const { line, character } = vscode.window.activeTextEditor!.selection.active;
+    const answer = await server.execute<{ outcome: string; path?: string; message?: string } | null>(
+      'tex-ls.forwardSearch', { uri: source.uri.toString(), position: { line, character } });
+    const problem = forwardSearchProblem(answer);
+    if (!problem) return true;
+    const about = answer?.outcome === 'unconfigured' ? ['Open Settings'] : [];
+    void vscode.window.showWarningMessage(problem, ...about).then((choice) => {
+      if (choice) void vscode.commands.executeCommand('workbench.action.openSettings', 'tex-ls.forwardSearch');
+    });
+    return false;
   });
 
   // Keep one read-only report per window. Inspection never writes project files.
@@ -149,7 +161,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     if (source.uri.scheme !== 'file') {
       throw new Error('Save this document before inspecting its project.');
     }
-    const result = await server.inspectProject(source.uri);
+    const result = await server.execute('tex-ls.inspectProject', { uri: source.uri.toString() });
     report = JSON.stringify(result, null, 2) + '\n';
     reportChanged.fire(reportUri);
     const document = await vscode.workspace.openTextDocument(reportUri);

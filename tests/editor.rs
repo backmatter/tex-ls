@@ -1185,6 +1185,12 @@ fn completion_knows_more_places() {
         \\label{here}\\begin{document}\n";
     for (text, wanted) in [
         ("\\hyperref[he¦]{a}", "here"),
+        ("\\AtBeginEnvironment{lem¦}{x}", "lemma"),
+        ("\\renewenvironment{lem¦}{x}{y}", "lemma"),
+        ("\\PassOptionsToPackage{x}{ow¦}", "own"),
+        ("\\theoremstyle{def¦}", "definition"),
+        ("\\rowcolors{1}{bri¦}{white}", "brick"),
+        ("\\newgeometry{marg¦}", "margin"),
         ("\\lstset{language=myl¦}", "mylang"),
         ("\\lstset{language=Pyt¦}", "Python"),
         ("\\begin{lstlisting}[style=pl¦]", "plain"),
@@ -1314,4 +1320,90 @@ fn a_selection_grows_by_whole_commands() {
         range = &range["parent"];
     }
     assert_eq!(shown, ["b", "{b}", "\\frac{b}{c}", "\\frac{b}{c} d", "all"]);
+}
+
+#[test]
+fn an_editor_that_sorts_by_itself_keeps_the_order() {
+    let mut editor = Editor::new();
+    let head = "\\documentclass{article}\n\\begin{document}\n";
+    for (typed, first) in
+        [("\\cit¦", "cite"), ("$\\alp¦", "alpha"), ("\\sec¦", "section"), ("\\usepackage{amsm¦", "amsmath")]
+    {
+        let found = editor.here("completion", "main.tex", &format!("{head}{typed}"));
+        assert_eq!(labels_of(&found)[0], first);
+        let word = typed.trim_end_matches('¦').rsplit(['\\', '{']).next().unwrap();
+        for item in found["items"].as_array().unwrap() {
+            // What starts with the typed text, and is more than it, fits equally well.
+            let text = item["filterText"].as_str().or(item["label"].as_str()).unwrap();
+            assert!(text.starts_with(word) && text != word, "{typed}: {item}");
+        }
+    }
+}
+
+#[test]
+fn a_completion_goes_on_in_an_argument_that_has_some() {
+    let client = |more: Value| json!({"textDocument": {"completion": {"completionItem": {"snippetSupport": true}}}, "experimental": more});
+    let head = "\\documentclass{article}\n\\newcommand{\\figref}[1]{\\ref{fig:#1}}\n\\begin{document}\n";
+    let item = |more: Value, name: &str| {
+        let mut editor = Editor::with(Value::Null, client(more));
+        let found = editor.here("completion", "main.tex", &format!("{head}\\{name}¦"));
+        let items = found["items"].as_array().unwrap();
+        let item = items.iter().find(|item| item["label"] == name).unwrap();
+        (item["textEdit"]["newText"].as_str().unwrap().to_owned(), item["command"]["command"].clone())
+    };
+    for (name, new) in [
+        ("cite", "cite{$1}"),
+        ("figref", "figref{$1}"),
+        ("begin", "begin{$1}"),
+        ("textcolor", "textcolor{$1}{${2:text}}"),
+    ] {
+        assert_eq!(
+            item(json!({"texSuggestArguments": true}), name),
+            (new.to_owned(), json!("editor.action.triggerSuggest"))
+        );
+    }
+    // There is nothing to choose from, or nobody who would open a list.
+    assert_eq!(item(json!({"texSuggestArguments": true}), "section"), ("section{${1:title}}".to_owned(), Value::Null));
+    assert_eq!(item(json!({}), "cite"), ("cite{${1:keys}}".to_owned(), Value::Null));
+}
+
+#[test]
+fn a_new_line_goes_on_with_the_list() {
+    let mut editor = Editor::new();
+    for (text, wanted) in [
+        // The next item, and with a label if the last one has one.
+        (
+            "\\begin{itemize}\n  \\item a\n  ¦\n\\end{itemize}\n",
+            "\\begin{itemize}\n  \\item a\n  \\item \n\\end{itemize}\n",
+        ),
+        (
+            "\\begin{description}\n\\item[a] b\n¦\n\\end{description}\n",
+            "\\begin{description}\n\\item[a] b\n\\item[\n\\end{description}\n",
+        ),
+        // An item without a text ends the list, except for the first.
+        (
+            "\\begin{itemize}\n  \\item a\n  \\item\n  ¦\n\\end{itemize}\n",
+            "\\begin{itemize}\n  \\item a\n  \n\\end{itemize}\n",
+        ),
+        ("\\begin{itemize}\n  \\item\n  ¦\n\\end{itemize}\n", ""),
+        // An item goes on, or is cut in two.
+        ("\\begin{itemize}\n  \\item a\n  ¦\n  b\n\\end{itemize}\n", ""),
+        ("\\begin{itemize}\n  \\item a\n  ¦b\n\\end{itemize}\n", ""),
+        ("\\begin{itemize}\n  \\item a\n  b\n  ¦\n\\end{itemize}\n", ""),
+        // No list, or a line that is no item.
+        ("\\begin{center}\n  a\n  ¦\n\\end{center}\n", ""),
+        ("\\begin{verbatim}\n\\item a\n¦\n\\end{verbatim}\n", ""),
+        ("\\begin{itemize}\n  \\item a % b\n  ¦\n\\end{itemize}\n", ""),
+        ("\\begin{itemize}\n  \\itemsep a\n  ¦\n\\end{itemize}\n", ""),
+        // An environment that begins gets its end.
+        ("\\begin{center}\n  ¦\nx\n", "\\begin{center}\n  \n\\end{center}\nx\n"),
+        ("  \\begin{itemize}\n    ¦\n  x\n", "  \\begin{itemize}\n    \\item \n  \\end{itemize}\n  x\n"),
+        ("\\begin{center}\n  ¦\n\\end{center}\n", ""),
+    ] {
+        let (plain, position) = cursor(text);
+        editor.open("main.tex", &plain);
+        let more = json!({"position": position, "ch": "\n", "options": {"tabSize": 2, "insertSpaces": true}});
+        let edits = editor.about("onTypeFormatting", "main.tex", more);
+        assert_eq!(apply(&plain, &edits), if wanted.is_empty() { &plain } else { wanted }, "{text}");
+    }
 }

@@ -42,6 +42,11 @@
   },
   "qna": "https://github.com/backmatter/tex-ls/issues",
   "main": "./dist/extension.js",
+  "activationEvents": [
+    "onLanguage:tex",
+    "onLanguage:latex-expl3",
+    "onLanguage:doctex"
+  ],
   "extensionKind": [
     "workspace"
   ],
@@ -91,7 +96,11 @@
           ".lco",
           ".bbx",
           ".cbx",
-          ".lbx"
+          ".lbx",
+          ".ldf",
+          ".ins",
+          ".tikz",
+          ".pgf"
         ],
         "configuration": "./language-configuration.json"
       },
@@ -132,7 +141,9 @@
     "configurationDefaults": {
       "[latex]": {
         "editor.tabSize": 2,
-        "editor.insertSpaces": true
+        "editor.insertSpaces": true,
+        "editor.formatOnType": true,
+        "editor.linkedEditing": true
       },
       "[bibtex]": {
         "editor.tabSize": 2,
@@ -174,13 +185,19 @@
         "command": "tex-ls.fixAll",
         "title": "Fix All Safe Issues",
         "category": "tex-ls",
-        "enablement": "editorLangId == latex || editorLangId == bibtex"
+        "enablement": "editorLangId =~ /^(latex|tex|latex-expl3|doctex|bibtex)$/"
+      },
+      {
+        "command": "tex-ls.showInPdf",
+        "title": "Show in PDF Viewer",
+        "category": "tex-ls",
+        "enablement": "resourceScheme == file && editorLangId =~ /^(latex|tex|latex-expl3|doctex|bibtex)$/"
       },
       {
         "command": "tex-ls.showProject",
         "title": "Inspect Project",
         "category": "tex-ls",
-        "enablement": "resourceScheme == file && (editorLangId == latex || editorLangId == bibtex)"
+        "enablement": "resourceScheme == file && editorLangId =~ /^(latex|tex|latex-expl3|doctex|bibtex)$/"
       },
       {
         "command": "tex-ls.restartServer",
@@ -197,11 +214,15 @@
       "commandPalette": [
         {
           "command": "tex-ls.fixAll",
-          "when": "editorLangId == latex || editorLangId == bibtex"
+          "when": "editorLangId =~ /^(latex|tex|latex-expl3|doctex|bibtex)$/"
+        },
+        {
+          "command": "tex-ls.showInPdf",
+          "when": "resourceScheme == file && editorLangId =~ /^(latex|tex|latex-expl3|doctex|bibtex)$/"
         },
         {
           "command": "tex-ls.showProject",
-          "when": "resourceScheme == file && (editorLangId == latex || editorLangId == bibtex)"
+          "when": "resourceScheme == file && editorLangId =~ /^(latex|tex|latex-expl3|doctex|bibtex)$/"
         }
       ]
     },
@@ -349,6 +370,21 @@
           "default": false,
           "scope": "machine-overridable",
           "description": "Index only texmf.roots. Ignore kpsewhich, system fallback paths, and inherited TEXINPUTS. Useful for pinned or project-local toolchains."
+        },
+        "tex-ls.forwardSearch.executable": {
+          "type": "string",
+          "default": "",
+          "scope": "machine-overridable",
+          "description": "Program of your PDF viewer, for tex-ls: Show in PDF Viewer. The PDF needs SyncTeX data."
+        },
+        "tex-ls.forwardSearch.args": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "scope": "machine-overridable",
+          "description": "Arguments for the PDF viewer. %f is the source file, %p the PDF, %l the line, and %% a percent sign."
         },
         "tex-ls.diagnostics.compiler": {
           "type": "boolean",

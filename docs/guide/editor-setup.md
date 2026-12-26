@@ -222,6 +222,17 @@ for about 25 languages. An editor that colors C, C++, JavaScript, TypeScript, JS
 CSS and HTML itself says so with `experimental.texEmbeddedHighlighting`, and
 tex-ls leaves those to it.
 
+## While you type
+
+With formatting while typing (`textDocument/onTypeFormatting`), a new line in a list
+starts the next `\item`, one behind an `\item` without a text ends the list, and one
+behind a `\begin{...}` without its other half adds the `\end`. An `\end{...}` goes below
+its `\begin`.
+
+An editor that knows the command `editor.action.triggerSuggest`, as VS Code does, can
+say so with `experimental.texSuggestArguments`. The completion of `\cite` then ends in
+empty braces and opens the list of keys.
+
 ## If something is wrong
 
 Run the command `tex-ls.inspectProject` with `[{"uri": "file:///path/main.tex"}]`,
