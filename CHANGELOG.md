@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+## [0.1.8](https://github.com/backmatter/tex-ls/compare/v0.1.7...v0.1.8) - 2026-12-26
+
+### Added
+- Replace the core with our own language server ([#19](https://github.com/backmatter/tex-ls/pull/19))
+
+### Documentation
+- *(vscode)* Rewrite the store page and its search words ([#21](https://github.com/backmatter/tex-ls/pull/21))
+
+### Fixed
+- Correct what a review of the new engine found ([#22](https://github.com/backmatter/tex-ls/pull/22))
+
 ## [0.1.7](https://github.com/backmatter/tex-ls/compare/v0.1.6...v0.1.7) - 2026-12-05
 
 ### Fixed
