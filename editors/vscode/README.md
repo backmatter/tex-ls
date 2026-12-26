@@ -8,7 +8,7 @@ commands work across all files.
 
 - **Nothing to set up.** Install it and open a `.tex` or `.bib` file. The language
   server is included, and you do not need a TeX installation.
-- **Fast.** A project of 1,000 files opens in about a hundredth of a second, and
+- **Fast.** A project of 1,000 files opens in a few hundredths of a second, and
   most answers take well under a millisecond
   ([how it was measured](https://github.com/backmatter/tex-ls/blob/main/docs/development/performance.md)).
 - **Quiet when unsure.** It reports a mistake only if it can be sure of it.
