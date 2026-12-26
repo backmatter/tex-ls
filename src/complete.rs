@@ -252,6 +252,17 @@ pub struct Place<'a> {
     pub start: usize,
 }
 
+/// Commands that take the name of an environment that exists, apart from
+/// `\begin` and `\end`.
+const ENVIRONMENTS: &[&str] = &[
+    "renewenvironment",
+    "RenewDocumentEnvironment",
+    "AtBeginEnvironment",
+    "AtEndEnvironment",
+    "BeforeBeginEnvironment",
+    "AfterEndEnvironment",
+];
+
 /// Finds the innermost argument around the end of `text`.
 pub fn place(text: &str) -> Option<Place<'_>> {
     let bytes = text.as_bytes();
@@ -404,11 +415,12 @@ impl<'a> List<'a> {
     }
 }
 
-/// `{${1:name}}` for each argument that has to be there.
-fn stops(signature: &str, from: usize) -> String {
+/// `{${1:name}}` for each argument that has to be there. Those that `is_bare`
+/// chooses have no name in them.
+fn stops(signature: &str, from: usize, is_bare: impl Fn(usize, &str) -> bool) -> String {
     let needed = arguments(signature).filter(|argument| !argument.optional);
     let stops = needed.enumerate().map(|(index, argument)| match argument.name {
-        "arg" => format!("{{${}}}", index + from),
+        name if name == "arg" || is_bare(index, name) => format!("{{${}}}", index + from),
         name => format!("{{${{{}:{name}}}}}", index + from),
     });
     stops.collect()
@@ -598,6 +610,13 @@ impl Project {
             out.items = list.finish(limit);
             return;
         }
+        let packages = match place.command {
+            "RequirePackageWithOptions" | "IfPackageLoadedTF" if first => Some(Role::Package),
+            "PassOptionsToPackage" if place.groups == 1 => Some(Role::Package),
+            "LoadClassWithOptions" | "IfClassLoadedTF" if first => Some(Role::Class),
+            "PassOptionsToClass" if place.groups == 1 => Some(Role::Class),
+            _ => role.filter(|role| first && matches!(role, Role::Package | Role::Class)),
+        };
         match role {
             Some(Role::Ref | Role::RefList | Role::RefRange) => {
                 out.items = self.names(id, offset, Space::Label, typed, ("", ""), limit);
@@ -615,10 +634,13 @@ impl Project {
                 return;
             }
             Some(Role::Begin | Role::End) if first => {
-                let begins = role == Some(Role::Begin);
-                return self.environments(id, file, typed, begins, offset, limit, out);
+                return self.environments(id, file, typed, role, offset, limit, out);
             }
-            Some(role @ (Role::Package | Role::Class)) if first => {
+            _ if place.groups == 0 && ENVIRONMENTS.contains(&place.command) => {
+                return self.environments(id, file, typed, None, offset, limit, out);
+            }
+            _ if packages.is_some() => {
+                let role = packages.unwrap_or(Role::Package);
                 let ending = if role == Role::Package { ".sty" } else { ".cls" };
                 let usage = &known().usage;
                 list = list.by_usage(if role == Role::Package { &usage.packages } else { &usage.classes });
@@ -712,9 +734,17 @@ impl Project {
                 "definecolor" | "providecolor" | "definecolorset" if place.groups == 1 => {
                     list.words(["HTML", "RGB", "rgb", "cmyk", "gray", "named", "wave", "hsb"], Sort::Value);
                 }
+                "theoremstyle" if first => {
+                    list.words(["plain", "definition", "remark"], Sort::Value);
+                    self.named_by(id, "\\newtheoremstyle", &mut list);
+                    self.named_by(id, "\\declaretheoremstyle", &mut list);
+                }
+                "urlstyle" if first => list.words(["tt", "rm", "sf", "same"], Sort::Value),
+                "floatstyle" if first => list.words(["plain", "plaintop", "boxed", "ruled"], Sort::Value),
+                "rowcolors" if matches!(place.groups, 1 | 2) => out.start = self.colors(id, start, &mut list),
                 "pagenumbering" => list.words(["arabic", "roman", "Roman", "alph", "Alph", "gobble"], Sort::Value),
                 "color" | "textcolor" | "colorbox" | "pagecolor" | "cellcolor" | "rowcolor" | "columncolor"
-                | "fcolorbox" | "colorlet"
+                | "sethlcolor" | "setulcolor" | "setstcolor" | "fcolorbox" | "colorlet"
                     if first || matches!(place.command, "fcolorbox" | "colorlet") =>
                 {
                     out.start = self.colors(id, start, &mut list);
@@ -737,6 +767,109 @@ impl Project {
             },
         }
         out.items = list.finish(limit);
+    }
+
+    /// Whether there is something to choose from in an argument of a command, by
+    /// the name of the argument.
+    fn suggests(&self, command: &str, index: usize, argument: &str) -> bool {
+        // Commands that make something new, or only say something about it.
+        let is_new = || {
+            let starts = ["new", "New", "Provides", "define", "Declare", "acro", "lstdefine", "babelprovide"];
+            let ends = ["Error", "Warning", "WarningNoLine", "Info"];
+            starts.iter().any(|start| command.starts_with(start)) || ends.iter().any(|end| command.ends_with(end))
+        };
+        match argument {
+            "environment" => matches!(command, "begin" | "end") || ENVIRONMENTS.contains(&command),
+            "options" => {
+                let place = Place {
+                    command,
+                    environment: false,
+                    optional: false,
+                    before: Vec::new(),
+                    groups: 0,
+                    open: 0,
+                    start: 0,
+                };
+                index == 0 && self.takes_settings(&place)
+            }
+            "style" => matches!(command, "bibliographystyle" | "theoremstyle" | "urlstyle" | "floatstyle"),
+            "keys" | "counter" | "term" | "color" | "language" | "file" | "class" | "package" => {
+                !is_new() && command != "addplottable"
+            }
+            "label" => !matches!(command, "label" | "makelabel"),
+            "labels" | "files" | "image" | "bibfile" | "listing" | "directory" | "pagestyle" | "within"
+            | "numbering" | "tikzlibrary" | "library" | "theme" | "colortheme" | "fonttheme" | "innertheme"
+            | "outertheme" => command != "fancypagestyle",
+            "list" => command.starts_with("addcontents") || command == "addtocontents",
+            _ => false,
+        }
+    }
+
+    /// Goes on with a list behind the line that has just ended, or ends the
+    /// environment that begins in it. `at` is in the new line. An item without a
+    /// text ends the list.
+    pub fn after_line(&self, id: FileId, at: usize) -> Vec<(u32, u32, String)> {
+        self.next_line(id, at).unwrap_or_default()
+    }
+
+    fn next_line(&self, id: FileId, at: usize) -> Option<Vec<(u32, u32, String)>> {
+        let file = self.file(id).filter(|file| file.kind != FileKind::Bib)?;
+        let text = file.text.as_str();
+        let (before, after) = (text.get(..at)?, text.get(at..)?);
+        let (above, margin) = before.rsplit_once('\n')?;
+        let (rest, below) = after.split_once('\n').unwrap_or((after, ""));
+        let start = above.rfind('\n').map_or(0, |at| at + 1);
+        let line = above[start..].trim_end();
+        let own = line.trim_start();
+        let is_raw = file.scan.raw.iter().any(|range| (range.0 as usize) < at && start < range.1 as usize);
+        if !margin.trim().is_empty() || !rest.trim().is_empty() || is_raw || comment(line).is_some() {
+            return None;
+        }
+        // What is open here, and whether something was said in it already.
+        let mut open: Vec<&Fact> = Vec::new();
+        for fact in file.scan.facts.iter().take_while(|fact| (fact.start as usize) < at) {
+            match fact.kind {
+                Kind::Begin if fact.level == 0 => open.push(fact),
+                Kind::End if fact.level == 0 => {
+                    let same = open.iter().rposition(|begin| begin.hash == fact.hash);
+                    open.truncate(same.unwrap_or(open.len()));
+                }
+                _ => {}
+            }
+        }
+        let begin = open.last()?;
+        let name = file.str(begin);
+        let is_list = self.shape(id, name).0 == Some(Nature::List) && name != "thebibliography";
+        if begin.start as usize >= start {
+            // `\begin{center}` without an end.
+            let is_open = |problem: &crate::scan::Problem| {
+                problem.fault == Fault::OpenEnvironment && (begin.from..=begin.to).contains(&problem.start)
+            };
+            if name == "document" || !file.scan.problems.iter().any(is_open) || after.len() == rest.len() {
+                return None;
+            }
+            // In front of the next line, so that the cursor stays in this one.
+            let next = (at + rest.len() + 1) as u32;
+            let outer = &line[..line.len() - own.len()];
+            let mut edits = vec![(next, next, format!("{outer}\\end{{{name}}}\n"))];
+            if is_list {
+                edits.insert(0, (at as u32, at as u32, "\\item ".to_owned()));
+            }
+            return Some(edits);
+        }
+        let item =
+            own.strip_prefix("\\item").filter(|rest| !rest.starts_with(|letter: char| letter.is_alphabetic()))?;
+        let next = below.trim_start();
+        if !is_list || !(next.is_empty() || next.starts_with("\\item") || next.starts_with("\\end{")) {
+            return None;
+        }
+        if !item.trim().is_empty() {
+            let new = if item.starts_with('[') { "\\item[" } else { "\\item " };
+            return Some(vec![(at as u32, at as u32, new.to_owned())]);
+        }
+        let first = &text[begin.end as usize..start];
+        let from = start + line.len() - own.len();
+        first.contains("\\item").then(|| vec![(from as u32, at as u32, String::new())])
     }
 
     /// Whether an argument lists the columns of a table.
@@ -931,7 +1064,8 @@ impl Project {
         let bare = after.trim_start_matches(|letter: char| letter.is_ascii_alphabetic()).starts_with(['{', '['])
             || wants_name(before);
         let snippet = |name: &str, signature: &str| {
-            let stops = if bare { String::new() } else { stops(signature, 1) };
+            let is_bare = |index: usize, argument: &str| self.continues && self.suggests(name, index, argument);
+            let stops = if bare { String::new() } else { stops(signature, 1, is_bare) };
             (!stops.is_empty()).then(|| format!("{name}{stops}"))
         };
         let about = |item: &'static Item| Source::Text(item.about.into());
@@ -985,7 +1119,10 @@ impl Project {
                 if (typed.is_empty() || typed.starts_with(|first: char| name.starts_with(first)))
                     && let Some(found) = list.add(2, name, Sort::Command, Source::None)
                 {
-                    found.snippet = snippet(name, summary.signature(item));
+                    // A definition does not always show its arguments.
+                    let own = summary.signature(item);
+                    let known = || known().commands(hash(name.as_bytes())).map(|item| item.signature).next();
+                    found.snippet = snippet(name, if own.is_empty() { known().unwrap_or(own) } else { own });
                     found.package = package_name(summary.file_name());
                 }
             }
@@ -1005,13 +1142,13 @@ impl Project {
         id: FileId,
         file: &'a File,
         typed: &'a str,
-        begins: bool,
+        role: Option<Role>,
         offset: usize,
         limit: usize,
         out: &mut Answer<'a>,
     ) {
         let mut list = List::new(typed).by_usage(&known().usage.environments);
-        if !begins {
+        if role == Some(Role::End) {
             // Only one name closes what is open.
             let mut open: Vec<&Fact> = Vec::new();
             for fact in file.scan.facts.iter().take_while(|fact| (fact.start as usize) < out.start) {
@@ -1060,7 +1197,7 @@ impl Project {
                 .problems
                 .iter()
                 .any(|problem| problem.start as usize == out.start && problem.fault == Fault::OpenEnvironment);
-        if !begins || !matches!(line, "" | "}") || closed {
+        if role != Some(Role::Begin) || !matches!(line, "" | "}") || closed {
             return;
         }
         // A brace that is there closes the `\end`. Some editors insert at the
@@ -1085,13 +1222,13 @@ impl Project {
         {
             let before = &file.text[fact.from as usize..fact.start as usize];
             let source = &file.text[fact.start as usize..fact.to as usize];
-            return (None, stops(&signature(before, source, name.len()), 1));
+            return (None, stops(&signature(before, source, name.len()), 1, |_, _| false));
         }
         if let Some(item) = known().environments(key).next() {
-            return (item.nature, stops(item.signature, 1));
+            return (item.nature, stops(item.signature, 1, |_, _| false));
         }
         let found = self.reaches(id).find_map(|reach| reach.find(name, true));
-        (None, found.map(|(file, item)| stops(file.signature(item), 1)).unwrap_or_default())
+        (None, found.map(|(file, item)| stops(file.signature(item), 1, |_, _| false)).unwrap_or_default())
     }
 
     /// What a definition is about, from the last time if it has not changed.

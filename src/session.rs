@@ -7,12 +7,14 @@ use crate::json::Json;
 use crate::look::Paint;
 use crate::project::{FileId, Project, normal, scan_file};
 use crate::query::Outline;
+use crate::rules::Diagnostic;
 use crate::text::{self, Encoding};
 use crate::uri::from_uri;
 use serde_json::Value;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// What answers need to know about files that are not part of the project.
 pub trait Host {
@@ -240,6 +242,9 @@ pub struct Session<H: Host> {
     near: Cell<(FileId, usize)>,
     /// The last highlighting of each open file, to send only what changed.
     pub(crate) painted: RefCell<HashMap<FileId, (u32, Vec<u32>)>>,
+    /// What was reported for each open file. An editor asks for repairs at every
+    /// step of the cursor.
+    pub(crate) reported: RefCell<HashMap<FileId, Arc<Vec<Diagnostic>>>>,
     /// Where the last completion was, for more about one of its items.
     pub(crate) completed: Cell<FileId>,
 }
@@ -258,6 +263,7 @@ impl<H: Host> Session<H> {
             unsaved: HashMap::new(),
             near: Cell::default(),
             painted: RefCell::default(),
+            reported: RefCell::default(),
             completed: Cell::default(),
         }
     }
@@ -295,6 +301,7 @@ impl<H: Host> Session<H> {
         };
         self.project = Project::new(roots);
         self.project.delegates = client["experimental"]["texEmbeddedHighlighting"] == true;
+        self.project.continues = client["experimental"]["texSuggestArguments"] == true;
         self.wishes = Wishes::read(&params["initializationOptions"], &mut self.project);
     }
 
@@ -382,6 +389,7 @@ impl<H: Host> Session<H> {
                 let path = self.path(uri)?;
                 let id = self.project.id(&path)?;
                 self.painted.get_mut().remove(&id);
+                self.reported.get_mut().remove(&id);
                 if self.unsaved.remove(uri).is_some() {
                     self.project.remove(&path);
                 } else {
@@ -504,7 +512,7 @@ const CAPABILITIES: &str = r#""textDocumentSync":{"openClose":true,"change":2,"s
 "signatureHelpProvider":{"triggerCharacters":["{","["],"retriggerCharacters":["}","]"]},
 "colorProvider":true,"selectionRangeProvider":true,"linkedEditingRangeProvider":true,"inlayHintProvider":true,
 "documentFormattingProvider":true,"documentRangeFormattingProvider":{"rangesSupport":true},
-"documentOnTypeFormattingProvider":{"firstTriggerCharacter":"}"},
+"documentOnTypeFormattingProvider":{"firstTriggerCharacter":"}","moreTriggerCharacter":["\n"]},
 "executeCommandProvider":{"commands":["tex-ls.forwardSearch","tex-ls.inspectProject"]},
 "workspace":{"workspaceFolders":{"supported":true,"changeNotifications":true},
 "fileOperations":{"willRename":{"filters":[{"scheme":"file","pattern":{"glob":"**/*"}}]},"didRename":{"filters":[{"scheme":"file","pattern":{"glob":"**/*"}}]}}}"#;

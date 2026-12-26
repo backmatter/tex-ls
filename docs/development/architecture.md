@@ -171,6 +171,10 @@ distance in the document, and those above go before those below. Citations start
 the ones that the text has used last. Commands follow
 `data/usage.txt`, and those of the project come after the common ones.
 
+VS Code sorts again by how well the typed text fits, and prefers what is equal to
+it. So every item says that it starts with the typed text and is longer, and our
+order decides.
+
 ## Doubt means silence
 
 A false report costs more trust than a missing one. Nesting is not checked in
@@ -194,7 +198,9 @@ What an answer costs beyond finding it is kept small too. JSON is written
 directly into one buffer that is used again for the next message, and the buffer
 goes out in one write. The standard output of Rust is line buffered and made two
 writes of every message. Completions get their descriptions while they are
-written, so nothing is described that is not sent.
+written, so nothing is described that is not sent. Editors ask for repairs at every
+step of the cursor. They get them from the report that was sent last, unless a
+change has made it due again.
 
 An idle server does nothing. If the client does not report changed files, the
 server looks for them when it gets a request, at most once per second.

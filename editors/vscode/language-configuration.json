@@ -1,11 +1,38 @@
 {
   "comments": { "lineComment": "%" },
-  "brackets": [["{", "}"], ["[", "]"], ["(", ")"]],
+  "brackets": [["{", "}"], ["[", "]"], ["(", ")"], ["\\[", "\\]"], ["\\(", "\\)"]],
+  "colorizedBracketPairs": [["{", "}"], ["[", "]"], ["(", ")"]],
   "autoClosingPairs": [
     { "open": "{", "close": "}", "notIn": ["comment", "string"] },
     { "open": "[", "close": "]", "notIn": ["comment", "string"] },
-    { "open": "(", "close": ")", "notIn": ["comment", "string"] }
+    { "open": "(", "close": ")", "notIn": ["comment", "string"] },
+    { "open": "$", "close": "$", "notIn": ["comment", "string"] },
+    { "open": "\\$", "close": "", "notIn": ["comment", "string"] },
+    { "open": "\\(", "close": "\\)", "notIn": ["comment", "string"] },
+    { "open": "\\[", "close": "\\]", "notIn": ["comment", "string"] },
+    { "open": "\\\\(", "close": ")", "notIn": ["comment", "string"] },
+    { "open": "\\\\[", "close": "]", "notIn": ["comment", "string"] },
+    { "open": "\\{", "close": "\\}", "notIn": ["comment", "string"] },
+    { "open": "\\left(", "close": "\\right)", "notIn": ["comment", "string"] },
+    { "open": "\\left[", "close": "\\right]", "notIn": ["comment", "string"] },
+    { "open": "\\left\\{", "close": "\\right\\}", "notIn": ["comment", "string"] }
   ],
   "surroundingPairs": [["{", "}"], ["[", "]"], ["(", ")"], ["$", "$"]],
+  "onEnterRules": [
+    {
+      "beforeText": "^\\s*\\\\begin\\{(?!document\\})[^}]*\\}(?:[^%]|\\\\%)*$",
+      "afterText": "^\\s*\\\\end\\{",
+      "action": { "indent": "indentOutdent" }
+    },
+    {
+      "beforeText": "^\\s*\\\\begin\\{(?!document\\})(?!.*\\\\end\\{)[^}]*\\}(?:[^%]|\\\\%)*$",
+      "action": { "indent": "indent" }
+    },
+    {
+      "beforeText": "\\\\\\[\\s*$",
+      "afterText": "^\\s*\\\\\\]",
+      "action": { "indent": "indentOutdent" }
+    }
+  ],
   "wordPattern": "\\\\?[a-zA-Z@:_][a-zA-Z0-9@:_-]*"
 }

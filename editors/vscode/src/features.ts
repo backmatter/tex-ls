@@ -16,3 +16,14 @@ export const semanticHighlighting: StaticFeature = {
   clear() {},
   getState: () => ({ kind: 'static' }),
 };
+
+// The server then ends a completion inside an argument that has suggestions of
+// its own, and lets the editor open them.
+export const suggestArguments: StaticFeature = {
+  fillClientCapabilities(capabilities) {
+    capabilities.experimental = { ...capabilities.experimental, texSuggestArguments: true };
+  },
+  initialize() {},
+  clear() {},
+  getState: () => ({ kind: 'static' }),
+};

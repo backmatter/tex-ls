@@ -443,6 +443,9 @@ pub struct Project {
     pub(crate) installed: Option<Arc<Installed>>,
     /// The editor highlights the most common languages in listings itself.
     pub delegates: bool,
+    /// The editor opens its list of suggestions where a completion ends in an
+    /// argument that has some.
+    pub continues: bool,
     library: Library,
     /// Installed files that were not read yet.
     unread: Vec<String>,
@@ -1344,6 +1347,12 @@ impl Project {
         let id = open.or_else(|| self.dirty.first().copied())?;
         self.dirty.remove(&id);
         Some(id)
+    }
+
+    /// Whether nothing has changed the diagnostics of a file since
+    /// [`Self::next_dirty`] has named it.
+    pub fn is_settled(&self, id: FileId) -> bool {
+        !self.is_stale() && !self.dirty.contains(&id)
     }
 
     /// Lets the diagnostics of a file be made again.

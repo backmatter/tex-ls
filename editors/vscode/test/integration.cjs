@@ -238,6 +238,48 @@ $\alpha+\unknown$ \% % \commenthidden
     return result?.items.some((item) => (typeof item.label === 'string' ? item.label : item.label.label).includes('section'));
   });
 
+  // What somebody gets who types, with the pairs, lists and suggestions together.
+  const press = async (text) => {
+    for (const character of text) await vscode.commands.executeCommand('type', { text: character });
+  };
+  for (const [name, content, keys, wanted] of [
+    ['formulas and escapes close as they should', '', 'a $x$ \\$ \\[y', 'a $x$ \\$ \\[y\\]'],
+    ['a line break is no formula', '', 'a \\\\[2pt', 'a \\\\[2pt]'],
+    ['sizes close with their other half', '', '\\left(x', '\\left(x\\right)'],
+    ['a list goes on', '\\begin{itemize}\n  \\item a|\n\\end{itemize}\n', '\nb',
+      '\\begin{itemize}\n  \\item a\n  \\item b\n\\end{itemize}\n'],
+    ['an environment gets its end', '\\begin{center}|\n\n', '\nx', '\\begin{center}\n  x\n\\end{center}\n\n'],
+  ]) {
+    const at = Math.max(content.indexOf('|'), 0);
+    const typed = await vscode.workspace.openTextDocument({ language: 'latex', content: content.replace('|', '') });
+    await showSource(typed, vscode.ViewColumn.One);
+    const editor = vscode.window.activeTextEditor;
+    const start = typed.positionAt(at);
+    editor.selection = new vscode.Selection(start, start);
+    // The answer to a new line has to be there before the next key.
+    const newline = keys.startsWith('\n');
+    const before = typed.version;
+    await press(newline ? '\n' : keys);
+    if (newline) {
+      await eventually(name, () => typed.version > before + 1);
+      await press(keys.slice(1));
+    }
+    await eventually(name, () => typed.getText() === wanted);
+  }
+  const accepted = await vscode.workspace.openTextDocument({ language: 'latex',
+    content: '\\label{eq:one}\n\n' });
+  await showSource(accepted, vscode.ViewColumn.One);
+  vscode.window.activeTextEditor.selection = new vscode.Selection(1, 0, 1, 0);
+  await press('\\eqr');
+  await eventually('the best command is chosen first', async () => {
+    await vscode.commands.executeCommand('acceptSelectedSuggestion');
+    return accepted.lineAt(1).text === '\\eqref{}';
+  });
+  await eventually('its labels are offered at once', async () => {
+    await vscode.commands.executeCommand('acceptSelectedSuggestion');
+    return accepted.lineAt(1).text === '\\eqref{eq:one}';
+  });
+
   // Different workspace folders must receive different formatter fallback settings.
   const prose = 'These words form a paragraph with enough plain text to wrap at forty columns but not at one hundred.\n';
   const documents = [];
@@ -312,5 +354,5 @@ $\alpha+\unknown$ \% % \commenthidden
   await Promise.all([1, 2, 3].map(() => vscode.commands.executeCommand('tex-ls.restartServer')));
   await eventually('providers recover after restart', async () => (await format(bibliography))?.length > 0);
   await vscode.workspace.fs.writeFile(vscode.Uri.file(path.join(root, '.integration-complete')), Buffer.from('passed\n'));
-  console.log('VS Code integration passed: activation, symbols, UTF-16 definition/rename, safe fix-all and undo, read-only project inspection, completion, formatting, scoped settings, build-only formatting, isolated relative TEXMF roots, excluded package refresh, config watching, diagnostics, BibTeX, queued restarts.');
+  console.log('VS Code integration passed: activation, symbols, UTF-16 definition/rename, safe fix-all and undo, read-only project inspection, completion, typing, formatting, scoped settings, build-only formatting, isolated relative TEXMF roots, excluded package refresh, config watching, diagnostics, BibTeX, queued restarts.');
 };

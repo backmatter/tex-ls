@@ -15,7 +15,7 @@ commands work across all files.
 - **Careful with your text.** The formatter changes only blanks and line ends,
   never what is printed.
 
-tex-ls does not create or show PDFs. Use it next to the tool that does.
+tex-ls does not create or show PDFs. Use it next to the tools that do.
 
 ## What you get
 
@@ -24,7 +24,14 @@ tex-ls does not create or show PDFs. Use it next to the tool that does.
 After `\cite{` you see the entries of your bibliography, after `\ref{` your labels,
 and after `\usepackage{` the packages. Commands of your own count too: if `\figref`
 wraps `\ref`, it is offered your figures. Choosing a command from a package that is
-not loaded yet adds the `\usepackage`.
+not loaded yet adds the `\usepackage`. If its argument is something to choose from,
+the next list opens by itself.
+
+### Less to type
+
+`\[`, `$` and `\left(` get their other half. **Enter** in a list starts the next
+`\item`, and **Enter** again ends the list. **Enter** behind a `\begin{...}` that has
+no `\end` yet adds it. Change the name in `\begin`, and `\end` follows.
 
 ### Mistakes, with a fix
 
@@ -58,6 +65,8 @@ files. To do it whenever you save, add this to your settings:
 - Code in `lstlisting`, `minted` and similar environments has the colors of its
   language, for about 25 languages.
 - After a run of TeX, its errors and warnings appear at their lines.
+- **Show in PDF Viewer** opens your viewer at the line you are in
+  ([how to set it up](https://github.com/backmatter/tex-ls/blob/main/docs/guide/vscode.md#show-a-line-in-your-pdf-viewer)).
 
 ## Get started
 
@@ -77,6 +86,7 @@ Open the **Command Palette** from the **View** menu and type `tex-ls`.
 | Command | When to use it |
 | --- | --- |
 | Fix All Safe Issues | Apply the fixes tex-ls considers safe to the current file. You can undo them together. |
+| Show in PDF Viewer | Jump from the source to the same place in the PDF. |
 | Restart Language Server | Restart tex-ls if suggestions or error messages stop updating. |
 | Show Language Server Output | Open the logs when you need help with a problem. |
 | Inspect Project | See which files tex-ls thinks belong to your document. This technical report can help diagnose missing references. |
@@ -99,6 +109,15 @@ settings and enable `tex-ls.texmf.explicitOnly`. Relative roots use the workspac
 folder; automatic refresh picks up installed or removed packages. These TEXMF
 settings can be overridden per workspace folder, including in remote workspaces.
 A `[build]`-only `tex-ls.toml` does not override editor formatting widths.
+
+### Typing
+
+The help with lists and environments when you press **Enter** can be turned off, and
+so can changing `\begin` and `\end` together:
+
+```json
+"[latex]": { "editor.formatOnType": false, "editor.linkedEditing": false }
+```
 
 ### Colors
 

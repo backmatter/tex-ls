@@ -14,9 +14,13 @@ use crate::text::position;
 use crate::uri::{from_uri, slashed, to_uri};
 use serde_json::Value;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 const INVALID: i32 = -32602;
 const FAILED: i32 = -32803;
+/// Lets VS Code open its list, and say nothing if there is nothing in it.
+const CONTINUE: &str =
+    r#","command":{"title":"","command":"editor.action.triggerSuggest","arguments":[{"auto":true}]}"#;
 
 fn symbol_kind(symbol: &Symbol) -> u32 {
     match symbol.kind {
@@ -180,9 +184,14 @@ impl<H: Host> Session<H> {
                     Part::Lines(ranges.collect())
                 })
             },
-            "textDocument/onTypeFormatting" => {
-                |session, id, at, params, out| session.format(id, params, out, |_| Part::Indent(at as u32))
-            }
+            "textDocument/onTypeFormatting" => |session, id, at, params, out| {
+                if params["ch"] == "\n" {
+                    let edits = session.project.after_line(id, at);
+                    out.list(&edits, |out, (start, end, new)| session.edit(out, id, (*start, *end), new));
+                    return Ok(());
+                }
+                session.format(id, params, out, |_| Part::Indent(at as u32))
+            },
             "textDocument/semanticTokens/full" => |session, id, _, _, out| {
                 session.paint(id, None, out);
                 Ok(())
@@ -250,8 +259,20 @@ impl<H: Host> Session<H> {
     }
 
     pub fn diagnostics(&self, out: &mut Json, id: FileId) {
-        let found = self.project.diagnostics(id);
-        self.reports(out, id, &found, self.project.file(id).is_some_and(|file| file.open.is_some()));
+        self.reported.borrow_mut().remove(&id);
+        let found = Arc::new(self.project.diagnostics(id));
+        let is_open = self.project.file(id).is_some_and(|file| file.open.is_some());
+        self.reports(out, id, &found, is_open);
+        // Whoever asks for reports does not take note of what has changed.
+        if is_open && self.client.takes_reports {
+            self.reported.borrow_mut().insert(id, found);
+        }
+    }
+
+    /// What was reported last, if it still holds.
+    fn known_diagnostics(&self, id: FileId) -> Arc<Vec<Diagnostic>> {
+        let known = self.reported.borrow().get(&id).cloned();
+        known.filter(|_| self.project.is_settled(id)).unwrap_or_else(|| Arc::new(self.project.diagnostics(id)))
     }
 
     /// Remarks about style are only worth their room in files that are open.
@@ -425,9 +446,11 @@ impl<H: Host> Session<H> {
                 out.raw(",\"detail\":").text(&detail);
             }
             out.raw(",\"sortText\":\"").number(order).raw("\"");
-            if !item.label.starts_with(typed) {
-                // The match is elsewhere, and the client looks at the label.
-                out.raw(",\"filterText\":").text(typed);
+            if item.label == typed || !item.label.starts_with(typed) {
+                // Editors sort by how well what is typed fits, and by our order
+                // only where that is the same. So all fit in the same way: at the
+                // start, and none of them is just what is typed.
+                out.raw(",\"filterText\":").text(&format!("{typed}{}", item.label));
             }
             let snippet = item.snippet.as_deref().filter(|_| self.client.snippets);
             if snippet.is_some() {
@@ -438,6 +461,10 @@ impl<H: Host> Session<H> {
                 out.raw(",\"textEdit\":{").raw(both).raw(",\"newText\":").text(new).raw("}");
             } else if new != item.label {
                 out.raw(",\"textEditText\":").text(new);
+            }
+            // The next thing to choose is in the first argument, or in the folder.
+            if self.project.continues && (item.sort == Sort::Folder || new.contains("{$1}")) {
+                out.raw(CONTINUE);
             }
             // An editor changes only this file along with it.
             let load = item.needs.and_then(|package| self.project.load_site(id, package));
@@ -596,7 +623,7 @@ impl<H: Host> Session<H> {
             }
         }
         if free || wants(params, "quickfix") {
-            let found = self.project.diagnostics(id);
+            let found = self.known_diagnostics(id);
             let near = |item: &&Diagnostic| item.start as usize <= end && start <= item.end as usize;
             let near: Vec<&Diagnostic> = found.iter().filter(near).collect();
             for (item, fix) in near.iter().filter_map(|item| Some((item, item.fix.as_ref()?))) {
