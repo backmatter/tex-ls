@@ -68,6 +68,32 @@ fn what_tex_reads_as_it_is_stays() {
 }
 
 #[test]
+fn a_backslash_at_the_end_of_a_line_makes_no_empty_line() {
+    for wrap in ["preserve", "reflow", "stable", "sentence", "semantic"] {
+        let config = format!("[format]\nwrap = \"{wrap}\"\nline-width = 30\n");
+        let text = "word word word word end \\\n  \\foo{figs/a-long-name.eps} x\n";
+        becomes(text, &config, text);
+        let text = "word \\\n\nword\n";
+        becomes(text, &config, text);
+    }
+}
+
+#[test]
+fn a_line_that_wrapping_makes_is_the_same_the_next_time() {
+    // `\own{..}` gets a line of its own, and the next run keeps it there.
+    let text = "The estimate of the terms from one to two is the lemma proved in \\own{first}{second} with the other lemmas of this part and more of them.\n";
+    for (wrap, width) in ["stable", "reflow"].into_iter().flat_map(|wrap| (20..60).map(move |width| (wrap, width))) {
+        let config = format!("[format]\nwrap = \"{wrap}\"\nline-width = {width}\n");
+        let once = edited("/p/a.tex", text, &config, &Part::All).unwrap();
+        assert_eq!(edited("/p/a.tex", &once, &config, &Part::All).unwrap(), once, "{wrap} {width}");
+    }
+    let config = "[format]\nwrap = \"reflow\"\nline-width = 40\n";
+    let text = "where {\\small\\begin{equation}a\n=b\n+c\n+ddddddddd\n+eeeeeeee\n\\end{equation}}\n";
+    let once = edited("/p/a.tex", text, config, &Part::All).unwrap();
+    assert_eq!(edited("/p/a.tex", &once, config, &Part::All).unwrap(), once);
+}
+
+#[test]
 fn tables_line_up_if_they_fit() {
     becomes(
         "\\begin{tabular}{ll} \\hline\na&b\\\\ \\hline\nccc & d \\\\[2pt]\n\\multicolumn{2}{c}{long} \\\\\n\\end{tabular}\n",
@@ -79,6 +105,21 @@ fn tables_line_up_if_they_fit() {
         "",
         "\\begin{align}\n  a   &=b   \\\\\n  ccc &=d+e\n\\end{align}\n",
     );
+    // What follows a wide title lines up, if that fits.
+    let table = |width: usize| {
+        let title = "T".repeat(width);
+        format!(
+            "\\begin{{tabular}}{{lll}}\n  \\multicolumn{{2}}{{c}}{{{title}}} & x  \\\\\n  a & {} & yy \\\\\n\\end{{tabular}}\n",
+            format_args!("{:<1$}", "b", width + 16)
+        )
+    };
+    becomes(&table(20).replace("               ", ""), "", &table(20));
+    becomes(&table(20), "", &table(20));
+    let long = format!(
+        "\\begin{{tabular}}{{lll}}\n  \\multicolumn{{2}}{{c}}{{{}}} & x \\\\\n  a & b & y \\\\\n\\end{{tabular}}\n",
+        "T".repeat(75)
+    );
+    becomes(&long, "", &long);
     let wide = format!("\\begin{{tabular}}{{ll}}\n  a & {} \\\\\n  bbbb & c \\\\\n\\end{{tabular}}\n", "x".repeat(90));
     becomes(&wide, "", &wide);
 }

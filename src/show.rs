@@ -82,14 +82,11 @@ impl Paint {
     }
 
     /// The first line of a finding.
-    pub fn head(self, place: &str, found: &Diagnostic) -> String {
+    pub fn head(self, place: &str, found: &Diagnostic, whole: bool) -> String {
+        // Alone in its line, it says what to do as well.
+        let message = if whole { found.text().replace('\n', "; ") } else { found.message.clone() };
         let severity = self.text(self.severity(found.severity), found.severity.name());
-        format!(
-            "{}: {severity}: {} {}",
-            self.text(BOLD, place),
-            found.message,
-            self.text(FAINT, format!("[{}]", found.code))
-        )
+        format!("{}: {severity}: {} {}", self.text(BOLD, place), message, self.text(FAINT, format!("[{}]", found.code)))
     }
 
     /// The source below it, and what else is known.
@@ -124,6 +121,9 @@ impl Paint {
         let blank = " ".repeat(before.chars().count());
         out += &format!("{} {blank}{}\n", edge(""), self.text(self.severity(found.severity), marks));
         let mut note = |text: String| out += &format!("{} {text}\n", self.text(FAINT, "      ="));
+        if !found.help.is_empty() {
+            note(format!("help: {}", found.help));
+        }
         if let Some((other, start, end, about)) = found.related {
             note(format!("{}: {about}", place(other, start, end)));
         }
@@ -143,5 +143,5 @@ pub fn github(path: &str, line: u32, column: u32, found: &Diagnostic) -> String 
     };
     let plain = |text: &str| text.replace('%', "%25").replace('\r', "%0D").replace('\n', "%0A");
     let path = plain(path).replace(':', "%3A").replace(',', "%2C");
-    format!("::{level} file={path},line={line},col={column},title={}::{}", found.code, plain(&found.message))
+    format!("::{level} file={path},line={line},col={column},title={}::{}", found.code, plain(&found.text()))
 }

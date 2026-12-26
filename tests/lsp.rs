@@ -159,7 +159,7 @@ fn a_file_opened_without_a_project_brings_its_document() {
     let mut alone = Client::new("alone-home", &[], json!({}));
     let uri = texls::uri::to_uri(&folder.join("c/a.tex"));
     alone.tell("textDocument/didOpen", json!({"textDocument": {"uri": uri, "languageId": "latex", "version": 1, "text": FILES[1].1.replace("s:b", "s:c")}}));
-    alone.wait("a.tex", &["1 label `s:c` is not defined"]);
+    alone.wait("a.tex", &["1 there is no label `s:c`"]);
     std::fs::remove_dir_all(folder).unwrap();
     std::fs::create_dir_all(&alone.folder).unwrap();
     alone.close();
@@ -201,10 +201,10 @@ fn a_session_answers_and_reports_files_that_are_not_open() {
 
     // Nothing but b.tex is open, and the breakage is in a.tex.
     client.change("c/b.tex", 2, [0, 18, 0, 21], "s:bee");
-    client.wait("a.tex", &["1 label `s:b` is not defined"]);
+    client.wait("a.tex", &["1 there is no label `s:b`"]);
     client.change("c/b.tex", 3, [0, 18, 0, 23], "sec:intro");
     client.change("c/b.tex", 4, [1, 0, 1, 0], "\\ref{sec:intor}\n");
-    client.wait("b.tex", &["1 label `sec:intor` is not defined; did you mean `sec:intro`?"]);
+    client.wait("b.tex", &["1 there is no label `sec:intor`\ndid you mean `sec:intro`?"]);
     let range = json!({"start": {"line": 1, "character": 0}, "end": {"line": 1, "character": 9}});
     let actions = client
         .ask(
@@ -238,7 +238,7 @@ fn a_client_without_file_events_still_sees_changes_on_disk() {
     std::fs::remove_file(client.folder.join("c/b.tex")).unwrap();
     std::thread::sleep(std::time::Duration::from_millis(1100));
     assert_eq!(client.ask("textDocument/definition", query).unwrap(), json!([]));
-    client.wait("main.tex", &["4 file `c/b` was not found"]);
+    client.wait("main.tex", &["4 there is no file `c/b`"]);
     client.close();
 }
 
@@ -397,7 +397,7 @@ fn a_hint_in_the_file_names_its_document() {
         "textDocument/didOpen",
         json!({"textDocument": {"uri": uri, "languageId": "latex", "version": 1, "text": files[1].1}}),
     );
-    client.wait("part.tex", &["1 label `y` is not defined"]);
+    client.wait("part.tex", &["1 there is no label `y`"]);
     client.close();
     project.close();
 }
@@ -420,11 +420,11 @@ fn an_editor_learns_what_changes_in_files_it_did_not_touch() {
     // Now `\see` is a reference in the other file.
     client.change("own.tex", 2, [0, 21, 0, 23], "\\ref{#1}");
     while client.read()["method"] != "workspace/semanticTokens/refresh" {}
-    client.wait("main.tex", &["3 label `x` is not defined"]);
+    client.wait("main.tex", &["3 there is no label `x`"]);
     // The settings leave this one out, so it is only reported while it is open.
     assert!(!client.shown.contains_key("a.tex"));
     client.open("made/a.tex", files[2].1);
-    client.wait("a.tex", &["0 label `nowhere` is not defined"]);
+    client.wait("a.tex", &["0 there is no label `nowhere`"]);
     let uri = client.uri("made/a.tex");
     client.tell("textDocument/didClose", json!({"textDocument": {"uri": uri}}));
     client.wait("a.tex", &[]);

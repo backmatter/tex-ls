@@ -6,9 +6,10 @@ use crate::known::{EntryType, Item, Nature, arguments, known};
 use crate::library::{NAMED, signature};
 use crate::project::{File, FileId, FileKind, Project, Space};
 use crate::query::contains;
+use crate::rules::{RULES, is_fixed};
 use crate::scan::{Fact, Fault, Kind};
 use std::borrow::Cow;
-use std::cmp::Reverse;
+use std::cmp::{Ordering as Order, Reverse};
 use std::collections::{HashMap, HashSet};
 use std::sync::PoisonError;
 
@@ -54,6 +55,8 @@ pub struct Files {
     pub endings: &'static [&'static str],
     /// TeX adds the first ending itself.
     pub bare: bool,
+    /// What a macro of the project puts in front, such as `figures/`.
+    pub prefix: String,
 }
 
 pub struct Answer<'a> {
@@ -93,13 +96,32 @@ const COLORS: &[&str] = &[
 const MINTED: &str = "python c cpp java javascript typescript bash html css json yaml xml sql r julia matlab go rust \
     ruby php perl haskell scala kotlin swift csharp fortran octave lua latex text make docker diff console toml ini";
 
-/// Units and prefixes of `siunitx`.
-const UNITS: &str = "metre meter kilogram second ampere kelvin mole candela gram litre liter newton joule watt pascal \
-    hertz volt ohm farad coulomb tesla weber henry siemens becquerel gray sievert lumen lux radian steradian degree \
-    degreeCelsius celsius percent minute hour day hectare tonne bar electronvolt dalton astronomicalunit bit byte \
-    decibel arcminute arcsecond katal per squared square cubed cubic tothe raiseto of kilo milli centi micro nano pico \
-    femto atto deci deca hecto mega giga tera peta exa kibi mebi gibi km cm mm um nm pm kg mg ug ms us ns eV keV MeV \
-    GeV TeV kW MW mV kV mA kHz MHz GHz mL kJ MJ";
+/// For `% !TeX program = `.
+const PROGRAMS: [&str; 6] = ["pdflatex", "lualatex", "xelatex", "latexmk", "tectonic", "arara"];
+
+/// What `\left` and `\big` stand in front of.
+const DELIMITERS: &str = "langle rangle lbrace rbrace lvert rvert lVert rVert lfloor rfloor lceil rceil vert Vert \
+    lbrack rbrack uparrow downarrow updownarrow Uparrow Downarrow Updownarrow backslash lgroup rgroup";
+
+/// Commands that make the delimiter behind them larger.
+const SIZES: &[&str] = &[
+    "left", "right", "middle", "big", "Big", "bigg", "Bigg", "bigl", "Bigl", "biggl", "Biggl", "bigr", "Bigr", "biggr",
+    "Biggr", "bigm", "Bigm", "biggm", "Biggm",
+];
+
+/// Values of `pubstate` in biblatex.
+const STATES: [&str; 5] = ["inpreparation", "submitted", "forthcoming", "inpress", "prepublished"];
+
+/// Units and prefixes of `siunitx`, with what they print.
+pub(crate) const UNITS: &str = "metre=m meter=m kilogram=kg second=s ampere=A kelvin=K mole=mol candela=cd gram=g litre=L liter=L newton=N \
+    joule=J watt=W pascal=Pa hertz=Hz volt=V ohm=Ω farad=F coulomb=C tesla=T weber=Wb henry=H siemens=S \
+    becquerel=Bq gray=Gy sievert=Sv lumen=lm lux=lx radian=rad steradian=sr degree=° degreeCelsius=°C celsius=°C \
+    percent=% minute=min hour=h day=d hectare=ha tonne=t bar=bar electronvolt=eV dalton=Da astronomicalunit=au \
+    bit=bit byte=B decibel=dB arcminute=′ arcsecond=″ katal=kat per=/ squared=² square=² cubed=³ cubic=³ tothe \
+    raiseto of kilo=k milli=m centi=c micro=µ nano=n pico=p femto=f atto=a deci=d deca=da hecto=h mega=M giga=G \
+    tera=T peta=P exa=E kibi=Ki mebi=Mi gibi=Gi km=km cm=cm mm=mm um=µm nm=nm pm=pm kg=kg mg=mg ug=µg ms=ms \
+    us=µs ns=ns eV=eV keV=keV MeV=MeV GeV=GeV TeV=TeV kW=kW MW=MW mV=mV kV=kV mA=mA kHz=kHz MHz=MHz GHz=GHz \
+    mL=mL kJ=kJ MJ=MJ";
 
 /// Commands with units in one of their arguments.
 const MEASURES: &[&str] = &[
@@ -442,12 +464,7 @@ impl Project {
         }
         let line = before.rfind('\n').map_or(0, |at| at + 1);
         if let Some(at) = comment(&before[line..]) {
-            if let Some((name, path)) = before[line + at + 1..].split_once('=')
-                && name.trim().eq_ignore_ascii_case("!tex root")
-            {
-                out.start = offset - path.trim_start().len();
-                out.files = Some(Files { endings: &["tex"], bare: false });
-            }
+            self.complete_comment(&before[line + at + 1..], offset, limit, &mut out);
             return out;
         }
         let word = before.bytes().rev().take_while(|byte| byte.is_ascii_alphabetic() || *byte == b'@').count();
@@ -472,6 +489,54 @@ impl Project {
         out
     }
 
+    /// Comments that mean something: `% !TeX root = ..` and `% tex-ls skip rule`.
+    fn complete_comment<'a>(&self, text: &'a str, offset: usize, limit: usize, out: &mut Answer<'a>) {
+        let text = text.trim_start_matches(['%', ' ', '\t']);
+        if let Some((name, value)) = text.split_once('=') {
+            let value = value.trim_start();
+            out.start = offset - value.len();
+            let mut list = List::new(value);
+            match name.trim().to_ascii_lowercase().as_str() {
+                "!tex root" => out.files = Some(Files { endings: &["tex"], bare: false, prefix: String::new() }),
+                "!tex program" | "!tex ts-program" => list.words(PROGRAMS, Sort::Value),
+                _ => {}
+            }
+            out.items = list.finish(limit);
+            return;
+        }
+        let word = &text[text.rfind([' ', '\t', ',']).map_or(0, |at| at + 1)..];
+        out.start = offset - word.len();
+        let mut list = List::new(word);
+        let words: Vec<&str> =
+            text[..text.len() - word.len()].split([' ', '\t', ',']).filter(|word| !word.is_empty()).collect();
+        match words[..] {
+            [] if word.starts_with('!') => {
+                for name in ["root", "program", "encoding", "spellcheck"] {
+                    if let Some(item) = list.add(0, format!("!TeX {name}"), Sort::Key, Source::None) {
+                        item.snippet = Some(format!("!TeX {name} = "));
+                    }
+                }
+            }
+            [magic] if magic.eq_ignore_ascii_case("!tex") => {
+                for name in ["root", "program", "encoding", "spellcheck"] {
+                    if let Some(item) = list.add(0, name, Sort::Key, Source::None) {
+                        item.snippet = Some(format!("{name} = "));
+                    }
+                }
+            }
+            ["tex-ls" | "tex-ls-lint" | "tex-ls-format"] => {
+                list.words(["skip", "off", "on", "skip-file"], Sort::Value);
+            }
+            ["tex-ls" | "tex-ls-lint", "skip" | "off" | "on" | "skip-file", ..] if !text.contains(':') => {
+                for rule in RULES.iter().filter(|rule| !is_fixed(rule.id) && !words.contains(&rule.id)) {
+                    list.add(0, rule.id, Sort::Value, Source::Text(rule.about.into()));
+                }
+            }
+            _ => {}
+        }
+        out.items = list.finish(limit);
+    }
+
     fn complete_argument<'a>(
         &'a self,
         id: FileId,
@@ -490,7 +555,7 @@ impl Project {
         out.start = start;
         let role = table().role(hash(place.command.as_bytes())).filter(|_| !place.environment);
         if place.optional && place.before.is_empty() && role == Some(Role::RefOption) {
-            out.items = self.names(id, Space::Label, typed, ("", ""), limit);
+            out.items = self.names(id, offset, Space::Label, typed, ("", ""), limit);
             return;
         }
         // `\newtheorem{lemma}[theorem]{Lemma}[section]`
@@ -504,27 +569,49 @@ impl Project {
             return self.settings(id, file, place, (start, offset), limit, out);
         }
         let first = place.groups == 0 || matches!(role, Some(Role::Cite));
-        let files = |endings, bare| Some(Files { endings, bare });
+        let files = |endings, bare| Some(Files { endings, bare, prefix: String::new() });
         let key = hash(place.command.as_bytes());
         let mut wrappers = self.wrappers().get(&key).into_iter().flatten();
+        let mut loads = wrappers.clone().filter(|wrapper| usize::from(wrapper.group) == place.groups);
+        if let Some(wrapper) = loads.find(|wrapper| crate::scan::loads(wrapper.kind)) {
+            let endings: &'static [&'static str] = match wrapper.kind {
+                Kind::Input => &["tex", "tikz", "pgf", "ltx"],
+                Kind::Bib => &["bib"],
+                Kind::Graphics => IMAGES,
+                _ => &[],
+            };
+            let bare = !wrapper.suffix.is_empty() || matches!(wrapper.kind, Kind::Input | Kind::Graphics);
+            (out.start, out.files) = (whole, Some(Files { endings, bare, prefix: wrapper.prefix.clone() }));
+            return;
+        }
         let wrapper = wrappers.find(|wrapper| matches!(wrapper.kind, Kind::Ref | Kind::Cite | Kind::Gloss));
         if let Some(wrapper) = wrapper.filter(|wrapper| usize::from(wrapper.group) <= place.groups) {
             let space = Space::named_by(wrapper.kind).expect("a use has a space");
-            out.items = self.names(id, space, typed, (&wrapper.prefix, &wrapper.suffix), limit);
+            out.items = self.names(id, offset, space, typed, (&wrapper.prefix, &wrapper.suffix), limit);
             return;
         }
         let mut list = List::new(typed);
+        if self.is_columns(place) {
+            out.start = offset;
+            list = List::new("");
+            self.column_types(id, &mut list);
+            out.items = list.finish(limit);
+            return;
+        }
         match role {
             Some(Role::Ref | Role::RefList | Role::RefRange) => {
-                out.items = self.names(id, Space::Label, typed, ("", ""), limit);
+                out.items = self.names(id, offset, Space::Label, typed, ("", ""), limit);
+                if place.command == "eqref" {
+                    out.items.sort_by_key(|item| !self.is_equation(item));
+                }
                 return;
             }
             Some(Role::Cite) => {
-                out.items = self.names(id, Space::Entry, typed, ("", ""), limit);
+                out.items = self.names(id, offset, Space::Entry, typed, ("", ""), limit);
                 return;
             }
             Some(Role::Gloss) if first => {
-                out.items = self.names(id, Space::Term, typed, ("", ""), limit);
+                out.items = self.names(id, offset, Space::Term, typed, ("", ""), limit);
                 return;
             }
             Some(Role::Begin | Role::End) if first => {
@@ -558,7 +645,11 @@ impl Project {
             }
             Some(Role::Library(number)) if first => {
                 let usage = &known().usage;
-                list = list.by_usage(if number == 4 { &usage.themes } else { &usage.libraries });
+                list = list.by_usage(match number {
+                    4 => &usage.themes,
+                    9 => &usage.styles,
+                    _ => &usage.libraries,
+                });
                 for (before, after) in NAMED[usize::from(number)] {
                     for name in self.installed().into_iter().flat_map(|installed| installed.names(after)) {
                         if let Some(name) = name.strip_prefix(before) {
@@ -591,6 +682,24 @@ impl Project {
                     if place.groups == 0 =>
                 {
                     list.words(MINTED.split_whitespace(), Sort::Value);
+                }
+                "addcontentsline" | "addtocontents" if first => {
+                    for (name, about) in [("toc", "contents"), ("lof", "figures"), ("lot", "tables")] {
+                        list.add(0, name, Sort::Value, Source::Text(format!("list of the {about}").into()));
+                    }
+                }
+                "addcontentsline" if place.groups == 1 => {
+                    let list_of = place.before.last().map_or("", |name| name.trim());
+                    list.words(
+                        match list_of {
+                            "lof" => &["figure"][..],
+                            "lot" => &["table"],
+                            _ => &["part", "chapter", "section", "subsection", "subsubsection", "paragraph"],
+                        }
+                        .iter()
+                        .copied(),
+                        Sort::Value,
+                    );
                 }
                 "graphicspath" => (out.start, out.files) = (whole, files(&["/"], false)),
                 "pagestyle" | "thispagestyle" => {
@@ -630,11 +739,73 @@ impl Project {
         out.items = list.finish(limit);
     }
 
-    /// Labels, keys and terms, in the order of the files: the closest are not
-    /// known, and an order that never changes is easy to learn.
+    /// Whether an argument lists the columns of a table.
+    fn is_columns(&self, place: &Place) -> bool {
+        if place.optional {
+            return false;
+        }
+        let key = hash(place.command.as_bytes());
+        let mut items: Box<dyn Iterator<Item = &Item>> = match place.environment {
+            true => Box::new(known().environments(key)),
+            false => Box::new(known().commands(key).filter(|item| item.name == "multicolumn")),
+        };
+        items.any(|item| {
+            let mut needed = arguments(item.signature).filter(|argument| !argument.optional);
+            needed.nth(place.groups).is_some_and(|argument| argument.name == "columns")
+        }) || place.command == "newcolumntype" && place.groups == 1
+    }
+
+    /// The letters for columns that work in a document.
+    fn column_types<'a>(&'a self, id: FileId, list: &mut List<'a>) {
+        const TYPES: &[(&str, &str, &str, &str)] = &[
+            ("", "l", "", "left"),
+            ("", "c", "", "centered"),
+            ("", "r", "", "right"),
+            ("", "p", "p{${1:width}}", "paragraph, first line on the line of the row"),
+            ("array", "m", "m{${1:width}}", "paragraph, in the middle"),
+            ("array", "b", "b{${1:width}}", "paragraph, last line on the line of the row"),
+            ("array", ">", ">{${1:code}}", "what comes before each cell of the next column"),
+            ("array", "<", "<{${1:code}}", "what comes behind each cell of the last column"),
+            ("tabularx", "X", "", "takes the width that is left"),
+            ("tabulary", "L", "", "left, as wide as its text asks for"),
+            ("tabulary", "C", "", "centered, as wide as its text asks for"),
+            ("tabulary", "R", "", "right, as wide as its text asks for"),
+            ("tabulary", "J", "", "justified, as wide as its text asks for"),
+            ("siunitx", "S", "", "numbers, lined up at the decimal marker"),
+            ("dcolumn", "D", "D{${1:.}}{${2:.}}{${3:-1}}", "numbers, lined up at a character"),
+            ("", "|", "", "vertical line"),
+            ("", "@", "@{${1:text}}", "text in place of the space between columns"),
+            ("", "*", "*{${1:count}}{${2:columns}}", "repeats columns"),
+        ];
+        for name in ["\\newcolumntype", "\\NewColumnType"] {
+            for name in self.names_after(id, name) {
+                list.add(0, name, Sort::Value, Source::Text("column type of this project".into()));
+            }
+        }
+        // `tabularx` and others load `array`.
+        let loads = |package: &&(&str, &str, &str, &str)| self.loads(id, package.0);
+        for (order, (_, letter, stops, about)) in (1..).zip(TYPES.iter().filter(loads)) {
+            if let Some(item) = list.add(order, *letter, Sort::Value, Source::Text((*about).into())) {
+                item.snippet = (!stops.is_empty()).then(|| (*stops).to_owned());
+            }
+        }
+    }
+
+    /// Whether a label is in an environment for formulas.
+    fn is_equation(&self, item: &Completion) -> bool {
+        let Source::Fact(file, label) = item.source else { return false };
+        let about = self.described(file, label);
+        let name = about.split(':').next().unwrap_or_default();
+        known().nature(hash(name.as_bytes())).is_some_and(Nature::is_math)
+    }
+
+    /// Labels, keys and terms, the closest first. People refer to what they have
+    /// just written about, so what is in front of the cursor comes before what is
+    /// behind it, and keys that were cited there before all others.
     fn names(
         &self,
         id: FileId,
+        offset: usize,
         space: Space,
         typed: &str,
         (prefix, suffix): (&str, &str),
@@ -648,8 +819,46 @@ impl Project {
                     _ => contains(&file.text[fact.end as usize..fact.to as usize], typed),
                 }
         };
-        let mut found: Vec<(u8, FileId, &File, &Fact)> = Vec::new();
-        for id in self.siblings(id) {
+        let mut used: HashMap<u64, usize> = HashMap::new();
+        if space != Space::Label {
+            let facts = self.file(id).map_or(&[][..], |file| &file.scan.facts);
+            let named = |fact: &&Fact| Space::named_by(fact.kind) == Some(space) && (fact.end as usize) < offset;
+            used.extend(facts.iter().filter(named).map(|fact| (fact.hash, offset - fact.end as usize)));
+        }
+        // Files are in reading order.
+        let files = self.siblings(id);
+        let here = files.iter().position(|&other| other == id).unwrap_or_default();
+        // What this file loads is read where it loads it, with all that is behind
+        // it in that order.
+        let mut loaded: Vec<(usize, u32)> = Vec::new();
+        if let Some(file) = self.file(id).filter(|_| space == Space::Label) {
+            for (index, fact) in file.scan.facts.iter().enumerate().filter(|(_, fact)| fact.kind == Kind::Input) {
+                let target = self.target(file, index).ok();
+                let place = target.and_then(|target| files.iter().position(|&other| other == target));
+                loaded.extend(place.map(|place| (place, fact.start)));
+            }
+            loaded.sort_unstable();
+        }
+        let distance = |index: usize, fact: &Fact| {
+            if let Some(&distance) = used.get(&fact.hash) {
+                return (0, 0, distance);
+            }
+            let start = fact.start as usize;
+            match (space, index.cmp(&here)) {
+                (Space::Label, Order::Less) => (1, files.len() + here - index, usize::MAX - start),
+                (Space::Label, Order::Equal) if start < offset => (1, 0, offset - start),
+                (Space::Label, Order::Greater) => {
+                    let load = loaded.partition_point(|(place, _)| *place <= index).checked_sub(1);
+                    match load.is_some_and(|load| (loaded[load].1 as usize) < offset) {
+                        true => (1, files.len() - index, usize::MAX - start),
+                        false => (2, index, start),
+                    }
+                }
+                _ => (2, index, start),
+            }
+        };
+        let mut found: Vec<((u8, _), &File, &Fact)> = Vec::new();
+        for (index, &id) in files.iter().enumerate() {
             let Some(file) = self.file(id) else { continue };
             for fact in &file.scan.facts {
                 if Space::defined_by(fact.kind) != Some(space) {
@@ -660,24 +869,24 @@ impl Project {
                     continue;
                 };
                 if name.starts_with(typed) {
-                    found.push((0, id, file, fact));
+                    found.push(((0, distance(index, fact)), file, fact));
                 } else if contains(name, typed) {
-                    found.push((1, id, file, fact));
+                    found.push(((1, distance(index, fact)), file, fact));
                 } else if about(file, fact) {
-                    found.push((2, id, file, fact));
+                    found.push(((2, distance(index, fact)), file, fact));
                 }
             }
         }
         if found.len() > limit {
-            found.select_nth_unstable_by_key(limit, |(rank, id, _, fact)| (*rank, *id, fact.start));
+            found.select_nth_unstable_by_key(limit, |(rank, ..)| *rank);
             found.truncate(limit);
         }
-        found.sort_unstable_by_key(|(rank, id, _, fact)| (*rank, *id, fact.start));
+        found.sort_unstable_by_key(|(rank, ..)| *rank);
         let inner = |name: &str| {
             let name = name.strip_prefix(prefix).and_then(|name| name.strip_suffix(suffix));
             name.map(str::len)
         };
-        let items = found.into_iter().map(|(_, _, file, fact)| {
+        let items = found.into_iter().map(|(_, file, fact)| {
             let label = match file.name(fact) {
                 Cow::Borrowed(name) => {
                     let length = inner(name).unwrap_or(name.len());
@@ -731,12 +940,22 @@ impl Project {
                 list.add(0, file.str(fact), Sort::Command, Source::Text("variable of a loop".into()));
             }
         }
+        let sized = before.trim_end();
+        if sized.rsplit_once('\\').is_some_and(|(_, word)| SIZES.contains(&word)) {
+            let macros = self.siblings(id).into_iter().filter_map(|id| self.file(id));
+            let own = |name: &&str| {
+                !macros
+                    .clone()
+                    .any(|file| file.scan.facts.iter().any(|fact| fact.kind == Kind::Macro && file.str(fact) == *name))
+            };
+            list.words(DELIMITERS.split_whitespace().filter(own), Sort::Command);
+        }
         let start = (before.len().saturating_sub(300)..).find(|&at| before.is_char_boundary(at)).unwrap_or_default();
         if self.loads(id, "siunitx") && place(&before[start..]).is_some_and(|place| MEASURES.contains(&place.command)) {
             for name in self.names_after(id, "\\DeclareSIUnit") {
                 list.add(0, name.trim_start_matches('\\'), Sort::Command, Source::Text("unit of this project".into()));
             }
-            for unit in UNITS.split_whitespace() {
+            for unit in UNITS.split_whitespace().filter_map(|unit| unit.split('=').next()) {
                 if let Some(item) = list.add(0, unit, Sort::Command, Source::Text("unit".into())) {
                     item.package = "siunitx";
                 }
@@ -745,8 +964,10 @@ impl Project {
         for file in self.siblings(id).into_iter().filter_map(|id| self.file(id)) {
             for fact in file.scan.facts.iter().filter(|fact| fact.kind == Kind::Macro) {
                 let name = file.str(fact);
-                if let Some(item) = list.add(0, name, Sort::Command, Source::Fact(file, fact)) {
-                    let before = &file.text[fact.from as usize..fact.start as usize];
+                let before = &file.text[fact.from as usize..fact.start as usize];
+                // `\renewcommand{\labelenumi}` makes nothing new.
+                let class = u8::from(before.contains("renew") || before.contains("Renew"));
+                if let Some(item) = list.add(class, name, Sort::Command, Source::Fact(file, fact)) {
                     let source = &file.text[fact.start as usize..fact.to as usize];
                     item.snippet = snippet(name, &signature(before, source, name.len()));
                 }
@@ -795,8 +1016,11 @@ impl Project {
             let mut open: Vec<&Fact> = Vec::new();
             for fact in file.scan.facts.iter().take_while(|fact| (fact.start as usize) < out.start) {
                 match fact.kind {
-                    Kind::Begin => open.push(fact),
-                    Kind::End => drop(open.pop()),
+                    Kind::Begin if fact.level == 0 => open.push(fact),
+                    Kind::End if fact.level == 0 => {
+                        let same = open.iter().rposition(|begin| begin.hash == fact.hash);
+                        open.truncate(same.unwrap_or(open.len()));
+                    }
                     _ => {}
                 }
             }
@@ -1062,6 +1286,14 @@ impl Project {
         let start = offset - word;
         let typed = &text[start..offset];
         out.start = start;
+        let slashes = |at: usize| text[..at].bytes().rev().take_while(|&byte| byte == b'\\').count();
+        let command = offset - text[..offset].bytes().rev().take_while(u8::is_ascii_alphabetic).count();
+        if slashes(command) % 2 == 1 {
+            out.start = command;
+            out.items =
+                self.commands(id, file, offset, (&text[..command - 1], &text[command..offset], &text[offset..]), limit);
+            return;
+        }
         let mut list = List::new(typed);
         let before = text[..start].trim_end_matches([' ', '\t']);
         let biblatex = self.uses_biblatex(id);
@@ -1116,7 +1348,12 @@ impl Project {
             let equals = rest[rest_of_name(rest)..].trim_start().starts_with('=');
             for (class, name) in first.chain(common).chain(known().fields.iter().map(|name| (2, *name))) {
                 if (typed.eq_ignore_ascii_case(name) || !used.iter().any(|field| field == name))
-                    && let Some(item) = list.add(class, name, Sort::Key, Source::None)
+                    && let Some(item) = list.add(
+                        class,
+                        name,
+                        Sort::Key,
+                        known().about_field(name).map_or(Source::None, |about| Source::Text(about.into())),
+                    )
                     && !equals
                 {
                     item.snippet = Some(format!("{name} = {{$1}},$0"));
@@ -1129,7 +1366,14 @@ impl Project {
         let name = &name[name.trim_end_matches(|letter: char| letter.is_ascii_alphanumeric()).len()..];
         let name = name.to_ascii_lowercase();
         if crate::bib::LINKS.contains(&name.as_str()) {
-            out.items = self.names(id, Space::Entry, typed, ("", ""), limit);
+            out.items = self.names(id, offset, Space::Entry, typed, ("", ""), limit);
+        } else if matches!(name.as_str(), "langid" | "pubstate") {
+            let languages = known().settings("babel.sty").iter().filter(|key| !key.needs).map(|key| &*key.name);
+            match name.as_str() {
+                "langid" => list.words(languages, Sort::Value),
+                _ => list.words(STATES, Sort::Value),
+            }
+            out.items = list.finish(limit);
         } else if depth == 0 && !quoted {
             for file in
                 self.siblings(id).into_iter().filter_map(|id| self.file(id)).filter(|file| file.kind == FileKind::Bib)

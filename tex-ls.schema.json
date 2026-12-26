@@ -7,23 +7,55 @@
       "description": "A rule.",
       "oneOf": [
         {
-          "const": "parse",
-          "description": "Braces and environments that do not fit together."
+          "const": "unclosed-brace",
+          "description": "A `{` without its `}`."
         },
         {
-          "const": "missing-file",
+          "const": "unmatched-brace",
+          "description": "A `}` that closes nothing."
+        },
+        {
+          "const": "mismatched-environment",
+          "description": "An `\\end` that does not belong to what is open."
+        },
+        {
+          "const": "unclosed-environment",
+          "description": "A `\\begin` without its `\\end`."
+        },
+        {
+          "const": "unclosed-verb",
+          "description": "`\\verb` that does not end on its line."
+        },
+        {
+          "const": "unclosed-conditional",
+          "description": "`\\iffalse` without `\\fi`."
+        },
+        {
+          "const": "only-in-preamble",
+          "description": "A second `\\begin{document}`."
+        },
+        {
+          "const": "broken-entry",
+          "description": "An entry of a bibliography that BibTeX cannot read."
+        },
+        {
+          "const": "file-not-found",
           "description": "A file, such as a chapter or a picture, that does not exist or that is not where TeX looks for it."
         },
         {
-          "const": "unknown-package",
-          "description": "A package or class that is neither in the project nor installed."
+          "const": "package-not-found",
+          "description": "A package that is neither in the project nor installed."
+        },
+        {
+          "const": "class-not-found",
+          "description": "A document class that is neither in the project nor installed."
         },
         {
           "const": "duplicate-label",
           "description": "A label that is defined more than once in a document."
         },
         {
-          "const": "undefined-ref",
+          "const": "undefined-reference",
           "description": "A reference to a label that no document with this file defines."
         },
         {
@@ -39,11 +71,11 @@
           "description": "A term or acronym that is used and not defined."
         },
         {
-          "const": "unknown-command",
+          "const": "undefined-command",
           "description": "A command that neither the project, LaTeX nor a loaded package has. Silent if one of the packages cannot be read."
         },
         {
-          "const": "unknown-environment",
+          "const": "undefined-environment",
           "description": "An environment that neither the project, LaTeX nor a loaded package has. Silent if one of the packages cannot be read."
         },
         {
@@ -59,8 +91,12 @@
           "description": "A heading that skips a level, such as a subsubsection right below a section."
         },
         {
-          "const": "unclosed-math-delimiter",
-          "description": "`$`, `\\[`, `\\(` or `\\left` without its other half."
+          "const": "unclosed-math",
+          "description": "`$`, `\\[` or `\\(` without its other half."
+        },
+        {
+          "const": "unmatched-delimiter",
+          "description": "`\\left` without `\\right`, or the other way round."
         },
         {
           "const": "dollar-display-math",
@@ -87,8 +123,56 @@
           "description": "A command without one of its arguments."
         },
         {
-          "const": "extra-alignment-tab",
-          "description": "A table row with more cells than the table has columns."
+          "const": "too-many-columns",
+          "description": "A row of a table, `cases` or a matrix with more cells than there are columns."
+        },
+        {
+          "const": "math-outside-math-mode",
+          "description": "`_`, `^` or a command such as `\\alpha` outside of a formula, which stops TeX."
+        },
+        {
+          "const": "misplaced-ampersand",
+          "description": "`&` outside of a table, which stops TeX."
+        },
+        {
+          "const": "misplaced-parameter",
+          "description": "`#` outside of a definition, which stops TeX."
+        },
+        {
+          "const": "missing-left-brace",
+          "description": "A script such as `e^\\sqrt{x}` without braces, which stops TeX because it takes only the first part of `\\sqrt`."
+        },
+        {
+          "const": "double-script",
+          "description": "`a^b^c` or `a_b_c`, which stops TeX because it can mean two things."
+        },
+        {
+          "const": "math-mode-mismatch",
+          "description": "A formula that starts inside of another one, such as `$` in `equation`."
+        },
+        {
+          "const": "missing-item",
+          "description": "A list without `\\item`, text before the first one, or an `\\item` outside of a list."
+        },
+        {
+          "const": "caption-outside-float",
+          "description": "A `\\caption` outside of `figure`, `table` and their relatives."
+        },
+        {
+          "const": "verb-in-argument",
+          "description": "`\\verb` or a listing in a footnote, a heading or a frame that is not `fragile`."
+        },
+        {
+          "const": "unknown-column-type",
+          "description": "A letter in the columns of a table that is no type of column, or needs the package `array`."
+        },
+        {
+          "const": "misplaced-table-command",
+          "description": "`\\hline` or `\\midrule` inside of a row, because `\\\\` is missing before it."
+        },
+        {
+          "const": "no-line-to-end",
+          "description": "`\\\\` where no line has started, such as after an empty line."
         },
         {
           "const": "label-before-caption",
@@ -96,7 +180,7 @@
         },
         {
           "const": "verbatim-trailing-text",
-          "description": "Text behind `\\end{verbatim}`, which TeX drops."
+          "description": "Text behind `\\end{verbatim}`, which the package `verbatim` drops."
         },
         {
           "const": "blank-line-in-keyval",
@@ -167,7 +251,39 @@
           "description": "`5-10` instead of `5--10`."
         },
         {
-          "const": "duplicate-key",
+          "const": "unbraced-script",
+          "description": "`x^10`, which prints a 1 above the line and a 0 on it."
+        },
+        {
+          "const": "quote-direction",
+          "description": "Quotation marks the wrong way round, as in `''word``."
+        },
+        {
+          "const": "unmatched-bracket",
+          "description": "A parenthesis without its other half in the paragraph."
+        },
+        {
+          "const": "space-before-punctuation",
+          "description": "`word ,` or `( word )`: the space is printed."
+        },
+        {
+          "const": "space-beside-tie",
+          "description": "A space next to `~`, which makes two of them."
+        },
+        {
+          "const": "punctuation-in-formula",
+          "description": "`$x,$` instead of `$x$,`: the space behind it is wrong, and no line can end there."
+        },
+        {
+          "const": "punctuation-after-display",
+          "description": "A full stop or a comma behind `\\]`, which starts the next line."
+        },
+        {
+          "const": "dotted-letter",
+          "description": "`\\bar{i}` instead of `\\bar{\\imath}`, which has no dot below the bar."
+        },
+        {
+          "const": "duplicate-entry",
           "description": "A bibliography key that is defined more than once in a document."
         },
         {
@@ -217,6 +333,21 @@
         {
           "const": "inert-suppression",
           "description": "A `% tex-ls` comment without an effect."
+        },
+        {
+          "deprecated": true,
+          "description": "The old name of a rule.",
+          "enum": [
+            "parse",
+            "missing-file",
+            "unknown-package",
+            "undefined-ref",
+            "unknown-command",
+            "unknown-environment",
+            "unclosed-math-delimiter",
+            "extra-alignment-tab",
+            "duplicate-key"
+          ]
         }
       ]
     }

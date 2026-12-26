@@ -21,7 +21,7 @@
 ## [0.1.6](https://github.com/backmatter/tex-ls/compare/v0.1.5...v0.1.6) - 2026-11-04
 
 ### Added
-- Find Shipout and texe build artifacts without configuration
+- Find texe build artifacts without configuration
 
 ### Changed
 - Keep automatic releases in tex-ls

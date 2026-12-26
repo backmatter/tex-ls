@@ -34,7 +34,8 @@ writes a file that shows them all.
 ## What it does not touch
 
 Only blanks and line ends change, and only where TeX does not print the
-difference. So a command that tex-ls does not know cannot be damaged, and a
+difference. In a bibliography, the types of entries and the names of fields are
+also written in small letters. So a command that tex-ls does not know cannot be damaged, and a
 second run changes nothing.
 
 - What TeX reads as it is stays: `verbatim`, `lstlisting`, `\verb`, URLs and
@@ -46,6 +47,10 @@ second run changes nothing.
   package stays.
 - A file with an unbalanced brace or environment is left alone, and so is one
   that is not UTF-8. The command says so and goes on with the others.
+- A file that a document prints as it is, with `\verbatiminput` or
+  `\lstinputlisting`, is only formatted if you name it.
+- Files that `\input` loads under a foreign name, such as `table.txt`, belong to
+  the document but are not formatted.
 - Files that [`exclude`](../reference/configuration.md#exclude) or `.gitignore`
   leaves out are only formatted if you name them.
 

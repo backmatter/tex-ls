@@ -166,7 +166,8 @@ ignore = ["times-variable", "missing-nonbreaking-space"]
 
 ### `[lint.external]`
 
-An editor also shows what TeX wrote into its log during the last run. These are the
+An editor also shows what TeX wrote into its log during the last run, or what texe
+wrote into its diagnostics. These are the
 defaults. An empty list hides the messages.
 
 ```toml
@@ -178,12 +179,12 @@ severities = ["error", "warning", "information"]
 ## `[build]`
 
 Where TeX leaves its files. tex-ls does not run TeX. It reads the numbers of
-labels, the messages in the log, and shows the PDF.
+labels, the messages in the log or in the diagnostics of texe, and shows the PDF.
 
 | Key | Meaning |
 | --- | --- |
 | `root` | The file that is compiled, relative to `tex-ls.toml`. Without it, tex-ls follows `\input` and its relatives, and `% !TeX root = ../main.tex`. |
-| `aux-dir` | The folder of the `.aux`, `.log` and `.fls` files, relative to the main file. Without it, tex-ls takes the newest in the folder of the main file, `.shipout`, `.texe/build/output`, `build`, `out` and `_build`. |
+| `aux-dir` | The folder of the `.aux`, `.log` and `.fls` files, relative to the main file. Without it, tex-ls takes the newest in the folder of the main file, `.texe/build/output`, `build`, `out` and `_build`. |
 | `pdf-dir` | The folder of the PDF, relative to the main file. |
 | `pdf-filename` | The name of the PDF, if it is not named after the job. |
 | `job-name` | TeX's `-jobname`, if there is one. |

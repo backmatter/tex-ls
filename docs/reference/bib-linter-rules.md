@@ -11,7 +11,8 @@ applies the others as well.
 
 | Rule | Severity | Default | Fix |
 | --- | --- | --- | --- |
-| [`duplicate-key`](#duplicate-key) | warning | on |  |
+| [`broken-entry`](#broken-entry) | error | on | safe |
+| [`duplicate-entry`](#duplicate-entry) | warning | on |  |
 | [`unknown-entry-type`](#unknown-entry-type) | warning | on | unsafe |
 | [`missing-required-field`](#missing-required-field) | warning | on |  |
 | [`unknown-field`](#unknown-field) | warning | on | unsafe |
@@ -24,7 +25,33 @@ applies the others as well.
 | [`title-capitalization`](#title-capitalization) | hint | off | unsafe |
 | [`encoding-hints`](#encoding-hints) | hint | off |  |
 
-## `duplicate-key`
+## `broken-entry`
+
+An entry of a bibliography that BibTeX cannot read.
+
+```bibtex
+@misc{used title={A}}
+```
+
+> error: a `,` is missing behind the key `used`
+
+The fix makes this of it:
+
+```bibtex
+@misc{used, title={A}}
+```
+
+Nothing is reported for:
+
+```bibtex
+@misc{used}
+
+@misc{used,}
+
+@misc( used , title = {A} , )
+```
+
+## `duplicate-entry`
 
 A bibliography key that is defined more than once in a document.
 
@@ -42,7 +69,8 @@ A type of entry that looks like a misspelled one.
 @arcticle{used, title={a}}
 ```
 
-> warning: `@arcticle` is not a type of entry; did you mean `@article`?
+> warning: there is no type of entry `@arcticle`\
+> help: did you mean `@article`?
 
 The fix, which is not safe, makes this of it:
 
@@ -84,7 +112,8 @@ A field that looks like a misspelled one.
 @misc{used, auhtor={a}}
 ```
 
-> warning: `auhtor` is not a field; did you mean `author`?
+> warning: there is no field `auhtor`\
+> help: did you mean `author`?
 
 The fix, which is not safe, makes this of it:
 
@@ -150,7 +179,7 @@ A name without quotes that no `@string` defines.
 @misc{used, month=jam}
 ```
 
-> warning: the string `jam` is not defined
+> warning: there is no string `jam`
 
 Nothing is reported for:
 
@@ -184,7 +213,7 @@ A `crossref` to an entry that does not exist.
 @misc{used, crossref={gone}}
 ```
 
-> warning: there is no entry `gone`
+> warning: the bibliography has no entry `gone`
 
 Nothing is reported for:
 

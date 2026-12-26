@@ -5,6 +5,7 @@ use crate::config::{Config, FILE_NAME};
 use crate::exclude::Patterns;
 use crate::installed::Search;
 use crate::project::{FileId, FileKind, Project, normal, scan_file};
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -53,12 +54,23 @@ pub struct Disk {
     /// Roots that hold more than a project, such as a home directory.
     broad: Vec<PathBuf>,
     /// The log that was read for a main file, and when it was written.
-    built: HashMap<PathBuf, (PathBuf, SystemTime)>,
+    built: HashMap<PathBuf, Logs>,
     /// There may be a new one.
     pub builds_due: bool,
     /// When the installation was looked at.
     asked: Option<Instant>,
     looked: Option<Instant>,
+}
+
+/// What a run of TeX left behind.
+#[derive(Clone, PartialEq, Eq)]
+struct Logs {
+    log: PathBuf,
+    time: SystemTime,
+    /// When BibTeX or Biber wrote theirs.
+    cited: Option<SystemTime>,
+    /// texe has written down what the log says.
+    is_told: bool,
 }
 
 /// What a search found.
@@ -239,6 +251,18 @@ fn newest(project: &Project, root: &Path, ending: &str) -> Option<(PathBuf, Syst
     files.filter_map(|path| modified(&path).map(|time| (path, time))).max_by_key(|(_, time)| *time)
 }
 
+/// What TeX and BibTeX wrote about a main file, and when.
+fn logs(project: &Project, root: &Path) -> Option<Logs> {
+    let log = newest(project, root, "log");
+    let told = newest(project, root, "diagnostics.json");
+    // Something else has run TeX if the log is newer.
+    let told = told.filter(|(_, told)| log.as_ref().is_none_or(|(_, time)| time <= told));
+    let is_told = told.is_some();
+    let (log, time) = told.map(|(path, time)| (path.with_extension("").with_extension("log"), time)).or(log)?;
+    let cited = modified(&log.with_extension("blg"));
+    Some(Logs { log, time, cited, is_told })
+}
+
 /// Where the PDF of a main file is, or would be.
 pub fn pdf(project: &Project, root: &Path) -> PathBuf {
     let build = &project.config(root).build;
@@ -272,12 +296,13 @@ impl Disk {
     /// Reads and scans files on all cores, then joins them in path order.
     fn add(&mut self, project: &mut Project, paths: &[PathBuf]) {
         let next = AtomicUsize::new(0);
-        let wrappers = project.wrappers();
+        let shared = &*project;
+        let wrappers = shared.wrappers();
         let work = || {
             let mut done = Vec::new();
             while let Some(path) = paths.get(next.fetch_add(1, Ordering::Relaxed)) {
                 let time = modified(path);
-                let Some(kind) = FileKind::of(path) else { continue };
+                let Some(kind) = shared.kind(path) else { continue };
                 let text = read(path).map(|text| {
                     let scan = scan_file(&text, kind, wrappers);
                     (text, scan)
@@ -470,7 +495,7 @@ impl Disk {
             return;
         }
         self.looked = Some(Instant::now());
-        let changed = |root: &PathBuf| newest(project, root, "log") != self.built.get(root).cloned();
+        let changed = |root: &PathBuf| logs(project, root).as_ref() != self.built.get(root);
         self.builds_due |= roots(project).iter().any(changed);
     }
 
@@ -488,29 +513,40 @@ impl Disk {
     pub fn read_builds(&mut self, project: &mut Project) -> bool {
         let mut new = false;
         for root in roots(project) {
-            let found = newest(project, &root, "log");
-            if found == self.built.get(&root).cloned() {
+            let found = logs(project, &root);
+            if found.as_ref() == self.built.get(&root) {
                 continue;
             }
             new = true;
-            let Some((log, time)) = found else {
+            let Some(logs) = found else {
                 self.built.remove(&root);
                 project.built(&root, None);
                 continue;
             };
-            let mut made = build::read(&log, &root, |path| read(path).ok());
+            let is_wanted = |path: &Path| logs.is_told || path.extension().is_none_or(|end| end != "json");
+            let mut made = build::read(&logs.log, &root, |path| read(path).ok().filter(|_| is_wanted(path)));
             // What was changed since then has other lines.
             let mut same: HashMap<PathBuf, bool> = HashMap::new();
-            made.messages.retain(|message| {
-                *same.entry(message.path.clone()).or_insert_with(|| {
-                    let id = project.id(&message.path);
-                    let shown = id.and_then(|id| project.file(id)).filter(|file| file.open.is_some());
-                    modified(&message.path).is_some_and(|changed| changed <= time)
-                        && shown.is_none_or(|file| read(&file.path).is_ok_and(|text| text == file.text))
-                })
+            let is_same = |path: &Path, time: SystemTime| {
+                let shown = project.id(path).and_then(|id| project.file(id)).filter(|file| file.open.is_some());
+                modified(path).is_some_and(|changed| changed <= time)
+                    && shown.is_none_or(|file| read(&file.path).is_ok_and(|text| text == file.text))
+            };
+            let files = project.id(&root).map_or(Vec::new(), |id| project.siblings(id));
+            let files: Vec<_> = files.into_iter().filter_map(|id| project.file(id)).collect();
+            made.is_old = !made.messages.is_empty() && !files.iter().all(|file| is_same(&file.path, logs.time));
+            // Some messages name an entry, which can be in any bibliography.
+            let entries = OnceCell::new();
+            made.retain(|path, is_cited| {
+                let time = logs.cited.filter(|_| is_cited).unwrap_or(logs.time);
+                if path.as_os_str().is_empty() {
+                    let mut files = files.iter().filter(|file| file.kind == FileKind::Bib);
+                    return *entries.get_or_init(|| files.all(|file| is_same(&file.path, time)));
+                }
+                *same.entry(path.to_owned()).or_insert_with(|| is_same(path, time))
             });
             project.built(&root, Some(made));
-            self.built.insert(root, (log, time));
+            self.built.insert(root, logs);
         }
         new
     }
@@ -555,7 +591,7 @@ impl Disk {
         loop {
             project.join();
             let mut found: Vec<PathBuf> =
-                project.wanted().filter(|path| FileKind::of(path).is_some() && path.is_file()).cloned().collect();
+                project.wanted().filter(|path| project.kind(path).is_some() && path.is_file()).cloned().collect();
             let before = project.files().count();
             found.retain(|path| match twin(project, path) {
                 Some(id) => {
@@ -566,7 +602,8 @@ impl Disk {
             });
             self.add(project, &found);
             for path in &found {
-                project.receive(path, self.hides(project, path));
+                // What has another ending was made by a program.
+                project.receive(path, FileKind::of(path).is_none() || self.hides(project, path));
             }
             if project.files().count() == before {
                 project.join();
@@ -585,7 +622,7 @@ impl Disk {
             return;
         }
         let known = project.id(&path).is_some() || is_source(&path) && !self.hides(project, &path);
-        if known && FileKind::of(&path).is_some() && path.is_file() {
+        if known && project.kind(&path).is_some() && path.is_file() {
             self.add(project, &[path]);
         } else {
             self.seen.remove(&path);
@@ -602,7 +639,7 @@ impl Disk {
         let changed: Vec<PathBuf> =
             self.seen.iter().filter(|(path, time)| modified(path) != **time).map(|(path, _)| path.clone()).collect();
         for path in changed {
-            if FileKind::of(&path).is_some() || path.extension().is_some_and(|end| end == "toml") {
+            if project.kind(&path).is_some() || path.extension().is_some_and(|end| end == "toml") {
                 self.seen.remove(&path);
                 self.reload(project, &path);
                 continue;

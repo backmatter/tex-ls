@@ -48,15 +48,18 @@ itself. A package that you install while it runs is noticed as well.
 
 - **Completion** knows what its place expects: commands, environments, labels,
   citations, packages and classes, their options, files, colors, glossary terms,
-  and the types, fields and strings of a bibliography. A command of a package that
+  the types, fields and strings of a bibliography, and the words behind `% !TeX` and
+  `% tex-ls`. A command of a package that
   is not loaded adds the `\usepackage`. An environment brings its `\end`.
 - **Hover, signature help and definitions** cover your own commands and those of
   the installed packages, which are read as they are. The comment above a
-  definition is shown with it. A package shows what it says about itself and a
+  definition is shown with it. Colors and TikZ styles lead to their definition, and
+  references find where they are used. A package shows what it says about itself and a
   link to its documentation.
 - **References, highlights and rename** follow a name through all files of its
   documents, through `xr`, `subfiles`, and commands of your own that wrap `\label`
-  or `\ref`. A rename refuses a name that is taken.
+  or `\ref`. A rename refuses a name that is taken, and one that LaTeX or a package
+  defines and the project only changes.
 - **Outline and symbol search** show sections, floats, theorems, labels, commands
   and environments.
 - **[Mistakes](linting.md)** in all files of the project, with quick fixes. *Ignore*
@@ -126,7 +129,11 @@ lists of files: name its folder in `roots` to have the installed files read.
 ### Messages of TeX
 
 After a run of TeX, its errors and warnings appear at their lines, until the lines
-change. Set `diagnostics.compiler` to `false` if another extension shows them. See
+change. Those of BibTeX and Biber are at their entries. If
+[texe](https://github.com/backmatter/texe) has built the document, its diagnostics
+are read instead of the log: they are at the exact place, lead to related ones, and
+some have a quick fix. What tex-ls reports itself is not shown again. Set
+`diagnostics.compiler` to `false` if another extension shows them. See
 [`[build]`](../reference/configuration.md#build) if TeX writes to a folder of its
 own.
 

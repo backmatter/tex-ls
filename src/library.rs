@@ -487,6 +487,10 @@ pub fn wanted(text: &str, scan: &Scan) -> Vec<String> {
         {
             continue;
         }
+        // With what a macro of the project adds to it, it is none of these.
+        if scan.affixes.binary_search_by_key(&fact.start, |(at, ..)| *at).is_ok() {
+            continue;
+        }
         let name = &text[fact.start as usize..fact.end as usize];
         names_of(fact.kind, fact.level, name, &mut out);
         // Some options stand for files as well.
@@ -530,6 +534,12 @@ impl Reach {
     pub fn packages_mention(&self, word: u32) -> bool {
         let files = self.files.iter().chain(&self.beside);
         files.filter(|file| !is_format(&file.path)).any(|file| file.words.binary_search(&word).is_ok())
+    }
+
+    /// Whether a word is in a file besides those of some names.
+    pub fn others_mention(&self, word: u32, but: &[&str]) -> bool {
+        let files = self.files.iter().chain(&self.beside);
+        files.filter(|other| !but.contains(&other.file_name())).any(|other| other.words.binary_search(&word).is_ok())
     }
 
     /// Whether a word is anywhere in the loaded files.

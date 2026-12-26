@@ -37,6 +37,7 @@ fn check(path: &str, text: &str, config: &str) -> Vec<Diagnostic> {
         read(KERNEL, kernel),
         read("amsmath.sty", "\\newcommand{\\dfrac}[2]{}\\make{Engine}"),
         read("article.cls", ""),
+        read("beamer.cls", ""),
     ];
     known.extend(["own.sty", "input.tex", "gone.tex", "gone"].map(|name| (name.to_owned(), None)));
     project.learn(known);
@@ -104,7 +105,11 @@ fn comments_and_settings_turn_rules_off() {
         // One of them has nothing to do.
         assert_eq!(codes(&format!("% tex-ls skip {list}\n{wrong}\n"), ""), ["inert-suppression"], "{list}");
     }
-    assert_eq!(codes("% tex-ls skip-file\n{", ""), ["parse"], "what is broken is always shown");
+    // Settings and comments from before a rule had its name.
+    assert_eq!(codes("% tex-ls skip unclosed-math-delimiter\n\\[ \\left( a \\]", ""), [""; 0]);
+    let old = "[lint]\nselect = ['missing-file', 'unclosed-math-delimiter']";
+    assert_eq!(codes("$$a$$ \\input{gone} \\[ \\left( a \\]", old), ["file-not-found", "unmatched-delimiter"]);
+    assert_eq!(codes("% tex-ls skip-file\n{", ""), ["unclosed-brace"], "what is broken is always shown");
 }
 
 #[test]
@@ -121,7 +126,7 @@ fn settings_that_are_wrong_are_reported_and_the_others_apply() {
     assert_eq!(
         codes,
         [
-            ("undefined-ref", "label `fig:b` is not defined; did you mean `fig:a`?"),
+            ("undefined-reference", "there is no label `fig:b`"),
             ("math-operator-name", "`sin` prints as a product of letters; use `\\sin`")
         ]
     );

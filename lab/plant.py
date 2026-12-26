@@ -15,7 +15,15 @@ MISTAKES = {
     "command": "\\plantednowhere",
     "environment": "\\begin{itemize}",
 }
-RULES = {"undefined-ref": "reference", "undefined-citation": "citation", "unknown-command": "command", "duplicate-label": "duplicate", "parse": "environment", "missing-file": "file"}
+RULES = {
+    "undefined-reference": "reference",
+    "undefined-citation": "citation",
+    "undefined-command": "command",
+    "duplicate-label": "duplicate",
+    "unclosed-environment": "environment",
+    "mismatched-environment": "environment",
+    "file-not-found": "file",
+}
 
 
 def main_file(folder):
@@ -41,7 +49,7 @@ def found(command, folder, path, first):
         if same and first <= line < first + len(MISTAKES) and rule == list(MISTAKES)[line - first]:
             hits.add(rule)
         elif rule == "file":
-            blockers["missing-file"] += 1
+            blockers["file-not-found"] += 1
     return hits, blockers
 
 

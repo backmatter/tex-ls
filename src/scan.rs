@@ -104,8 +104,10 @@ pub struct Uses {
 
 /// A macro that passes an argument on as a name, learned from its definition:
 /// `\newcommand{\figref}[1]{Figure~\ref{fig:#1}}`. One of the kind `Begin` or
-/// `End` stands for the environment in `prefix`, and one of the kind `EnvDef` is
-/// an environment that TeX does not read, or with the level [`LINES`] one in
+/// `End` stands for the environment in `prefix`, or with the level [`MORE`] does
+/// that among other things, in the order of the groups; `list` says that its
+/// argument is a label. One of the kind `EnvDef`
+/// is an environment that TeX does not read, or with the level [`LINES`] one in
 /// which the ends of lines are printed. Environments can also have an argument
 /// that is a label, or a setting that is one, with [`SETTING`] as the group.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -118,6 +120,11 @@ pub struct Wrapper {
     pub list: bool,
     pub prefix: String,
     pub suffix: String,
+}
+
+/// Whether a macro that passes on such a name loads a file.
+pub(crate) fn loads(kind: Kind) -> bool {
+    matches!(kind, Kind::Input | Kind::Bib | Kind::Graphics | Kind::Listing)
 }
 
 pub type Wrappers = HashedMap<Vec<Wrapper>>;
@@ -165,9 +172,15 @@ pub const MADE: u8 = 1;
 /// The level of a [`Wrapper`] for an environment with `\obeylines`.
 pub const LINES: u8 = 1;
 
+/// The level of a [`Wrapper`] for a macro that begins or ends an environment
+/// and does more than that. Without a name, nobody knows which one.
+pub const MORE: u8 = 1;
+
 /// The parameters of the definition whose body is being scanned.
 struct Parameters {
     macro_hash: u64,
+    /// Where the name of the macro is.
+    at: usize,
     /// For each parameter the group that holds it, `None` for other kinds.
     groups: Vec<Option<u8>>,
 }
@@ -176,6 +189,10 @@ struct Open {
     hash: u64,
     name: (u32, u32),
     braces: usize,
+    /// By a macro that stands for `\begin{x}`.
+    made: bool,
+    /// The macro is from another file, and could have another meaning here.
+    guessed: bool,
 }
 
 struct Scanner<'a> {
@@ -187,6 +204,9 @@ struct Scanner<'a> {
     environments: Vec<Open>,
     /// Environments whose group ended first, and where it ended.
     split: Vec<(Open, u32)>,
+    /// Environments of which a macro from another file is one half and the
+    /// source the other. Nothing is said about them.
+    mixed: Vec<u64>,
     wrappers: &'a Wrappers,
     current: Option<Parameters>,
     /// Files whose absence the source handles.
@@ -205,6 +225,7 @@ struct Scanner<'a> {
     /// A branch opens or closes something, so nesting depends on a condition.
     conditional: bool,
     catcodes: bool,
+    package: bool,
     /// Inside a grammar of the package `syntax`.
     quotes: bool,
     /// A group ran to the end of the file, so later searches would as well.
@@ -230,6 +251,7 @@ pub fn scan_short(text: &str, package: bool, short: Option<u8>, wrappers: &Wrapp
         braces: Vec::new(),
         environments: Vec::new(),
         split: Vec::new(),
+        mixed: Vec::new(),
         wrappers,
         current: None,
         optional: Vec::new(),
@@ -242,6 +264,7 @@ pub fn scan_short(text: &str, package: bool, short: Option<u8>, wrappers: &Wrapp
         branches: Vec::new(),
         conditional: false,
         catcodes: false,
+        package,
         quotes: false,
         runaway: false,
         expl_start: None,
@@ -250,7 +273,7 @@ pub fn scan_short(text: &str, package: bool, short: Option<u8>, wrappers: &Wrapp
         scanner.plain[usize::from(short)] = false;
     }
     scanner.run();
-    scanner.finish(package)
+    scanner.finish()
 }
 
 impl Scanner<'_> {
@@ -285,7 +308,7 @@ impl Scanner<'_> {
         }
     }
 
-    fn finish(mut self, package: bool) -> Scan {
+    fn finish(mut self) -> Scan {
         if let Some(start) = self.expl_start {
             self.code(start as usize, self.text.len());
         }
@@ -294,10 +317,10 @@ impl Scanner<'_> {
         let cut = matches!(self.out.problems.last(), Some(last) if matches!(last.fault, Fault::OpenVerbatim | Fault::OpenFalse));
         if !cut {
             for (open, brace) in std::mem::take(&mut self.split) {
-                self.problem(Fault::OpenEnvironment, open.name, Some((brace, brace + 1)));
+                self.unclosed(&open, Some((brace, brace + 1)));
             }
             for open in std::mem::take(&mut self.environments) {
-                self.problem(Fault::OpenEnvironment, open.name, None);
+                self.unclosed(&open, None);
             }
             if let Some(&brace) = self.braces.first() {
                 self.problem(Fault::OpenBrace, (brace, brace + 1), None);
@@ -307,8 +330,13 @@ impl Scanner<'_> {
         if !self.out.facts.is_sorted_by_key(|fact| fact.start) {
             self.out.facts.sort_by_key(|fact| fact.start);
         }
-        let (package, conditional, catcodes) = (package, self.conditional, self.catcodes);
+        let (package, conditional, catcodes) = (self.package, self.conditional, self.catcodes);
+        let (text, mixed) = (self.text, self.mixed);
+        let is_mixed = |problem: &Problem| {
+            !mixed.is_empty() && mixed.contains(&hash(&text[problem.start as usize..problem.end as usize]))
+        };
         self.out.problems.retain(|problem| match problem.fault {
+            Fault::ExtraEnd | Fault::WrongEnd | Fault::OpenEnvironment if is_mixed(problem) => false,
             Fault::OpenVerbatim | Fault::OpenVerb | Fault::OpenFalse => !package,
             Fault::ExtraBrace | Fault::OpenBrace => !(package || catcodes || conditional),
             _ => !(package || conditional),
@@ -318,6 +346,13 @@ impl Scanner<'_> {
 
     fn problem(&mut self, fault: Fault, range: (u32, u32), other: Option<(u32, u32)>) {
         self.out.problems.push(Problem { fault, start: range.0, end: range.1, other });
+    }
+
+    /// Reports an environment without an end, unless a macro began it.
+    fn unclosed(&mut self, open: &Open, other: Option<(u32, u32)>) {
+        if !open.made {
+            self.problem(Fault::OpenEnvironment, open.name, other);
+        }
     }
 
     fn inert(&mut self, start: usize, end: usize) {
@@ -522,7 +557,7 @@ impl Scanner<'_> {
             let first = u8::from(self.option(after).is_some());
             groups = (0..count.min(9)).map(|index| index.checked_sub(first)).collect();
         }
-        self.current = Some(Parameters { macro_hash: hash(&self.text[name.0..name.1]), groups });
+        self.current = Some(Parameters { macro_hash: hash(&self.text[name.0..name.1]), at: name.0, groups });
     }
 
     /// Notes that the macro being defined makes a name from an argument.
@@ -541,12 +576,20 @@ impl Scanner<'_> {
         };
         let (prefix, suffix) = (&text[..hash], &text[hash + 2..]);
         let plain = |part: &[u8]| !part.iter().any(|byte| matches!(byte, b'#' | b'\\' | b'{' | b'}' | b','));
-        let useful = matches!(kind, Kind::Label | Kind::Ref | Kind::Cite | Kind::Section | Kind::Term | Kind::Gloss);
+        let useful = matches!(
+            kind,
+            Kind::Label | Kind::Ref | Kind::Cite | Kind::Entry | Kind::Section | Kind::Term | Kind::Gloss
+        ) || loads(kind);
         if !useful || !(plain(prefix) && plain(suffix)) {
             return false;
         }
         let part = |part: &[u8]| String::from_utf8_lossy(part).into_owned();
         let macro_hash = current.macro_hash;
+        // It may do without the file, as with `\ifdraft`.
+        let before = &self.text[current.at..name.0];
+        let depends =
+            loads(kind) && [&b"\\if"[..], b"\\If", b"\\@if"].iter().any(|word| memmem::find(before, word).is_some());
+        let level = if depends { 3 } else { level };
         self.out.wrappers.push(Wrapper {
             macro_hash,
             group,
@@ -585,11 +628,13 @@ impl Scanner<'_> {
                 break;
             }
         }
-        for wrapper in wrappers {
-            if matches!(wrapper.kind, Kind::Begin | Kind::End) {
+        for wrapper in wrappers.iter().filter(|wrapper| !matches!(wrapper.kind, Kind::Begin | Kind::End)) {
+            let argument = groups.get(usize::from(wrapper.group)).copied();
+            if loads(wrapper.kind) {
+                self.load_with(wrappers, wrapper, argument, from);
                 continue;
             }
-            let Some(&(inside, after)) = groups.get(usize::from(wrapper.group)) else {
+            let Some((inside, after)) = argument else {
                 continue;
             };
             if wrapper.prefix.is_empty() && wrapper.suffix.is_empty() {
@@ -624,6 +669,37 @@ impl Scanner<'_> {
                     _ => self.out.open_cites |= wrapper.kind == Kind::Entry,
                 }
             }
+        }
+    }
+
+    /// What a macro loads that makes the name of the file, such as
+    /// `\newcommand{\chapterfile}[1]{\input{chapters/#1}}`.
+    fn load_with(&mut self, all: &[Wrapper], wrapper: &Wrapper, argument: Option<(Range, usize)>, from: usize) {
+        // One that loads two files, or is defined twice, says too little.
+        let single = !all.iter().any(|other| loads(other.kind) && other != wrapper);
+        let name = argument.map(|(inside, after)| (self.trim(inside), after)).filter(|(name, _)| name.0 < name.1);
+        if let Some((name, after)) = name.filter(|_| single) {
+            if self.literal(name) && !self.text[name.0..name.1].contains(&b'%') {
+                let inner = String::from_utf8_lossy(&self.text[name.0..name.1]);
+                let whole = format!("{}{inner}{}", wrapper.prefix, wrapper.suffix);
+                self.push(wrapper.kind, name, (from, after), wrapper.level);
+                self.out.facts.last_mut().expect("just pushed").hash = hash(whole.as_bytes());
+                if whole.len() > name.1 - name.0 {
+                    self.out.affixes.push((name.0 as u32, wrapper.prefix.clone(), wrapper.suffix.clone()));
+                }
+                return;
+            }
+            if self.learn(wrapper.kind, name, wrapper.level, false) {
+                let outer = self.out.wrappers.last_mut().expect("just learned");
+                outer.prefix.insert_str(0, &wrapper.prefix);
+                outer.suffix.push_str(&wrapper.suffix);
+                return;
+            }
+        }
+        match wrapper.kind {
+            Kind::Input => self.out.open_inputs = true,
+            Kind::Bib => self.out.open_cites = true,
+            _ => {}
         }
     }
 
@@ -666,20 +742,33 @@ impl Scanner<'_> {
     fn names(&mut self, kind: Kind, list: Range, whole: Range, split: bool) {
         let mut start = list.0;
         loop {
-            let end = if split {
-                memchr(b',', &self.text[start..list.1]).map_or(list.1, |found| start + found)
-            } else {
-                list.1
-            };
-            let name = self.trim((start, end));
+            let mut end = start;
+            while end < list.1 && !(split && self.text[end] == b',') {
+                end = if self.text[end] == b'%' { self.line_end(end).min(list.1) } else { end + 1 };
+            }
+            let mut name = self.trim((start, end));
+            // Two halves of a name can only have a comment between them.
+            let mut whole_name = true;
+            if let Some(found) = memchr(b'%', &self.text[name.0..name.1])
+                && self.literal((name.0, name.0 + found))
+            {
+                let rest = self.trim((name.0 + found, name.1));
+                whole_name = rest.0 >= rest.1;
+                name = self.trim((name.0, name.0 + found));
+            }
             if name.0 < name.1 && &self.text[name.0..name.1] != b"*" {
-                if self.literal(name) {
-                    use Kind::{Bib, Class, Graphics, Input, Listing, Package};
-                    let load = matches!(kind, Input | Bib | Package | Class | Graphics | Listing);
+                if whole_name && self.literal(name) {
+                    let load = loads(kind) || matches!(kind, Kind::Package | Kind::Class);
                     let optional = load && !self.optional.is_empty() && self.optional.contains(&self.stem(name));
                     self.push(kind, name, whole, if optional { 3 } else { 0 });
-                } else if !self.learn(kind, name, 0, split) {
+                // `\includestandalone` loads more than it says.
+                } else if self.text[whole.0..].starts_with(b"\\includestandalone") || !self.learn(kind, name, 0, split)
+                {
+                    // A name that a package makes for itself, such as
+                    // `\label{\the\changes}`, is none that somebody types.
+                    let private = self.package && memchr(b'#', &self.text[name.0..name.1]).is_none();
                     match kind {
+                        Kind::Label | Kind::Entry if private => {}
                         Kind::Label => self.out.open_labels = true,
                         Kind::Entry | Kind::Bib => self.out.open_cites = true,
                         Kind::Term => self.out.open_terms = true,
@@ -714,7 +803,8 @@ impl Scanner<'_> {
         self.out.uses.hash.push(key as u32);
         self.out.uses.at.push(from as u32);
         self.out.uses.len.push((end - name).min(255) as u8);
-        if from == self.defined {
+        // `\string\label` prints the name of a command.
+        if from == self.defined || text[..from].ends_with(b"\\string") {
             return;
         }
         let mut role = self.table.role(key);
@@ -728,6 +818,7 @@ impl Scanner<'_> {
         let Some(role) = role else {
             // Followed by `{` it is a macro such as `\ifthenelse`, without a `\fi`.
             if let Some(wrappers) = self.wrappers.get(&key).filter(|_| !self.wrappers.is_empty()) {
+                self.stand_in(wrappers, from, end);
                 return self.unwrap(wrappers, from, end);
             }
             let word = &text[name..end];
@@ -810,9 +901,12 @@ impl Scanner<'_> {
             Role::Operator => self.define(from, self.star(end), 1),
             Role::Let => {
                 self.define(from, end, 0);
-                // `\let\ifa\ifb` names conditionals and starts none.
+                // `\let\ifa\ifb` names conditionals and starts none. What
+                // follows `\newlength\x` is already something else.
+                let word = &text[name..end];
+                let copies = word.ends_with(b"let") || word.ends_with(b"CommandCopy");
                 let mut at = end;
-                for _ in 0..2 {
+                for _ in 0..1 + usize::from(copies) {
                     if let Some((_, after)) = self.control_word(at) {
                         self.body = self.body.max(after);
                         at = self.blanks(after);
@@ -887,7 +981,8 @@ impl Scanner<'_> {
                     let done = self.next_body(after);
                     self.code(after, done);
                     self.push(Kind::Macro, name, (from, done), 0);
-                    self.stands_for(name, (after, done));
+                    let open = memchr(b'{', &text[after..done]).map_or(done, |found| after + found);
+                    self.stands_for(name, (open, done));
                 }
             }
             Role::NewEnvironment => self.environment(from, self.star(end), 2),
@@ -959,6 +1054,8 @@ impl Scanner<'_> {
                     }
                 }
             }
+            // The advice in an error message.
+            Role::Package if text[..from].ends_with(b"\\protect") => {}
             Role::Package => {
                 if let Some((list, after)) = self.group(self.skip_options(end), false) {
                     self.names(Kind::Package, list, (from, after), true);
@@ -1180,7 +1277,7 @@ impl Scanner<'_> {
             if let Some(first) = first.map(|open| open.name) {
                 return self.problem(Fault::Again, name, Some(first));
             }
-            self.environments.push(Open { hash: key, name, braces: self.braces.len() });
+            self.environments.push(Open { hash: key, name, braces: self.braces.len(), made: false, guessed: false });
         }
     }
 
@@ -1212,10 +1309,13 @@ impl Scanner<'_> {
             Some(index) => {
                 // Everything opened later was not closed. Continue after the pair
                 // that does match, so one mistake gives one report.
-                for open in self.environments.drain(index + 1..).collect::<Vec<_>>() {
-                    self.problem(Fault::OpenEnvironment, open.name, Some(range));
+                for open in self.environments.split_off(index + 1) {
+                    self.unclosed(&open, Some(range));
                 }
                 let open = self.environments.pop().expect("matched environment");
+                if open.guessed {
+                    self.mixed.push(key);
+                }
                 if self.braces.len() > open.braces {
                     let brace = self.braces[open.braces];
                     self.problem(Fault::OpenBrace, (brace, brace + 1), Some(range));
@@ -1229,7 +1329,9 @@ impl Scanner<'_> {
                     self.problem(Fault::ExtraBrace, (brace, brace + 1), Some(range));
                 }
             }
+            None if self.mixed.contains(&key) => {}
             None => match self.environments.last() {
+                Some(open) if open.made => {}
                 Some(open) if open.hash != self.table.document => {
                     let other = Some(open.name);
                     self.environments.pop();
@@ -1241,11 +1343,66 @@ impl Scanner<'_> {
         if key == self.table.document {
             // TeX stops reading here.
             for open in std::mem::take(&mut self.environments) {
-                self.problem(Fault::OpenEnvironment, open.name, Some(range));
+                self.unclosed(&open, Some(range));
             }
             self.inert(after, self.text.len());
             self.at = self.text.len();
             self.braces.clear();
+        }
+    }
+
+    /// Begins and ends the environments that a macro stands for.
+    fn stand_in(&mut self, wrappers: &[Wrapper], from: usize, end: usize) {
+        if from < self.body {
+            return;
+        }
+        let mut halves: Vec<&Wrapper> = Vec::new();
+        for wrapper in wrappers.iter().filter(|wrapper| matches!(wrapper.kind, Kind::Begin | Kind::End)) {
+            let known = halves.last().filter(|last| last.group == wrapper.group);
+            // Two files of the project disagree about it, or its own definition
+            // depends on something.
+            if wrapper.prefix.is_empty()
+                || known.is_some_and(|known| (known.kind, &known.prefix) != (wrapper.kind, &wrapper.prefix))
+            {
+                self.conditional = true;
+                return;
+            }
+            if known.is_none() {
+                halves.push(wrapper);
+            }
+        }
+        let guessed = halves.first().is_some_and(|half| {
+            !self.out.wrappers.iter().any(|own| (own.macro_hash, own.kind) == (half.macro_hash, half.kind))
+        });
+        for wrapper in halves {
+            let (key, name) = (hash(wrapper.prefix.as_bytes()), (from as u32, end as u32));
+            if wrapper.kind == Kind::End {
+                self.end_made(key, name, guessed);
+            } else {
+                self.environments.push(Open { hash: key, name, braces: self.braces.len(), made: true, guessed });
+            }
+        }
+    }
+
+    /// Ends an environment with a macro, if that fits what is open.
+    fn end_made(&mut self, key: u64, range: (u32, u32), guessed: bool) {
+        if let Some(index) = self.split.iter().rposition(|(open, _)| open.hash == key) {
+            self.split.remove(index);
+            self.mixed.extend(guessed.then_some(key));
+            return;
+        }
+        let Some(index) = self.environments.iter().rposition(|open| open.hash == key) else {
+            return;
+        };
+        let open = &self.environments[index];
+        let doubtful = guessed && !open.made;
+        if doubtful {
+            self.mixed.push(key);
+        }
+        if open.braces == self.braces.len() && !(doubtful && index + 1 < self.environments.len()) {
+            for open in self.environments.split_off(index).drain(1..) {
+                self.unclosed(&open, Some(range));
+            }
         }
     }
 
@@ -1435,14 +1592,11 @@ impl Scanner<'_> {
 
     /// Learns short forms such as `\newcommand{\bea}{\begin{eqnarray}}`.
     fn stands_for(&mut self, name: Range, (from, to): Range) {
-        let body = &self.text[from..to];
-        let Some(body) = body.strip_prefix(b"{").and_then(|body| body.strip_suffix(b"}")) else {
-            return;
-        };
-        let body = body.trim_ascii();
+        let whole = &self.text[from..to];
+        let bare = whole.strip_prefix(b"{").and_then(|body| body.strip_suffix(b"}")).unwrap_or_default().trim_ascii();
         // `\newcommand{\code}{\lstinline[..]}` takes what follows as it is.
         let inline = ["\\lstinline", "\\mintinline", "\\verb", "\\Verb"].iter().any(|start| {
-            body.strip_prefix(start.as_bytes()).is_some_and(|rest| {
+            bare.strip_prefix(start.as_bytes()).is_some_and(|rest| {
                 rest.is_empty()
                     || rest.starts_with(b"[") && rest.ends_with(b"]")
                     || *start == "\\mintinline" && rest.ends_with(b"}")
@@ -1452,28 +1606,92 @@ impl Scanner<'_> {
             let macro_hash = hash(&self.text[name.0..name.1]);
             return self.out.wrappers.push(Wrapper { macro_hash, kind: Kind::Literal, ..Wrapper::raw(b"") });
         }
-        let (kind, start) = if body.starts_with(b"\\begin{") {
-            (Kind::Begin, 7)
-        } else if body.starts_with(b"\\end{") {
-            (Kind::End, memmem::rfind(body, b"\\end{").unwrap_or_default() + 5)
-        } else {
-            return;
-        };
-        let Some(length) = memchr(b'}', &body[start..]) else {
-            return;
-        };
-        // More than the environment, such as text, makes it something else.
-        let rest = &body[start + length + 1..];
-        if !(rest.is_empty() || rest.starts_with(b"\\begin{")) {
+        if memmem::find(whole, b"\\begin").or_else(|| memmem::find(whole, b"\\end")).is_none() {
             return;
         }
+        // The body is the last group, behind the parameters.
+        let (mut body, mut at) = ((to, to), from);
+        while let Some((inside, after)) = self.group(self.skip_options(at), true).filter(|(_, after)| *after <= to) {
+            (body, at) = (inside, after);
+        }
+        let Some((ends, begins)) = self.halves(body) else {
+            return self.halve(name, Kind::Begin, 0, MORE, (to, to));
+        };
+        // More than the environment, such as text, makes it something else.
+        let only = |start: &str, last: Range, stop: usize| {
+            bare.starts_with(start.as_bytes()) && self.text[last.1 + 1..stop].trim_ascii().is_empty()
+        };
+        // `\newcommand{\beq}[1]{\begin{equation}\label{#1}}`
+        let labels = begins.len() == 1 && ends.is_empty() && bare.starts_with(b"\\begin{") && {
+            let rest = self.text[begins[0].1 + 1..body.1].trim_ascii();
+            let name = rest.strip_prefix(b"\\label{").and_then(|rest| rest.strip_suffix(b"}"));
+            name.is_some_and(|name| {
+                memchr::memchr_iter(b'#', name).count() == 1 && !name.iter().any(|byte| b"{}\\".contains(byte))
+            })
+        };
+        let main = if labels {
+            Some(0)
+        } else if let [first, rest @ ..] = &begins[..]
+            && ends.is_empty()
+            && (only("\\begin{", *first, rest.first().map_or(body.1, |next| next.0 - b"\\begin{".len())))
+        {
+            Some(0)
+        } else {
+            ends.last().filter(|last| begins.is_empty() && only("\\end{", **last, body.1)).map(|_| ends.len() - 1)
+        };
+        let all = ends.iter().map(|name| (Kind::End, *name)).chain(begins.iter().map(|name| (Kind::Begin, *name)));
+        for (index, (kind, environment)) in all.enumerate().take(9) {
+            let level = if main == Some(index) { 0 } else { MORE };
+            self.halve(name, kind, index as u8, level, environment);
+            self.out.wrappers.last_mut().expect("just added").list = labels;
+        }
+    }
+
+    /// The environments that a definition body ends and begins without the
+    /// other half. `None` if that depends on something.
+    fn halves(&self, (mut at, to): Range) -> Option<(Vec<Range>, Vec<Range>)> {
+        let (mut ends, mut begins): (Vec<Range>, Vec<Range>) = Default::default();
+        let mut depends = false;
+        while let Some(found) = memchr::memchr2(b'\\', b'%', &self.text[at..to]) {
+            let start = at + found + 1;
+            if self.text[start - 1] == b'%' {
+                at = self.line_end(start - 1).min(to);
+                continue;
+            }
+            let mut end = start;
+            while end < to && self.letter(self.text[end]) {
+                end += 1;
+            }
+            at = end.max(start + 1).min(to);
+            let word = &self.text[start..end];
+            depends |= word != b"iff" && [&b"if"[..], b"If", b"else"].iter().any(|start| word.starts_with(start));
+            if !matches!(word, b"begin" | b"end") {
+                continue;
+            }
+            let Some((name, after)) = self.group(end, false) else { continue };
+            at = after;
+            if word == b"begin" {
+                begins.push(name);
+            } else if let Some(open) = begins.pop() {
+                depends |= self.text[open.0..open.1] != self.text[name.0..name.1];
+            } else {
+                ends.push(name);
+            }
+        }
+        let mut all = ends.iter().chain(&begins).peekable();
+        depends &= all.peek().is_some();
+        (!depends && all.all(|name| self.literal(*name))).then_some((ends, begins))
+    }
+
+    /// Notes a macro that begins or ends an environment.
+    fn halve(&mut self, name: Range, kind: Kind, group: u8, level: u8, environment: Range) {
         self.out.wrappers.push(Wrapper {
             macro_hash: hash(&self.text[name.0..name.1]),
-            group: 0,
+            group,
             kind,
-            level: 0,
+            level,
             list: false,
-            prefix: String::from_utf8_lossy(&body[start..start + length]).into_owned(),
+            prefix: String::from_utf8_lossy(&self.text[environment.0..environment.1]).into_owned(),
             suffix: String::new(),
         });
     }

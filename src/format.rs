@@ -247,6 +247,9 @@ impl Project {
     /// the indentation that the editor uses.
     pub fn format(&self, id: FileId, tab: Option<usize>, part: &Part) -> Result<Edits, String> {
         let file = self.file(id).ok_or("the file is not part of the project")?;
+        if file.printed {
+            return Err("a document prints this file as it is".to_owned());
+        }
         let text = file.text.as_str();
         let line = |offset: u32| file.scan.lines.partition_point(|&start| start <= offset);
         if let Some(problem) = file.scan.problems.first().filter(|_| file.kind != FileKind::Source) {
@@ -442,6 +445,8 @@ impl<'a> Layout<'a> {
             let token = &self.all[next];
             let near = token.start == self.all[last].end;
             let takes = match token.mark {
+                // The label in `\beq{eq:one}`.
+                Mark::Open if !written && near && self.all.get(next + 1).is_some_and(|name| name.is(NAME)) => true,
                 Mark::Open => near && needed.is_none() || needed.is_some_and(|needed| needed > 0),
                 Mark::Left => near || item.is_some_and(|item| item.signature.starts_with('[') && last < begin + 4),
                 _ => near && token.is(NAME) && token.mark == Mark::Text,
@@ -450,7 +455,7 @@ impl<'a> Layout<'a> {
                 break;
             }
             if token.mark == Mark::Open {
-                needed = needed.map(|needed| needed - 1);
+                needed = needed.map(|needed| needed.saturating_sub(1));
             }
             last = if token.mark == Mark::Text { next } else { token.mate as usize };
         }
@@ -488,7 +493,11 @@ impl<'a> Layout<'a> {
     fn natural(&self, index: usize, running: bool) -> Gap {
         let token = &self.all[index];
         let text = self.tokens.str(index);
-        if token.is(KEEP) || (self.keeps)(token.start, token.end) {
+        // `\` at the end of a line has the line end in it, and an empty line can
+        // follow.
+        let after_line =
+            index > 0 && self.all[index - 1].mark == Mark::Symbol && self.tokens.str(index - 1).ends_with('\n');
+        if token.is(KEEP) || after_line || (self.keeps)(token.start, token.end) {
             return Gap::Keep;
         }
         let comment =
@@ -573,50 +582,57 @@ impl<'a> Layout<'a> {
         }
     }
 
-    /// Lines with nothing but commands, such as `\maketitle`, stay lines.
-    fn keep_commands_apart(&mut self) {
+    /// Whether tokens are nothing but commands, such as `\maketitle`.
+    fn is_bare(&self, start: usize, end: usize) -> bool {
+        use commands::Role::{Cite, Gloss, InlineCode, Ref, RefList, RefOption, Verb};
         let table = commands::table();
         let flows = |index: usize| {
-            use commands::Role::{Cite, Gloss, InlineCode, Ref, RefList, RefOption, Verb};
             let word = &self.tokens.str(index)[1..];
             let key = hash(word.as_bytes());
             matches!(table.role(key), Some(Cite | Gloss | InlineCode(_) | Ref | RefList | RefOption | Verb))
                 || known().commands(key).any(|item| item.symbol)
                 || matches!(word, "LaTeX" | "TeX" | "footnote" | "ldots" | "dots" | "and")
         };
+        let texty = |index: usize| {
+            let token = &self.all[index];
+            match token.mark {
+                _ if token.is(MATH) => true,
+                Mark::Text => token.is(PROSE) && !token.is(NAME),
+                Mark::Math | Mark::Tie | Mark::Raw => true,
+                Mark::Word => token.mate == NONE && flows(index),
+                _ => false,
+            }
+        };
+        // `\verb|` without its end takes what comes behind it in the line.
+        let open = |index: usize| {
+            let word = self.tokens.word(index).map(|word| table.role(hash(word.as_bytes())));
+            matches!(word, Some(Some(Verb | InlineCode(_))))
+                && self.all.get(index + 1).is_none_or(|next| next.mark != Mark::Raw)
+        };
+        start < end && (!(start..end).any(texty) || (start..end).any(open))
+    }
+
+    /// Whether a token is a command that has a line of its own if it is at the
+    /// start or the end of one.
+    fn is_alone(&self, index: usize) -> bool {
+        self.tokens.word(index).is_some_and(|word| ALONE.contains(&word)) && !self.all[index].is(CODE | MATH)
+    }
+
+    /// Lines with nothing but commands stay lines.
+    fn keep_commands_apart(&mut self) {
         let mut bare: Vec<(usize, usize)> = Vec::new();
         let mut start = 0;
         for index in 0..=self.all.len() {
-            let ends = self.all.get(index).is_none_or(|token| matches!(token.mark, Mark::Line | Mark::Break));
-            if !ends {
-                continue;
-            }
-            let texty = |index: usize| {
-                let token = &self.all[index];
-                match token.mark {
-                    _ if token.is(MATH) => true,
-                    Mark::Text => token.is(PROSE) && !token.is(NAME),
-                    Mark::Math | Mark::Tie | Mark::Raw => true,
-                    Mark::Word => token.mate == NONE && flows(index),
-                    _ => false,
+            if self.all.get(index).is_none_or(|token| matches!(token.mark, Mark::Line | Mark::Break)) {
+                if self.is_bare(start, index) {
+                    bare.push((start, index));
                 }
-            };
-            // `\verb|` without its end takes what comes behind it in the line.
-            let open = |index: usize| {
-                let word = self.tokens.word(index).map(|word| table.role(hash(word.as_bytes())));
-                matches!(word, Some(Some(commands::Role::Verb | commands::Role::InlineCode(_))))
-                    && self.all.get(index + 1).is_none_or(|next| next.mark != Mark::Raw)
-            };
-            if start < index && (!(start..index).any(texty) || (start..index).any(open)) {
-                bare.push((start, index));
-            }
-            start = index + 1;
-        }
-        for index in 0..self.all.len() {
-            if self.tokens.word(index).is_some_and(|word| ALONE.contains(&word)) && !self.all[index].is(CODE | MATH) {
-                bare.push((index, self.tail(index) + 1));
+                start = index + 1;
             }
         }
+        bare.extend(
+            (0..self.all.len()).filter(|&index| self.is_alone(index)).map(|index| (index, self.tail(index) + 1)),
+        );
         for (start, end) in bare {
             for gap in [start.checked_sub(1), Some(end)].into_iter().flatten() {
                 if let Some(gap @ Gap::Soft(true)) = self.gaps.get_mut(gap) {
@@ -956,7 +972,17 @@ impl<'a> Layout<'a> {
         let mut soft = vec![first];
         let mut widths = Vec::new();
         let mut last = first;
+        let inner = self.indentation(first).unwrap_or(0) + self.style.indent;
         for index in first + 1..=self.all.len() {
+            // How long a formula in a group is depends on its own line ends.
+            if let Some(&Token { mate, .. }) = self.all.get(index)
+                && mate != NONE
+                && mate as usize > index
+                && let Some(name) = self.environment(index)
+                && self.nature(name) == Some(Nature::Math)
+            {
+                self.wrap_formula(self.head(index, name), mate as usize, inner);
+            }
             let ends = match self.all.get(index) {
                 None => true,
                 Some(token) if token.mark.is_blank() => match self.gaps[index] {
@@ -974,12 +1000,13 @@ impl<'a> Layout<'a> {
                     Gap::Space => false,
                 },
                 Some(token) => {
-                    token.mark == Mark::Comment || token.mark == Mark::Raw && self.tokens.str(index).contains('\n')
+                    token.mark == Mark::Comment
+                        || matches!(token.mark, Mark::Raw | Mark::Symbol) && self.tokens.str(index).contains('\n')
                 }
             };
             if ends {
                 // The first line of what TeX reads as it is stands here as well.
-                let raw = self.all.get(index).is_some_and(|token| token.mark == Mark::Raw);
+                let raw = self.all.get(index).is_some_and(|token| matches!(token.mark, Mark::Raw | Mark::Symbol));
                 widths.push(self.first_line(last + 1, if raw { index } else { index - 1 }).0);
                 break;
             }
@@ -991,8 +1018,8 @@ impl<'a> Layout<'a> {
                 soft.iter().map(|&gap| stays(gap) || self.ends_sentence(gap)).collect()
             }
             Wrap::Stable => {
-                let old: Vec<bool> = soft.iter().map(|&gap| self.gaps[gap] == Gap::Soft(true)).collect();
-                stable(self.column, indent, &widths, &old, self.style.width)
+                let old = soft.iter().map(|&gap| self.gaps[gap] == Gap::Soft(true)).collect();
+                self.settled(&soft, &widths, old, indent)
             }
             _ => {
                 let mut column = self.column;
@@ -1006,6 +1033,53 @@ impl<'a> Layout<'a> {
         };
         for (gap, ends) in soft.into_iter().zip(breaks) {
             self.gaps[gap] = if ends { Gap::Line } else { Gap::Space };
+        }
+    }
+
+    /// The line ends of [`Wrap::Stable`]. The next run keeps commands on lines
+    /// of their own, so what that does to the lines around them is part of this.
+    fn settled(&self, soft: &[usize], widths: &[usize], mut old: Vec<bool>, indent: usize) -> Vec<bool> {
+        let mut certain = vec![false; soft.len()];
+        loop {
+            let (mut start, mut column) = (0, self.column);
+            for end in 0..=soft.len() {
+                if end < soft.len() && !certain[end] {
+                    continue;
+                }
+                let new = stable(column, indent, &widths[start..end], &old[start..end], self.style.width);
+                old[start..end].copy_from_slice(&new);
+                if end < soft.len() {
+                    (start, column) = (end + 1, indent + widths[end]);
+                }
+            }
+            let ends_line = |index: usize| match soft.binary_search(&index) {
+                Ok(at) => old[at],
+                Err(_) if !self.all[index].mark.is_blank() => false,
+                Err(_) => match self.gaps[index] {
+                    Gap::Line | Gap::Break => true,
+                    Gap::Keep => self.all[index].mark != Mark::Space,
+                    Gap::Space | Gap::Soft(_) => false,
+                },
+            };
+            let mut start = (0..soft[0]).rfind(|&index| ends_line(index)).map_or(0, |index| index + 1);
+            let mut changed = false;
+            while start <= soft[soft.len() - 1] + 1 {
+                let end = (start..self.all.len()).find(|&index| ends_line(index)).unwrap_or(self.all.len());
+                let bare = self.is_bare(start, end);
+                let alone = |index: &usize| self.is_alone(*index);
+                let first = bare || alone(&start);
+                let last = bare || (start..end).filter(alone).any(|index| self.tail(index) + 1 == end);
+                for gap in [if first { start.checked_sub(1) } else { None }, last.then_some(end)].into_iter().flatten()
+                {
+                    if let Ok(at) = soft.binary_search(&gap) {
+                        changed |= !std::mem::replace(&mut certain[at], true);
+                    }
+                }
+                start = end + 1;
+            }
+            if !changed {
+                return old;
+            }
         }
     }
 
@@ -1158,8 +1232,31 @@ impl<'a> Layout<'a> {
         }
         // `a &= b` is how people write equations, and `a & b` tables.
         let gap = |column: usize| if tight[column] { "" } else { " " };
-        let total: usize = inner + columns.iter().sum::<usize>() + columns.len() * 3;
-        let fits = total <= self.style.width;
+        let total = |columns: &[usize]| inner + columns.iter().sum::<usize>() + columns.len() * 3;
+        let fits = total(&columns) <= self.style.width;
+        // What comes behind a wide `\multicolumn` lines up as well, if there is
+        // room for it.
+        let mut wide: Vec<(usize, usize, usize)> = Vec::new();
+        for row in &rows {
+            let mut column = 0;
+            for cell in &row.cells {
+                if cell.span > 1 && cell.tab.is_some() {
+                    wide.push((cell.span, column, cell.width));
+                }
+                column += cell.span;
+            }
+        }
+        if fits && !wide.is_empty() {
+            wide.sort_unstable();
+            let mut widened = columns.clone();
+            for (span, column, width) in wide {
+                let there = widened[column..column + span].iter().sum::<usize>() + (span - 1) * 3;
+                widened[column + span - 1] += width.saturating_sub(there);
+            }
+            if total(&widened) <= self.style.width {
+                columns = widened;
+            }
+        }
         // Rows start lines, or there would be nothing to line up.
         if fits && known().environments(hash(name.as_bytes())).next().is_some() {
             for row in rows.iter().filter(|row| row.cells.len() > 1) {

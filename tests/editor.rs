@@ -3,7 +3,7 @@
 use serde_json::{Value, json};
 use std::path::Path;
 use texls::browser::Browser;
-use texls::build::{Build, labels, messages};
+use texls::build::{Build, bibliography, labels, messages};
 use texls::library::{KERNEL, Summary};
 
 struct Editor(Browser);
@@ -138,6 +138,12 @@ fn completion_knows_what_its_place_expects() {
         ("\\input{parts/¦", "intro", "plot"),
         ("\\input{pa¦", "parts/", "refs.bib"),
         ("\\includegraphics{img/p¦", "plot", "intro"),
+        ("\\begin{tabular}{l¦", "p", "X"),
+        ("\\multicolumn{2}{¦", "c", "figure"),
+        ("\\addcontentsline{¦", "lof", "section"),
+        ("\\addcontentsline{toc}{sub¦", "subsection", "table"),
+        ("\\bibliographystyle{pla¦", "plain", "article"),
+        ("% !T¦", "!TeX root", "tex-ls"),
         ("\\includegraphics[wi¦", "width", "height"),
         ("\\textcolor{bl¦", "blue", "red"),
         ("\\usepackage{geom¦", "geometry", "graphicx"),
@@ -236,12 +242,12 @@ fn a_completion_names_its_package_and_fits_what_is_there() {
 fn without_an_installation_the_catalog_says_what_exists() {
     let mut editor = Editor::new();
     for (text, codes) in [
-        ("\\documentclass{article}\\begin{document}\\gone\\end{document}", &["unknown-command"][..]),
-        ("\\documentclass{article}\\begin{document}\\includegraphics{a}\\end{document}", &["unknown-command"]),
-        ("\\documentclass{article}\\usepackage{gone}", &["unknown-package"]),
+        ("\\documentclass{article}\\begin{document}\\gone\\end{document}", &["undefined-command"][..]),
+        ("\\documentclass{article}\\begin{document}\\includegraphics{a}\\end{document}", &["undefined-command"]),
+        ("\\documentclass{article}\\usepackage{gone}", &["package-not-found"]),
         // A class that nobody knows can define anything.
-        ("\\documentclass{gone}\\begin{document}\\gone\\end{document}", &["unknown-package"]),
-        ("\\documentclass{article}\\begin{document}\\input{gone}\\end{document}", &["missing-file"]),
+        ("\\documentclass{gone}\\begin{document}\\gone\\end{document}", &["class-not-found"]),
+        ("\\documentclass{article}\\begin{document}\\input{gone}\\end{document}", &["file-not-found"]),
         ("\\documentclass{article}\\begin{document}\\input{tikz}\\input{glyphtounicode}\\end{document}", &[]),
         ("\\documentclass{article}\\begin{document}\\cite{IEEEtran}\\bibliography{IEEEabrv}\\end{document}", &[]),
         // Names that packages make in a way of their own.
@@ -451,6 +457,76 @@ fn blocks_fold_and_grow_and_change_their_names_together() {
 }
 
 #[test]
+fn completion_knows_comments_delimiters_and_equations() {
+    let mut editor = Editor::new();
+    let head = "\\documentclass{article}\\begin{document}\n\\section{A}\\label{one}\n\\begin{align}\\label{two}x\\end{align}\\label{three}\n";
+    for (typed, wanted) in [
+        ("% !TeX ¦", "root"),
+        ("% !TeX program = lua¦", "lualatex"),
+        ("% tex-ls ¦", "skip"),
+        ("% tex-ls skip ellipsis undefined-re¦", "undefined-reference"),
+        ("$\\left\\la¦", "langle"),
+        ("$\\bigl\\lb¦", "lbrace"),
+        ("see \\eqref{¦", "two"),
+        ("see \\ref{¦", "three"),
+    ] {
+        let found = editor.here("completion", "main.tex", &format!("{head}{typed}"));
+        let labels = labels_of(&found);
+        assert!(labels.iter().take(3).any(|label| *label == wanted), "{typed}: {labels:?}");
+        if typed.contains("ref{") {
+            assert_eq!(labels[0], wanted, "{typed}: {labels:?}");
+        }
+    }
+    // A comment is a comment, and a reason is one too.
+    for typed in ["% see the sk¦", "% tex-ls skip ellipsis: el¦"] {
+        let found = editor.here("completion", "main.tex", &format!("{head}{typed}"));
+        assert!(labels_of(&found).is_empty(), "{typed}: {found}");
+    }
+    for (typed, wanted) in [("title = {\\textb¦", "textbf"), ("langid = {germ¦", "german")] {
+        let found = editor.here("completion", "refs.bib", &format!("@book{{a, {typed}}}}}\n"));
+        assert!(labels_of(&found).contains(&wanted), "{typed}: {found}");
+    }
+}
+
+#[test]
+fn a_half_that_a_macro_makes_does_not_shift_the_other_pairs() {
+    let mut editor = Editor::new();
+    let head = "\\newcommand{\\be}{\\begin{equation}}\n\\newcommand{\\ee}{\\end{equation}}\n";
+    let text = format!("{head}\\begin{{equation}}\n x \\ee\n\\begin{{center}}\n a\n\\end{{cen¦ter}}\n");
+    let twins = editor.here("linkedEditingRange", "main.tex", &text);
+    let lines: Vec<&Value> = twins["ranges"].as_array().unwrap().iter().map(|range| &range["start"]["line"]).collect();
+    assert_eq!(lines, [4, 6]);
+    // The names of a wrong pair do not change together.
+    let twins = editor.here("linkedEditingRange", "main.tex", "\\begin{center}\n a\n\\end{qu¦ote}\n");
+    assert!(twins.is_null(), "{twins}");
+}
+
+#[test]
+fn colors_and_styles_lead_to_their_definitions() {
+    let mut editor = Editor::new();
+    editor.open("look.tex", "\\definecolor{sea}{HTML}{0055AA}\n\\tikzset{big box/.style={draw}}\n");
+    let head = "\\documentclass{article}\\usepackage{tikz}\\begin{document}\\input{look}\n";
+    for (use_, line, count) in [
+        ("\\color{se¦a} the sea", 0, 2),
+        ("\\tikz \\node[big box, fill=se¦a!20] {};", 0, 2),
+        ("\\tikz \\node[fill=red, big b¦ox] {};", 1, 2),
+    ] {
+        let text = format!("{head}{use_}\n\\end{{document}}\n");
+        let found = editor.here("definition", "main.tex", &text);
+        assert_eq!((&found[0]["uri"], &found[0]["range"]["start"]["line"]), (&json!(uri("look.tex")), &json!(line)));
+        let (_, position) = cursor(&text);
+        let context = json!({"includeDeclaration": true});
+        let found = editor.about("references", "main.tex", json!({"position": position, "context": context}));
+        assert_eq!(found.as_array().unwrap().len(), count, "{use_}: {found}");
+    }
+    // The word in the text is no color, and nobody defines `red`.
+    for use_ in ["the se¦a, a", "\\color{re¦d}"] {
+        let found = editor.here("definition", "main.tex", &format!("{head}{use_}\n\\end{{document}}\n"));
+        assert!(found.as_array().is_none_or(Vec::is_empty), "{use_}: {found}");
+    }
+}
+
+#[test]
 fn colors_can_be_picked() {
     let mut editor = Editor::new();
     let text = "\\definecolor{a}{HTML}{FF0000}\n\\definecolor{b}{gray}{0.5}\n\\definecolor{c}{rgb}{0,1,0}\n";
@@ -492,10 +568,53 @@ fn loads_follow_files_that_move() {
 }
 
 #[test]
+fn own_macros_load_files() {
+    let mut editor = Editor::new();
+    let head = "\\documentclass{article}\\usepackage{graphicx}\n\\newcommand{\\chap}[1]{\\input{parts/#1}}\n\\newcommand{\\pic}[2][5cm]{\\includegraphics[width=#1]{img/#2.png}}\n\\begin{document}\n";
+    let main = format!("{head}\\chap{{a}}\\pic[2cm]{{plot}}\\ref{{inside}}\n\\end{{document}}\n");
+    editor.open("parts/a.tex", "\\section{A}\\label{inside}\n");
+    editor.ask("tex-ls/registerFile", json!({"uri": uri("img/plot.png")}));
+    editor.open("main.tex", &main);
+    assert_eq!(editor.codes("main.tex"), [""; 0]);
+    let place = |column: u32| json!({"position": {"line": 4, "character": column}});
+    let to = editor.about("definition", "main.tex", place(6));
+    assert!(to.to_string().contains("parts/a.tex"), "{to}");
+    let shown = editor.about("hover", "main.tex", place(20))["contents"]["value"].as_str().unwrap().to_owned();
+    assert!(shown.starts_with("![plot.png](<") && shown.contains("img/plot.png"), "{shown}");
+    let mut moved = |from: &str, to: &str| {
+        let files = json!({"files": [{"oldUri": uri(from), "newUri": uri(to)}]});
+        let edits = editor.ask("workspace/willRenameFiles", files);
+        edits["changes"].get(uri("main.tex")).map(|edits| apply(&main, edits))
+    };
+    assert_eq!(moved("parts/a.tex", "parts/b.tex").unwrap(), main.replace("\\chap{a}", "\\chap{b}"));
+    assert_eq!(moved("img/plot.png", "img/graph.png").unwrap(), main.replace("{plot}", "{graph}"));
+    // The macro cannot name a file somewhere else.
+    assert_eq!(moved("parts/a.tex", "other/a.tex"), None);
+    for (text, some) in [("\\chap{¦", "a"), ("\\pic{pl¦", "plot")] {
+        let answer = editor.here("completion", "main.tex", &format!("{head}{text}"));
+        assert_eq!(labels_of(&answer), [some], "{text}");
+    }
+}
+
+#[test]
+fn fields_and_units_explain_themselves() {
+    let mut editor = Editor::new();
+    let hover = editor.here("hover", "a.bib", "@book{a, publ¦isher = {B}}\n");
+    assert!(hover["contents"]["value"].as_str().unwrap().contains("publish"), "{hover}");
+    let head = "\\documentclass{article}\\usepackage{siunitx}\\DeclareSIUnit{\\turn}{tr}\\begin{document}";
+    for (text, some) in [("\\qty{3}{\\kilo\\met¦re}", "m"), ("\\qty{3}{\\tu¦rn}", "tr")] {
+        let hover = editor.here("hover", "main.tex", &format!("{head}{text}"));
+        assert!(hover["contents"]["value"].as_str().unwrap_or_default().contains(some), "{text}: {hover}");
+    }
+    let answer = editor.here("completion", "main.tex", &format!("{head}\\qty{{3}}{{\\met¦"));
+    assert!(labels_of(&answer).contains(&"metre"), "{answer}");
+}
+
+#[test]
 fn a_page_says_which_files_there_are() {
     let mut editor = Editor::new();
     editor.open("main.tex", "\\documentclass{article}\\begin{document}\\input{part}\\ref{x}\\end{document}\n");
-    assert_eq!(editor.codes("main.tex"), ["missing-file"]);
+    assert_eq!(editor.codes("main.tex"), ["file-not-found"]);
     let locate = |editor: &mut Editor, state: Value| {
         let token =
             editor.ask("tex-ls/beginExternalRefresh", json!({"uri": "file:///project/", "kind": "files"}))["token"]
@@ -517,13 +636,13 @@ fn a_page_says_which_files_there_are() {
         )
     };
     give(&mut editor, "\\label{y}\n");
-    assert_eq!(editor.codes("main.tex"), ["undefined-ref"]);
+    assert_eq!(editor.codes("main.tex"), ["undefined-reference"]);
     editor.open("part.tex", "\\label{x}\n");
     give(&mut editor, "");
     assert_eq!(editor.codes("main.tex"), [""; 0], "the open text counts");
     editor.ask("textDocument/didClose", json!({"textDocument": {"uri": uri("part.tex")}}));
     locate(&mut editor, json!({"state": "absent"}));
-    assert_eq!(editor.codes("main.tex"), ["missing-file"]);
+    assert_eq!(editor.codes("main.tex"), ["file-not-found"]);
 }
 
 #[test]
@@ -563,7 +682,7 @@ fn a_document_without_a_file_works_like_any_other() {
     let name = json!({"uri": "untitled:Untitled-1", "languageId": "latex", "version": 1, "text": "\\documentclass{article}\n\\label{a}\\ref{b}\n"});
     editor.ask("textDocument/didOpen", json!({"textDocument": name}));
     let found = editor.ask("textDocument/diagnostic", json!({"textDocument": {"uri": "untitled:Untitled-1"}}));
-    assert_eq!(found["items"][0]["code"], "undefined-ref");
+    assert_eq!(found["items"][0]["code"], "undefined-reference");
     let edit = editor.ask("textDocument/rename", json!({"textDocument": {"uri": "untitled:Untitled-1"}, "position": {"line": 1, "character": 8}, "newName": "c"}));
     assert!(edit["changes"]["untitled:Untitled-1"].is_array(), "{edit}");
     editor.ask("textDocument/didClose", json!({"textDocument": {"uri": "untitled:Untitled-1"}}));
@@ -647,6 +766,130 @@ fn a_build_gives_numbers_and_messages() {
         found["items"].as_array().unwrap().iter().find(|item| item["source"] == "tex").expect("a message of TeX");
     assert_eq!(from_tex["range"]["start"]["line"], 2);
     assert!(from_tex["message"].as_str().unwrap().contains("Undefined control sequence"));
+}
+
+#[test]
+fn texe_says_more_than_the_log() {
+    let mut editor = Editor::with(Value::Null, Value::Null);
+    let main = "\\documentclass{article}\\usepackage{gone}\n\\newcommand{\\R}{\\mathbbb{R}}\n\\begin{document}\nÄ in $x \\in \\R$ \\ref{nope}\n\\input{a}\n\\end{document}\n";
+    editor.open("main.tex", main);
+    editor.open("a.tex", "One \\foo\n");
+    let place = |file: &str, line: u32, column: u32, end: u32| json!({"file": file, "line": line, "column": column, "end_column": end});
+    let with = |mut place: Value, more: Value| {
+        place.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        place
+    };
+    let build = json!({"schema": "texe.diagnostics/v1", "root": "../../..", "status": "failure", "new": 1, "diagnostics": [
+        with(place("main.tex", 4, 13, 15), json!({
+            "severity": "error", "code": "undefined-command", "message": "`\\mathbbb` is not defined", "label": "`\\R` uses it",
+            "related": [with(place("main.tex", 2, 17, 25), json!({"label": "in the definition of `\\R`"}))],
+            "notes": [], "help": "did you mean `\\mathbb`?",
+            "fixes": [with(place("main.tex", 2, 17, 25), json!({"title": "use `\\mathbb`", "replacement": "\\mathbb"}))],
+            "also_at": [{"file": "a.tex", "line": 1}],
+        })),
+        with(place("main.tex", 4, 22, 26), json!({"severity": "warning", "code": "undefined-reference", "message": "there is no label `nope`", "help": null})),
+        {"severity": "error", "code": "engine", "message": "the engine stopped", "file": null, "line": null, "column": null, "end_column": null},
+        with(place("a.tex", 1, 1, 9), json!({"severity": "note", "code": "line-too-wide", "message": "the line is too wide"})),
+    ]});
+    let log = "(./main.tex\n! Undefined control sequence.\nl.4 $x \\in \\R\n\n)\n";
+    let state = |text: &str| json!({"state": "present", "value": {"text": text}});
+    let folder = "/project/.texe/build/output/main";
+    let files = json!([
+        [format!("{folder}.log"), state(log)],
+        [format!("{folder}.diagnostics.json"), state(&build.to_string())],
+    ]);
+    editor.ask("tex-ls/applyExternalInputs", json!({"inputs": {"kind": "compiler", "artifacts": files}}));
+    let said = |editor: &mut Editor, file: &str| {
+        let found = editor.about("diagnostic", file, json!({}));
+        let items = found["items"].as_array().unwrap().iter();
+        items
+            .map(|item| {
+                let range = &item["range"];
+                let (from, to) = (&range["start"], &range["end"]["character"]);
+                format!(
+                    "{} {}:{}-{to} {}",
+                    item["source"].as_str().unwrap(),
+                    from["line"],
+                    from["character"],
+                    item["code"].as_str().unwrap_or("?")
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    // What tex-ls has found as well is said once.
+    assert_eq!(
+        said(&mut editor, "main.tex"),
+        [
+            "tex-ls 0:35-39 package-not-found",
+            "tex-ls 3:21-25 undefined-reference",
+            "texe 3:12-14 undefined-command",
+            "texe 0:0-40 engine"
+        ]
+    );
+    assert_eq!(said(&mut editor, "a.tex"), ["texe 0:0-8 undefined-command", "texe 0:0-8 line-too-wide"]);
+    let range = json!({"start": {"line": 3, "character": 13}, "end": {"line": 3, "character": 13}});
+    let context = json!({"only": ["quickfix"], "diagnostics": []});
+    let ask = json!({"range": range, "context": context});
+    let actions = editor.about("codeAction", "main.tex", ask.clone());
+    let fix = actions.as_array().unwrap().iter().find(|action| action["title"] == "use `\\mathbb`").expect("a fix");
+    let seen = &fix["diagnostics"][0];
+    assert_eq!(seen["message"], "`\\mathbbb` is not defined\n`\\R` uses it\ndid you mean `\\mathbb`?");
+    assert_eq!(seen["relatedInformation"][0]["location"]["range"]["start"], json!({"line": 1, "character": 16}));
+    let edit = &fix["edit"]["changes"][uri("main.tex")][0];
+    assert_eq!(edit["range"], json!({"start": {"line": 1, "character": 16}, "end": {"line": 1, "character": 24}}));
+    // Places and repairs in a text that has changed are gone.
+    editor.open("main.tex", &format!("\n{main}"));
+    let actions = editor.about("codeAction", "main.tex", ask);
+    assert!(!actions.to_string().contains("mathbb"), "{actions}");
+    assert_eq!(said(&mut editor, "a.tex").len(), 2);
+}
+
+#[test]
+fn bibtex_and_biber_speak_about_entries() {
+    let bib = "@article{a, author={A, B, C, D}, title={T}, journal={J}, year=2000}\n@foo{b, title={T}}\n@article{c, author={A}, title={T}, journal={J}, date={20-13}}\n@article{d, author={A}}\n";
+    let said = |blg: &str| {
+        let mut editor = Editor::with(Value::Null, Value::Null);
+        editor.open(
+            "main.tex",
+            "\\documentclass{article}\\begin{document}\\cite{a,b,c,d}\\bibliography{refs}\\end{document}",
+        );
+        editor.open("refs.bib", bib);
+        let messages = bibliography(blg, Path::new("/project"));
+        editor.0.session.project.built(Path::new("/project/main.tex"), Some(Build { messages, ..Build::default() }));
+        let found = editor.about("diagnostic", "refs.bib", json!({}));
+        let items = found["items"].as_array().unwrap().iter().filter(|item| item["source"] != "tex-ls");
+        let line = |item: &Value| item["range"]["start"]["line"].as_u64().unwrap();
+        items.map(|item| format!("{} {}", line(item), item["message"].as_str().unwrap())).collect::<Vec<_>>()
+    };
+    let bibtex = "Database file #1: refs.bib\nWarning--entry type for \"b\" isn't style-file defined\n--line 2 of file refs.bib\nWarning--I didn't find a database entry for \"x\"\nToo many commas in name 1 of \"A, B, C, D\" for entry a\nwhile executing---line 1049 of file plain.bst\nWarning--empty journal in d\n(There was 1 error message)\n";
+    let expected = [
+        "1 entry type for \"b\" isn't style-file defined",
+        "0 Too many commas in name 1 of \"A, B, C, D\" for entry a",
+    ];
+    assert_eq!(said(bibtex), expected);
+    let biber = "[9] bibtex.pm:1> INFO - Found BibTeX data source 'refs.bib'\n[9] Biber.pm:1> WARN - article entry 'c' (refs.bib): Invalid format '20-13' of date field 'date' - ignoring\n[9] Biber.pm:1> ERROR - BibTeX subsystem: /tmp/biber_tmp/x.utf8, line 2, syntax error: found \"b\"\n[9] Biber.pm:1> WARN - Duplicate entry key: 'd' in file 'refs.bib', skipping ...\n";
+    let expected = [
+        "2 article entry 'c' (refs.bib): Invalid format '20-13' of date field 'date' - ignoring",
+        "1 syntax error: found \"b\"",
+    ];
+    assert_eq!(said(biber), expected);
+}
+
+#[test]
+fn the_closest_labels_and_the_last_citations_come_first() {
+    let mut editor = Editor::with(Value::Null, Value::Null);
+    editor.open("refs.bib", "@misc{a}\n@misc{b}\n@misc{c}\n");
+    editor.open("one.tex", "\\label{one}\\label{two}");
+    editor.open("last.tex", "\\label{far}");
+    let main = |typed: &str| {
+        format!(
+            "\\documentclass{{article}}\\begin{{document}}\\input{{one}}\\cite{{c}}\\cite{{b}}\\label{{x}}\\label{{y}}{typed}\\label{{z}}\\input{{last}}\\bibliography{{refs}}\\end{{document}}"
+        )
+    };
+    let labels = editor.here("completion", "main.tex", &main("\\ref{¦}"));
+    assert_eq!(labels_of(&labels), ["y", "x", "two", "one", "z", "far"]);
+    let keys = editor.here("completion", "main.tex", &main("\\cite{¦}"));
+    assert_eq!(labels_of(&keys), ["b", "c", "a"]);
 }
 
 #[test]
@@ -824,7 +1067,7 @@ fn a_page_sends_the_settings_of_a_project() {
         "format": {"wrap": "sentence"},
     });
     assert_eq!(set(right)["applied"], true);
-    assert_eq!(editor.codes("main.tex"), ["undefined-ref", "dollar-display-math"]);
+    assert_eq!(editor.codes("main.tex"), ["undefined-reference", "dollar-display-math"]);
     assert_eq!(editor.about("documentSymbol", "main.tex", json!({})), json!([]));
     editor.ask("tex-ls/updateSettings", json!({"settings": {}}));
     assert_eq!(editor.codes("main.tex"), ["ellipsis", "dollar-display-math"], "what is absent has its default");

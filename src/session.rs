@@ -5,7 +5,7 @@ use crate::config::Config;
 use crate::installed::Search;
 use crate::json::Json;
 use crate::look::Paint;
-use crate::project::{FileId, FileKind, Project, normal, scan_file};
+use crate::project::{FileId, Project, normal, scan_file};
 use crate::query::Outline;
 use crate::text::{self, Encoding};
 use crate::uri::from_uri;
@@ -333,7 +333,7 @@ impl<H: Host> Session<H> {
     }
 
     pub fn set(&mut self, path: &Path, text: String, open: Option<i32>) -> Option<FileId> {
-        let kind = FileKind::of(path)?;
+        let kind = self.project.kind(path)?;
         let scan = scan_file(&text, kind, self.project.wrappers());
         self.project.set(path, text, scan, open)
     }
@@ -355,9 +355,6 @@ impl<H: Host> Session<H> {
                         self.unsaved.entry(uri.to_owned()).or_insert(path).clone()
                     }
                 };
-                if self.project.id(&path).and_then(|id| self.project.file(id)).is_some_and(|file| file.text != text) {
-                    self.project.forget_messages(&path);
-                }
                 let id = self.set(&path, text.to_owned(), Some(version))?;
                 self.project.spell(id, uri);
                 Some(path)

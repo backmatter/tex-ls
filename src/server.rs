@@ -8,7 +8,7 @@ use crate::disk::{self, Disk, Settings, pdf};
 use crate::installed::{Installed, Search};
 use crate::json::Json;
 use crate::library;
-use crate::project::{FileId, FileKind, Project};
+use crate::project::{FileId, Project};
 use crate::session::{Host, Session, Wishes, folders, read_folders, write_range};
 use crate::text::{line_starts, position};
 use crate::uri::{from_uri, to_uri};
@@ -227,7 +227,7 @@ const HEAD: usize = 32;
 
 const WATCH: &str = r#"{"registrations":[{
 "id":"watch","method":"workspace/didChangeWatchedFiles","registerOptions":{"watchers":[
-{"globPattern":"**/*.{tex,ltx,tikz,pgf,sty,cls,clo,def,cfg,bbx,cbx,lbx,ldf,lco,bib,log,aux}"},
+{"globPattern":"**/*.{tex,ltx,tikz,pgf,sty,cls,clo,def,cfg,bbx,cbx,lbx,ldf,lco,bib,log,aux,blg,diagnostics.json}"},
 {"globPattern":"**/*.{pdf,png,jpg,jpeg,eps,svg}","kind":5},
 {"globPattern":"**/{tex-ls.toml,.gitignore}"}]}}]}"#;
 
@@ -248,7 +248,8 @@ fn begin(spare: &mut Vec<u8>) -> Json {
 }
 
 fn is_artifact(path: &Path) -> bool {
-    path.extension().is_some_and(|end| end == "log" || end == "aux")
+    path.extension().is_some_and(|end| end == "log" || end == "aux" || end == "blg")
+        || path.to_str().is_some_and(|path| path.ends_with(".diagnostics.json"))
 }
 
 impl<W: Write> Server<W> {
@@ -429,7 +430,9 @@ impl<W: Write> Server<W> {
                 for path in paths.filter_map(|uri| from_uri(uri.as_str()?)) {
                     if is_artifact(&path) {
                         self.disk.builds_due = true;
-                    } else if FileKind::of(&path).is_none() && path.extension().is_some_and(|end| end != "toml") {
+                    } else if self.session.project.kind(&path).is_none()
+                        && path.extension().is_some_and(|end| end != "toml")
+                    {
                         other = true;
                     } else {
                         self.disk.reload(&mut self.session.project, &path);
