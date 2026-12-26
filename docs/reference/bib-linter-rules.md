@@ -12,6 +12,7 @@ applies the others as well.
 | Rule | Severity | Default | Fix |
 | --- | --- | --- | --- |
 | [`duplicate-key`](#duplicate-key) | warning | on |  |
+| [`unknown-entry-type`](#unknown-entry-type) | warning | on | unsafe |
 | [`missing-required-field`](#missing-required-field) | warning | on |  |
 | [`unknown-field`](#unknown-field) | warning | on | unsafe |
 | [`empty-field`](#empty-field) | hint | on | safe |
@@ -28,15 +29,33 @@ applies the others as well.
 A bibliography key that is defined more than once in a document.
 
 ```bibtex
-@misc{used}@misc{used}
+@misc{used}@misc{Used}
 ```
 
-> warning: bibliography key `used` is defined more than once
+> warning: BibTeX does not tell the key `Used` from `used`
+
+## `unknown-entry-type`
+
+A type of entry that looks like a misspelled one.
+
+```bibtex
+@arcticle{used, title={a}}
+```
+
+> warning: `@arcticle` is not a type of entry; did you mean `@article`?
+
+The fix, which is not safe, makes this of it:
+
+```bibtex
+@article{used, title={a}}
+```
 
 Nothing is reported for:
 
 ```bibtex
-@misc{used}@misc{other}
+@dataset{used}
+
+@mytype{used}
 ```
 
 ## `missing-required-field`
@@ -44,17 +63,17 @@ Nothing is reported for:
 An entry without a field that its type needs.
 
 ```bibtex
-@book{used, title={A}, year=1}
+@inbook{used, title={A}, year=1}
 ```
 
-> warning: this `book` has no `author` or `editor`
+> warning: this `inbook` has no `author` or `editor`, `booktitle` or `chapter` or `pages`
 
 Nothing is reported for:
 
 ```bibtex
-@book{used, title={A}, year=1, editor={B}, publisher={C}}
+@inbook{used, title={A}, year=1, editor={B}, chapter=2}
 
-@book{used, crossref={used}}
+@manual{used, title={A}}
 ```
 
 ## `unknown-field`

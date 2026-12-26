@@ -3,8 +3,9 @@
 //! of all words. A command whose word occurs in none of them is certainly
 //! unknown, however strange the ways are in which packages define commands.
 use crate::commands::{Role, table};
-use crate::hash::{Identity, hash};
+use crate::hash::{Identity, ShortSet, hash};
 use crate::installed::Installed;
+use crate::known::known;
 use crate::project::{FileKind, scan_file};
 use crate::scan::{Kind, MADE, Scan, Wrappers};
 use crate::text::line_starts;
@@ -34,10 +35,14 @@ const STYLE: u8 = 9;
 
 const BOXES: &str = "skins breakable theorems listings minted xparse hooks fitting external magazine vignette poster raster documentation";
 
+/// What `\newcount` and its relatives make.
+const REGISTERS: &[&str] =
+    &["count", "dimen", "skip", "muskip", "toks", "box", "read", "write", "insert", "length", "savebox", "robustcmd"];
+
 /// The start of everything: the format itself.
 pub const KERNEL: &str = "latex.ltx";
 /// The other half of the format.
-const PROGRAMMING: &str = "expl3-code.tex";
+pub const PROGRAMMING: &str = "expl3-code.tex";
 /// What `\DocumentMetadata` loads.
 const METADATA: &str = "documentmetadata-support.ltx";
 
@@ -75,6 +80,25 @@ pub enum Depth {
     Words,
 }
 
+/// What a file loads by names that are made while TeX runs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Dynamic {
+    package: bool,
+    class: bool,
+    /// Drivers and settings, by `\input`.
+    other: bool,
+}
+
+impl Dynamic {
+    fn fits(self, name: &str) -> bool {
+        match name.rsplit('.').next() {
+            Some("sty") => self.package,
+            Some("cls") => self.class,
+            _ => self.other,
+        }
+    }
+}
+
 /// One installed file.
 pub struct Summary {
     pub depth: Depth,
@@ -84,10 +108,15 @@ pub struct Summary {
     options: Vec<Part>,
     /// Sorted.
     words: Vec<u32>,
+    /// Those that are names in packages we know, and stand alone. In
+    /// `\cref@label`, `cref` is only a part of a name.
+    whole: Vec<u32>,
+    /// Those that the file defines.
+    defined: Vec<u32>,
     /// File names of what this one can load.
     loads: Vec<String>,
     /// It loads files whose names are made while TeX runs.
-    dynamic: bool,
+    dynamic: Dynamic,
     /// Files next to a dynamic one, as it may load any of them.
     beside: Vec<String>,
 }
@@ -125,8 +154,10 @@ impl Summary {
             definitions: Vec::new(),
             options: Vec::new(),
             words: Vec::new(),
+            whole: Vec::new(),
+            defined: Vec::new(),
             loads: Vec::new(),
-            dynamic: false,
+            dynamic: Dynamic::default(),
             beside: Vec::new(),
         }
     }
@@ -155,6 +186,8 @@ impl Summary {
                 out.definitions.push(item);
             }
         }
+        out.words.sort_unstable();
+        out.defined = out.words.iter().copied().filter(|word| known().foreign.contains(word)).collect();
         out
     }
 
@@ -178,7 +211,7 @@ impl Summary {
                 continue;
             }
             let made = || scan.made.iter().find(|made| (made.0, made.1) == (fact.start, fact.hash));
-            let name = match fact.kind == Kind::Macro && fact.level == MADE {
+            let name = match fact.level == MADE {
                 true => made().map_or("", |made| &made.2),
                 false => &text[fact.start as usize..fact.end as usize],
             };
@@ -199,8 +232,10 @@ impl Summary {
         out.collect_words(text);
         if is_format(path) {
             out.loads.retain(|name| !name.ends_with(".sty") && !name.ends_with(".cls") && name != METADATA);
-            out.dynamic = false;
+            out.dynamic = Dynamic::default();
         }
+        let defined = out.definitions.iter().map(|item| hash(out.name(item).as_bytes()) as u32);
+        out.defined = defined.filter(|word| known().foreign.contains(word)).collect();
         out.strings.shrink_to_fit();
         out.definitions.shrink_to_fit();
         out
@@ -228,9 +263,10 @@ impl Summary {
             // `\def\x`, `\newcommand*{\x}`, `\cs_new:Npn \x`
             let before = before.trim_end_matches([' ', '\t', '{', '*']);
             let command = before.rfind('\\').map_or("", |start| &before[start + 1..]);
-            let defines = ["def", "new", "New", "Declare", "cs_set", "cs_gset", "const"]
+            let defines = ["def", "Declare", "cs_new", "cs_set", "cs_gset", "const", "command", "Command", "newif"]
                 .iter()
-                .any(|part| command.contains(part));
+                .any(|part| command.contains(part))
+                || command.strip_prefix("new").is_some_and(|kind| REGISTERS.contains(&kind.trim_start_matches('@')));
             let plain = command.bytes().all(|byte| byte.is_ascii_alphabetic() || matches!(byte, b'@' | b'_' | b':'));
             if plain && !command.starts_with("tex_") && (defines || command == "let") {
                 let line = text[..at].matches('\n').count() as u32;
@@ -308,6 +344,7 @@ impl Summary {
     fn collect_words(&mut self, text: &str) {
         let bytes = text.as_bytes();
         let mut at = 0;
+        let inner = |byte: Option<&u8>| matches!(byte, Some(b'@' | b'_' | b':'));
         // Most words are repeated soon.
         let mut recent = [0u32; 1024];
         while at < bytes.len() {
@@ -326,11 +363,26 @@ impl Summary {
                     }
                     let word = &text[start..at];
                     let short = hash(word.as_bytes()) as u32;
-                    if std::mem::replace(&mut recent[short as usize % 1024], short) != short {
+                    let whole = !inner(bytes.get(at)) && !(start > 0 && inner(bytes.get(start - 1)));
+                    let seen = if whole { short } else { !short };
+                    if std::mem::replace(&mut recent[short as usize % 1024], seen) != seen {
                         self.words.push(short);
+                        if whole && known().foreign.contains(&short) {
+                            if command || could_be_defined(&text[..start], &text[at..]) {
+                                self.whole.push(short);
+                            } else {
+                                // The next one may be the definition.
+                                recent[short as usize % 1024] = !short;
+                            }
+                        }
                     }
-                    let newline = start < 2 || bytes[start - 2] == b'\n';
-                    if command && word == "endinput" && newline {
+                    // It may be in a condition, but only text follows the last one.
+                    let code = ["\\fi", "\\def", "\\let", "\\newcommand", "\\RequirePackage"];
+                    if command
+                        && word == "endinput"
+                        && (start < 2 || bytes[start - 2] == b'\n')
+                        && !code.iter().any(|code| text[at..].contains(code))
+                    {
                         break;
                     }
                     if command {
@@ -374,7 +426,13 @@ impl Summary {
                 .unwrap_or_default(),
             None => return,
         };
-        self.dynamic |= list.contains(['#', '\\']);
+        if list.contains(['#', '\\']) {
+            match role {
+                Role::Package => self.dynamic.package = true,
+                Role::Class => self.dynamic.class = true,
+                _ => self.dynamic.other = true,
+            }
+        }
         if list.len() < 2000 {
             for name in list.split(',') {
                 files(role, name.trim(), &mut self.loads);
@@ -455,34 +513,39 @@ pub fn wanted(text: &str, scan: &Scan) -> Vec<String> {
 pub struct Reach {
     /// In the order in which they were found: closest first.
     pub files: Vec<Arc<Summary>>,
-    words: HashSet<u32, BuildHasherDefault<Short>>,
+    words: ShortSet,
+    /// Commands of packages that are not in the files, except in other names.
+    absent: ShortSet,
     /// Names of the packages and classes among the files, without endings.
     names: HashSet<u64, BuildHasherDefault<Identity>>,
     /// The least that is known about one of the files.
     pub depth: Depth,
-}
-
-/// Uses a hash as it is.
-#[derive(Default)]
-pub struct Short(u64);
-
-impl std::hash::Hasher for Short {
-    fn finish(&self) -> u64 {
-        self.0
-    }
-    fn write(&mut self, _: &[u8]) {
-        unreachable!("only u32 keys")
-    }
-    fn write_u32(&mut self, value: u32) {
-        // The table takes its groups from the upper bits.
-        self.0 = u64::from(value) << 32 | u64::from(value);
-    }
+    /// Files next to those that load others by names made while TeX runs.
+    beside: Vec<Arc<Summary>>,
 }
 
 impl Reach {
+    /// Whether a word is in one of the files besides the format. That defines
+    /// its environments in ways that are easy to see.
+    pub fn packages_mention(&self, word: u32) -> bool {
+        let files = self.files.iter().chain(&self.beside);
+        files.filter(|file| !is_format(&file.path)).any(|file| file.words.binary_search(&word).is_ok())
+    }
+
     /// Whether a word is anywhere in the loaded files.
     pub fn mentions(&self, word: u32) -> bool {
         self.words.contains(&word)
+    }
+
+    /// Whether a loaded file could define a command.
+    pub fn may_define(&self, word: u32) -> bool {
+        self.mentions(word) && !self.lacks(word)
+    }
+
+    /// Whether a command belongs to a package that is not loaded, and to no
+    /// other.
+    pub fn lacks(&self, word: u32) -> bool {
+        self.absent.contains(&word)
     }
 
     pub fn has_package(&self, name: &str) -> bool {
@@ -491,7 +554,12 @@ impl Reach {
 
     /// The definition of a command or an environment.
     pub fn find(&self, name: &str, environment: bool) -> Option<(&Summary, &Definition)> {
-        self.files.iter().find_map(|file| {
+        self.find_all(name, environment).next()
+    }
+
+    /// The first definition in each file.
+    pub fn find_all(&self, name: &str, environment: bool) -> impl Iterator<Item = (&Summary, &Definition)> {
+        self.files.iter().filter_map(move |file| {
             let mut all = file.definitions.iter();
             let found = all.find(|item| item.environment == environment && file.name(item) == name)?;
             Some((&**file, found))
@@ -525,10 +593,12 @@ pub fn read(installed: &Installed, names: Vec<String>, known: &HashSet<String>) 
             let mut done = Vec::new();
             while let Some(name) = next.get(at.fetch_add(1, Ordering::Relaxed)) {
                 let mut summary = installed.read(name);
-                if let Some(summary) = summary.as_mut().filter(|summary| summary.dynamic) {
+                if let Some(summary) = summary.as_mut().filter(|summary| summary.dynamic != Dynamic::default()) {
+                    let near = installed.beside(name);
                     // More than this is a collection, and no package.
-                    summary.beside = installed.beside(name);
-                    summary.beside.truncate(if summary.beside.len() > 90 { 0 } else { 90 });
+                    if near.len() <= 90 {
+                        summary.beside = near.into_iter().filter(|name| summary.dynamic.fits(name)).collect();
+                    }
                 }
                 done.push((name.clone(), summary));
             }
@@ -580,12 +650,21 @@ impl Library {
 
     /// Follows loads from `names`. Files that are not known yet go to `missing`.
     pub fn reach(&self, names: &[String], missing: &mut Vec<String>) -> Reach {
-        let mut out = Reach { depth: Depth::Words, ..Reach::default() };
+        let mut out = Reach { depth: Depth::Words, absent: known().foreign.clone(), ..Reach::default() };
+        // The format is a single program, and all that it defines is easy to
+        // find. In a package, a name alone may be a definition.
+        let add = |out: &mut Reach, file: &Summary, format: bool| {
+            out.words.extend(&file.words);
+            let mentioned = if format || is_format(&file.path) { &[][..] } else { &file.whole };
+            for word in mentioned.iter().chain(&file.defined) {
+                out.absent.remove(word);
+            }
+        };
         let mut seen: HashSet<&str> = HashSet::new();
         let mut beside: Vec<&str> = Vec::new();
         let mut next: VecDeque<&str> = names.iter().map(String::as_str).collect();
-        next.push_back(KERNEL);
-        while let Some(name) = next.pop_front() {
+        let mut format = false;
+        while let Some(name) = next.pop_front().or_else(|| (!std::mem::replace(&mut format, true)).then_some(KERNEL)) {
             if !seen.insert(name) {
                 continue;
             }
@@ -594,7 +673,7 @@ impl Library {
                     if let Some(name) = name.strip_suffix(".sty").or(name.strip_suffix(".cls")) {
                         out.names.insert(hash(name.as_bytes()));
                     }
-                    out.words.extend(&file.words);
+                    add(&mut out, file, format);
                     out.depth = out.depth.min(file.depth);
                     out.files.push(file.clone());
                     next.extend(file.loads.iter().map(String::as_str));
@@ -611,7 +690,10 @@ impl Library {
         for name in beside {
             if seen.insert(name) {
                 match self.files.get(name) {
-                    Some(Some(file)) => out.words.extend(&file.words),
+                    Some(Some(file)) => {
+                        add(&mut out, file, false);
+                        out.beside.push(file.clone());
+                    }
                     Some(None) => {}
                     None => out.depth = Depth::Exists,
                 }
@@ -619,6 +701,45 @@ impl Library {
         }
         out
     }
+}
+
+/// Whether a name without a backslash may be the one of a definition, as in
+/// `\newenvironment{align}` or `\@for\x:=align,gather\do`. It is not in
+/// `\DeclareOption{landscape}`, and not in the middle of a sentence.
+fn could_be_defined(before: &str, after: &str) -> bool {
+    if !after.trim_start_matches([' ', '*', '\n']).starts_with(['}', ',', '\\']) {
+        return false;
+    }
+    let front = before.trim_end();
+    if front.ends_with("csname") || front.ends_with([',', '=']) {
+        return true;
+    }
+    // The command whose argument it is.
+    const OTHER: [&str; 12] = [
+        "DeclareOption",
+        "define@key",
+        "@ifpackageloaded",
+        "@ifclassloaded",
+        "@ifpackagelater",
+        "@ifundefined",
+        "ProvidesPackage",
+        "RequirePackage",
+        "usepackage",
+        "PassOptionsToPackage",
+        "PackageError",
+        "PackageWarning",
+    ];
+    let line = &before[before.rfind('\n').map_or(0, |at| at + 1)..];
+    let command = line.rfind('\\').map_or("", |at| &line[at + 1..]);
+    front.ends_with('{')
+        && !OTHER.iter().any(|other| command.strip_prefix(other).is_some_and(|rest| rest.starts_with(['{', '['])))
+}
+
+/// The options that a package of a project declares.
+pub fn options_of(text: &str) -> Vec<String> {
+    let mut summary = Summary::empty(Path::new(""), Depth::Public);
+    summary.collect_options(text);
+    summary.options().map(str::to_owned).collect()
 }
 
 /// The arguments of a definition, as in `*[arg]{arg}`. `source` starts with the

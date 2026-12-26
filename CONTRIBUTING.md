@@ -38,8 +38,7 @@ project per folder.
 | --- | --- |
 | `tidy.py` | Formatting twice changes nothing more, and the PDFs keep their pages. With `--fix`: TeX has no more errors after all safe repairs. |
 | `plant.py` | How many mistakes are found that it puts into copies of real documents. |
-| `agree.py` | Where two servers disagree on the same documents. |
-| `answers.py` | What two servers answer at the same places. |
+| `answers.py` | What another server, such as TexLab, answers at the same places. |
 | `tally.py` | How often each rule reports something. |
 | `speed.py` | [How fast servers are](docs/development/performance.md). |
 | `page.mjs` | The module in the worker of a web editor. |

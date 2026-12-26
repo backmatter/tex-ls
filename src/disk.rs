@@ -5,7 +5,7 @@ use crate::config::{Config, FILE_NAME};
 use crate::exclude::Patterns;
 use crate::installed::Search;
 use crate::project::{FileId, FileKind, Project, normal, scan_file};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -18,7 +18,8 @@ const SKIPPED: &[&str] = &["node_modules", "target", "__pycache__"];
 const SOURCES: &[&str] = &["tex", "ltx", "sty", "cls", "bib", "tikz", "dtx"];
 
 /// A folder that takes longer to search is not a project. What was found by
-/// then stays, and files that known files load are still added.
+/// then stays, and files that known files load are still added. Who asks for
+/// all of a folder gets it, however long it takes.
 const LONGEST_SEARCH: Duration = Duration::from_secs(2);
 
 fn is_source(path: &Path) -> bool {
@@ -39,11 +40,15 @@ pub enum Settings {
 pub struct Disk {
     pub settings: Settings,
     pub search: Search,
+    /// Searches folders to the end.
+    pub thorough: bool,
     /// Patterns for files to leave out, besides those of the settings.
     pub exclude: Vec<String>,
     /// What the settings leave out, by root. Those below it add to that.
     patterns: Vec<(PathBuf, Patterns)>,
     seen: HashMap<PathBuf, Option<SystemTime>>,
+    /// Files of the project that could not be read, and why.
+    pub unreadable: BTreeMap<PathBuf, String>,
     checked: Option<Instant>,
     /// Roots that hold more than a project, such as a home directory.
     broad: Vec<PathBuf>,
@@ -64,23 +69,84 @@ struct Found {
     configs: Vec<Config>,
 }
 
+/// How the project asks for files that are no part of it. With `TEXINPUTS`,
+/// they can be anywhere.
+pub fn exists() -> Option<fn(&Path) -> bool> {
+    std::env::var_os("TEXINPUTS").is_none_or(|paths| paths.is_empty()).then_some(|path: &Path| path.is_file())
+}
+
 fn modified(path: &Path) -> Option<SystemTime> {
     std::fs::metadata(path).ok()?.modified().ok()
 }
 
-fn read(path: &Path) -> Option<String> {
-    let bytes = std::fs::read(path).ok()?;
+fn read(path: &Path) -> std::io::Result<String> {
+    let bytes = std::fs::read(path)?;
     // Offsets are 32 bits wide, and Latin-1 sources still need navigation.
-    (bytes.len() < u32::MAX as usize).then(|| match String::from_utf8(bytes) {
+    if bytes.len() >= u32::MAX as usize {
+        return Err(std::io::ErrorKind::FileTooLarge.into());
+    }
+    Ok(match String::from_utf8(bytes) {
         Ok(text) => text,
         Err(error) => error.into_bytes().iter().map(|&byte| byte as char).collect(),
     })
 }
 
 fn read_config(path: &Path, folder: &Path) -> Option<Config> {
-    let mut config = Config::parse(&read(path)?, folder.to_owned());
+    let mut config = Config::parse(&read(path).ok()?, folder.to_owned());
     config.source = path.to_owned();
+    if let Some(root) = config.build.root.as_ref().filter(|root| !folder.join(root).is_file()) {
+        config.mistakes.push((config.build.root_place.clone(), format!("there is no file `{root}`")));
+    }
     Some(config)
+}
+
+/// The folder of the project that a folder belongs to: the closest one at or
+/// above it with settings or with a main file that loads something from it, but
+/// no more than the repository.
+pub fn project_root(folder: &Path) -> PathBuf {
+    let home = std::env::home_dir().unwrap_or_default();
+    let shared = std::env::temp_dir();
+    let mut places: Vec<&Path> = Vec::new();
+    let mut bounded = false;
+    for place in folder.ancestors() {
+        if place != folder && (home.starts_with(place) || place == shared) {
+            break;
+        }
+        places.push(place);
+        bounded = place.join(".git").exists();
+        if bounded {
+            break;
+        }
+    }
+    if let Some(own) = places.iter().find(|place| place.join(FILE_NAME).is_file()) {
+        return own.to_path_buf();
+    }
+    // Without a repository, the closest folders are all that is likely.
+    places.truncate(if bounded { usize::MAX } else { 3 });
+    places.into_iter().find(|place| has_document(place, folder)).unwrap_or(folder).to_owned()
+}
+
+/// Whether a folder has a main file, and names the folder `inner` if that is
+/// another one. A chapter that TeX can also set alone is no main file.
+fn has_document(folder: &Path, inner: &Path) -> bool {
+    let is_main = |text: &String| {
+        text.lines().map(str::trim_start).any(|line| {
+            let class = line.starts_with("\\documentclass") || line.starts_with("\\documentstyle");
+            class && !line.contains("{subfiles}") && !line.contains("{standalone}")
+        })
+    };
+    let entries = std::fs::read_dir(folder).into_iter().flatten().flatten();
+    let files = entries
+        .map(|entry| entry.path())
+        .filter(|path| path.is_file() && matches!(FileKind::of(path), Some(FileKind::Document | FileKind::Package)));
+    let texts: Vec<String> = files.filter_map(|path| read(&path).ok()).collect();
+    let step = inner.strip_prefix(folder).ok().and_then(|path| path.components().next());
+    let named = step.is_none_or(|step| {
+        let name = step.as_os_str().to_string_lossy();
+        let (path, whole) = (format!("{name}/"), format!("{{{name}}}"));
+        texts.iter().any(|text| text.contains(&path) || text.contains(&whole))
+    });
+    named && texts.iter().any(is_main)
 }
 
 /// The settings of a user for projects without their own.
@@ -101,7 +167,7 @@ fn is_skipped(name: &OsStr, is_folder: bool) -> bool {
     name.as_encoded_bytes().starts_with(b".") || is_folder && SKIPPED.iter().any(|skipped| name == *skipped)
 }
 
-fn walk(folder: &Path, patterns: Patterns, settings: &Settings) -> Found {
+fn walk(folder: &Path, patterns: Patterns, settings: &Settings, thorough: bool) -> Found {
     let mut out = Found::default();
     let mut pending = vec![(folder.to_owned(), patterns)];
     let begun = Instant::now();
@@ -139,7 +205,7 @@ fn walk(folder: &Path, patterns: Patterns, settings: &Settings) -> Found {
             }
         }
         out.folders.push(folder);
-        if begun.elapsed() > LONGEST_SEARCH {
+        if !thorough && begun.elapsed() > LONGEST_SEARCH {
             break;
         }
     }
@@ -211,12 +277,12 @@ impl Disk {
             let mut done = Vec::new();
             while let Some(path) = paths.get(next.fetch_add(1, Ordering::Relaxed)) {
                 let time = modified(path);
-                if let Some(text) = read(path)
-                    && let Some(kind) = FileKind::of(path)
-                {
+                let Some(kind) = FileKind::of(path) else { continue };
+                let text = read(path).map(|text| {
                     let scan = scan_file(&text, kind, wrappers);
-                    done.push((path, time, text, scan));
-                }
+                    (text, scan)
+                });
+                done.push((path, time, text));
             }
             done
         };
@@ -232,9 +298,17 @@ impl Disk {
             done
         });
         done.sort_unstable_by_key(|(path, ..)| *path);
-        for (path, time, text, scan) in done {
+        for (path, time, text) in done {
             self.seen.insert(path.clone(), time);
-            project.set(path, text, scan, None);
+            match text {
+                Ok((text, scan)) => {
+                    self.unreadable.remove(path);
+                    project.set(path, text, scan, None);
+                }
+                Err(error) => {
+                    self.unreadable.insert(path.clone(), error.to_string());
+                }
+            }
         }
     }
 
@@ -310,7 +384,7 @@ impl Disk {
             self.broad.push(root);
         } else {
             self.patterns.push((root.clone(), patterns.clone()));
-            files = self.found(project, walk(&root, patterns, &self.settings));
+            files = self.found(project, walk(&root, patterns, &self.settings, self.thorough));
         }
         self.add(project, &files);
     }
@@ -333,7 +407,7 @@ impl Disk {
             if root.is_dir() && !self.broad.contains(&root) {
                 let patterns = self.above(project, &root);
                 self.patterns.push((root.clone(), patterns.clone()));
-                let found = walk(&root, patterns, &self.settings);
+                let found = walk(&root, patterns, &self.settings, self.thorough);
                 kept.extend(found.files.iter().cloned());
                 let files = self.found(project, found);
                 self.add(project, &files);
@@ -366,23 +440,6 @@ impl Disk {
             files.retain(|file| is_source(file) && file.is_file() && project.id(file).is_none());
             files.sort_unstable();
             self.add(project, &files);
-        }
-    }
-
-    /// Loads the document that `% !TeX root = main.tex` names, which can be
-    /// anywhere.
-    pub fn open_root(&mut self, project: &mut Project, path: &Path, text: &str) {
-        let named = text.lines().take(10).find_map(|line| {
-            let (key, value) = line.trim_start().strip_prefix('%')?.split_once('=')?;
-            key.trim().eq_ignore_ascii_case("!tex root").then(|| value.trim())
-        });
-        let Some(name) = named.filter(|name| !name.is_empty()) else {
-            return;
-        };
-        let root = normal(&path.with_file_name("").join(name));
-        let root = if root.extension().is_none() { root.with_extension("tex") } else { root };
-        if project.id(&root).is_none() && FileKind::of(&root).is_some() && root.is_file() {
-            self.add(project, &[root]);
         }
     }
 
@@ -441,7 +498,7 @@ impl Disk {
                 project.built(&root, None);
                 continue;
             };
-            let mut made = build::read(&log, &root, read);
+            let mut made = build::read(&log, &root, |path| read(path).ok());
             // What was changed since then has other lines.
             let mut same: HashMap<PathBuf, bool> = HashMap::new();
             made.messages.retain(|message| {
@@ -449,7 +506,7 @@ impl Disk {
                     let id = project.id(&message.path);
                     let shown = id.and_then(|id| project.file(id)).filter(|file| file.open.is_some());
                     modified(&message.path).is_some_and(|changed| changed <= time)
-                        && shown.is_none_or(|file| read(&file.path).is_some_and(|text| text == file.text))
+                        && shown.is_none_or(|file| read(&file.path).is_ok_and(|text| text == file.text))
                 })
             });
             project.built(&root, Some(made));
@@ -552,7 +609,7 @@ impl Disk {
             }
             self.seen.remove(&path);
             let patterns = self.above(project, &path);
-            let found = walk(&path, patterns, &self.settings);
+            let found = walk(&path, patterns, &self.settings, self.thorough);
             let files = self.found(project, found);
             self.add(project, &files);
         }

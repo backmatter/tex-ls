@@ -4,11 +4,10 @@ use crate::bib;
 use crate::complete::{Completion, Source};
 use crate::hash::hash;
 use crate::known::{Nature, known};
-use crate::project::{File, FileId, FileKind, Project, Space, normal};
+use crate::project::{File, FileId, FileKind, Project, Space};
 use crate::scan::{Fact, Kind, MADE};
 use std::borrow::Cow;
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
 use std::sync::PoisonError;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -90,6 +89,8 @@ impl Default for Outline {
         }
     }
 }
+
+const FROM_ANOTHER: &str = "this name is made from another one, which has to be renamed instead";
 
 fn squash(text: &str, limit: usize) -> String {
     let mut out = String::with_capacity(text.len().min(limit + 4));
@@ -176,6 +177,13 @@ impl Project {
         if let Some((space, fact)) = named {
             return Some(Name { space, hash: fact.hash, file: id, start: fact.start, end: fact.end });
         }
+        if file.kind == FileKind::Bib {
+            let near = |found: &bib::Mention| found.start as u32 <= offset && offset <= found.end as u32;
+            let found = bib::mentions(&file.text).into_iter().find(near)?;
+            let word = file.text[found.start..found.end].to_ascii_lowercase();
+            let (start, end) = (found.start as u32, found.end as u32);
+            return Some(Name { space: Space::String, hash: hash(word.as_bytes()), file: id, start, end });
+        }
         let uses = &file.scan.uses;
         let index = uses.at.partition_point(|&at| at <= offset).checked_sub(1)?;
         let start = uses.at[index] + 1;
@@ -188,7 +196,7 @@ impl Project {
     pub fn name_of(&self, spelling: &str) -> Vec<Name> {
         let (word, spaces) = match spelling.strip_prefix('\\') {
             Some(word) => (word, &[Space::Macro][..]),
-            None => (spelling, &[Space::Label, Space::Entry, Space::Environment, Space::Term][..]),
+            None => (spelling, &[Space::Label, Space::Entry, Space::Environment, Space::Term, Space::Counter][..]),
         };
         let wanted = hash(word.as_bytes());
         let mut found: Vec<(Name, Option<Site>)> = Vec::new();
@@ -208,7 +216,42 @@ impl Project {
                 }
             }
         }
+        if found.is_empty() && !spelling.starts_with('\\') {
+            let same = |found: &bib::Mention, text: &str| text[found.start..found.end].eq_ignore_ascii_case(word);
+            return self
+                .files()
+                .filter(|(_, file)| file.kind == FileKind::Bib)
+                .find_map(|(id, file)| {
+                    let found = bib::mentions(&file.text).into_iter().find(|found| same(found, &file.text))?;
+                    self.name_at(id, found.start)
+                })
+                .into_iter()
+                .collect();
+        }
         found.into_iter().map(|(name, _)| name).collect()
+    }
+
+    /// Where the bibliographies next to a file have a string, in any spelling.
+    fn strings(&self, id: FileId, word: &str) -> Vec<Site> {
+        let mut out = Vec::new();
+        for id in self.siblings(id) {
+            let Some(file) = self.file(id).filter(|file| file.kind == FileKind::Bib) else { continue };
+            for found in bib::mentions(&file.text) {
+                if file.text[found.start..found.end].eq_ignore_ascii_case(word) {
+                    let (start, end) = (found.start as u32, found.end as u32);
+                    out.push(Site { file: id, start, end, definition: found.value.is_some() });
+                }
+            }
+        }
+        out.sort_unstable();
+        out
+    }
+
+    /// What a string stands for.
+    pub(crate) fn string_value(&self, site: &Site) -> Option<&str> {
+        let text = &self.file(site.file)?.text;
+        let found = bib::mentions(text).into_iter().find(|found| found.start as u32 == site.start)?;
+        found.value.map(|(start, end)| &text[start..end])
     }
 
     /// The text of a name without a prefix that leads to another document, and
@@ -243,6 +286,11 @@ impl Project {
             return vec![Site { file: name.file, start: fact.start, end: fact.end, definition: true }];
         }
         let (word, from) = self.resolved(name);
+        if name.space == Space::String {
+            let mut sites = self.strings(from, &word);
+            sites.retain(|site| site.definition);
+            return sites;
+        }
         self.definitions(name.space, hash(word.as_bytes()), from)
             .map(|(file, fact)| Site { file, start: fact.start, end: fact.end, definition: true })
             .collect()
@@ -258,6 +306,9 @@ impl Project {
     /// contains everything that has to keep the same name.
     fn sites(&self, name: &Name, closed: bool) -> Vec<Site> {
         let (word, from) = self.resolved(name);
+        if name.space == Space::String {
+            return self.strings(from, &word);
+        }
         let key = hash(word.as_bytes());
         if let Some(fact) = self.loop_of(name) {
             let mut sites = Vec::new();
@@ -338,17 +389,58 @@ impl Project {
         }
     }
 
+    /// Whether LaTeX or a package has a name already, and where.
+    fn taken(&self, id: FileId, space: Space, name: &str) -> Option<String> {
+        let own = [Space::Macro, Space::Environment];
+        if !own.contains(&space) {
+            return None;
+        }
+        // An environment is a command as well.
+        let key = hash(name.as_bytes());
+        if own.iter().any(|&space| self.defining(space, key, id).next().is_some()) {
+            return Some("in this project".to_owned());
+        }
+        let known = known();
+        let mut items = known.commands(key).chain(known.environments(key));
+        if let Some(item) = items.find(|item| self.loads(id, item.package)) {
+            let package = if item.package.is_empty() { "LaTeX" } else { item.package };
+            return Some(format!("in {package}"));
+        }
+        let format = crate::catalog::summary(crate::library::KERNEL)?;
+        if format.definitions.iter().any(|item| format.name(item) == name) {
+            return Some("in LaTeX".to_owned());
+        }
+        let mut found =
+            own.iter().filter_map(|&space| self.installed_definition(id, name, space == Space::Environment));
+        found.next().map(|(file, _)| format!("in {}", file.file_name()))
+    }
+
+    /// The whole name for what somebody typed over the text of `name`: in
+    /// `\figref{x}`, an editor shows `x` and not `fig:x`.
+    pub fn completed<'a>(&self, name: &Name, new: &'a str) -> Cow<'a, str> {
+        match self.file(name.file).and_then(|file| file.affixes(name.start)) {
+            Some((prefix, suffix)) if !(new.starts_with(prefix) && new.ends_with(suffix)) => {
+                format!("{prefix}{new}{suffix}").into()
+            }
+            _ => new.into(),
+        }
+    }
+
     /// The edits of a rename, or why it would change the meaning of the document.
     pub fn rename(&self, name: &Name, new: &str) -> Result<Vec<(Site, String)>, String> {
         let new = if name.space == Space::Macro { new.strip_prefix('\\').unwrap_or(new) } else { new };
+        let (old, _) = self.resolved(name);
+        if name.space == Space::Macro && new.contains('@') && !old.contains('@') {
+            return Err("`@` is only a letter in packages".to_owned());
+        }
         let valid = !new.is_empty()
             && match name.space {
                 Space::Macro => {
-                    let old = self.resolved(name).0;
                     let expl = old.contains(['_', ':']);
                     new.bytes()
                         .all(|byte| byte.is_ascii_alphabetic() || byte == b'@' || expl && matches!(byte, b'_' | b':'))
                 }
+                Space::String => new.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(&byte)),
                 _ => {
                     !new.contains(|c: char| {
                         c.is_whitespace() && c != ' ' || matches!(c, '{' | '}' | '\\' | '%' | '#' | ',')
@@ -359,17 +451,45 @@ impl Project {
             return Err(format!("`{new}` cannot be used as a name here"));
         }
         let sites = self.sites(name, true);
-        if !sites.iter().any(|site| site.definition) {
+        let mut definitions = sites.iter().filter(|site| site.definition).peekable();
+        if definitions.peek().is_none() {
             return Err("the definition is not part of this project".to_owned());
+        }
+        let made = |site: &Site| {
+            let facts = self.file(site.file).map_or(&[][..], |file| &file.scan.facts);
+            facts.iter().any(|fact| fact.start == site.start && fact.kind == Kind::EnvDef && fact.level == MADE)
+        };
+        if name.space == Space::Environment && definitions.any(made) {
+            return Err(FROM_ANOTHER.to_owned());
         }
         let wanted = hash(new.as_bytes());
         let mut files: Vec<FileId> = sites.iter().map(|site| site.file).collect();
         files.dedup();
-        if files.iter().any(|&id| self.defining(name.space, wanted, id).next().is_some()) {
+        let string = |id: &FileId| name.space == Space::String && !self.strings(*id, new).is_empty();
+        if files.iter().any(|&id| self.defining(name.space, wanted, id).next().is_some() || string(&id)) {
             return Err(format!("`{new}` is already defined"));
+        }
+        if let Some(place) = files.iter().find_map(|&id| self.taken(id, name.space, new)) {
+            return Err(format!("`{new}` is already defined {place}"));
         }
         if name.space == Space::Macro {
             return self.rename_macro(sites, new);
+        }
+        let mut sites = sites;
+        // `\newtheorem{x}` makes a counter, and every counter makes `\thex`.
+        let mut made = Vec::new();
+        if matches!(name.space, Space::Counter | Space::Environment) {
+            let word = format!("the{old}");
+            for id in files.iter().flat_map(|&id| self.siblings(id)).collect::<std::collections::BTreeSet<_>>() {
+                self.sites_in(id, Space::Macro, hash(word.as_bytes()), &word, 0, &mut made);
+                if name.space == Space::Environment
+                    && self.definitions(Space::Counter, hash(old.as_bytes()), id).next().is_none()
+                {
+                    self.sites_in(id, Space::Counter, hash(old.as_bytes()), &old, 0, &mut sites);
+                }
+            }
+            // The definition is at the name of the counter.
+            made.retain(|site| !site.definition);
         }
         let edit = |site: Site| {
             let (prefix, suffix) = self.file(site.file).and_then(|file| file.affixes(site.start)).unwrap_or_default();
@@ -378,7 +498,11 @@ impl Project {
                 _ => Err(format!("a macro used with this name only makes names of the form `{prefix}…{suffix}`")),
             }
         };
-        sites.into_iter().map(edit).collect()
+        let mut out: Vec<(Site, String)> = sites.into_iter().map(edit).collect::<Result<_, String>>()?;
+        out.extend(made.into_iter().map(|site| (site, format!("the{new}"))));
+        out.sort_unstable_by_key(|(site, _)| (site.file, site.start));
+        out.dedup_by_key(|(site, _)| (site.file, site.start));
+        Ok(out)
     }
 
     /// A macro takes along what TeX makes from its name: `\ifx` has `\xtrue`.
@@ -389,7 +513,7 @@ impl Project {
             let old = file.text.get(site.start as usize..site.end as usize).unwrap_or_default();
             for fact in file.scan.facts.iter().filter(|fact| fact.kind == Kind::Macro && fact.level == MADE) {
                 if site.definition && fact.start == site.start {
-                    return Err("this name is made from another one, which has to be renamed instead".to_owned());
+                    return Err(FROM_ANOTHER.to_owned());
                 }
                 if site.start < fact.from || fact.to < site.end {
                     continue;
@@ -417,70 +541,6 @@ impl Project {
         out.sort_unstable_by_key(|(site, _)| (site.file, site.start));
         out.dedup_by_key(|(site, _)| (site.file, site.start));
         Ok(out)
-    }
-
-    /// The edits that keep everything loading the same files when files or
-    /// folders move. `is_file` knows files that are not part of the project.
-    pub fn move_files(
-        &self,
-        moves: &[(PathBuf, PathBuf)],
-        is_file: impl Fn(&Path) -> bool,
-    ) -> Vec<(FileId, u32, u32, String)> {
-        let moved = |path: &Path| -> Option<PathBuf> {
-            moves.iter().find_map(|(old, new)| {
-                let rest = path.strip_prefix(old).ok()?;
-                Some(if rest.as_os_str().is_empty() { new.clone() } else { new.join(rest) })
-            })
-        };
-        let mut out = Vec::new();
-        for (id, file) in self.files() {
-            let own = file.path.parent().unwrap_or(&file.path);
-            let new_own = moved(&file.path).and_then(|path| path.parent().map(Path::to_owned));
-            for (index, fact) in file.scan.facts.iter().enumerate() {
-                use Kind::{Bib, Class, External, Graphics, Input, Package};
-                if !matches!(fact.kind, Input | Bib | Package | Class | External | Graphics) || fact.level == 2 {
-                    continue;
-                }
-                let name = file.str(fact);
-                let target = match fact.kind {
-                    Graphics => None,
-                    _ => self.target(file, index).ok().and_then(|id| Some(self.file(id)?.path.clone())),
-                };
-                // The folder that the name starts from, and what it names.
-                let found = own
-                    .ancestors()
-                    .take_while(|base| self.roots.iter().any(|root| base.starts_with(root)))
-                    .find_map(|base| {
-                        let path = normal(&base.join(name));
-                        if let Some(target) = &target {
-                            return (path == *target || path == target.with_extension(""))
-                                .then(|| (base, target.clone()));
-                        }
-                        let mut endings = ["", ".pdf", ".png", ".jpg", ".jpeg", ".eps", ".svg"].iter();
-                        let mut with =
-                            endings.by_ref().map(|ending| PathBuf::from(format!("{}{ending}", path.display())));
-                        with.find(|path| (moved(path).is_some() || new_own.is_some()) && is_file(path))
-                            .map(|path| (base, path))
-                    });
-                let Some((base, target)) = found else {
-                    continue;
-                };
-                let new_target = moved(&target);
-                if new_target.is_none() && new_own.is_none() {
-                    continue;
-                }
-                let new_base = if base == own { new_own.as_deref().unwrap_or(own) } else { base };
-                let mut new = relative(new_base, new_target.as_deref().unwrap_or(&target));
-                let ending = target.extension().and_then(|ending| ending.to_str()).unwrap_or_default();
-                if !name.ends_with(&format!(".{ending}")) {
-                    new.truncate(new.rfind('.').filter(|&dot| !new[dot..].contains('/')).unwrap_or(new.len()));
-                }
-                if normal(Path::new(name)) != Path::new(&new) {
-                    out.push((id, fact.start, fact.end, new));
-                }
-            }
-        }
-        out
     }
 
     /// The section or float that a label numbers.
@@ -535,9 +595,10 @@ impl Project {
             Some(Space::Label) => self.labelled(file, fact, out),
             Some(Space::Entry) => self.describe_entry(file, fact, out),
             Some(Space::Term) => {
-                // `\newacronym{key}{short}{long}` or `{key}{name=..,description=..}`
-                let rest = file.text.get(fact.end as usize..fact.to as usize).unwrap_or_default();
-                squash_into(out, rest.trim_matches(['{', '}', '\n', ' ', '%']), 160, true);
+                for (index, part) in term(&file.text, fact.end as usize).iter().enumerate() {
+                    out.push_str(if index > 0 { ", " } else { "" });
+                    squash_into(out, part, 160, true);
+                }
             }
             _ => {}
         }
@@ -737,15 +798,63 @@ impl Project {
     }
 }
 
-/// How TeX names a file from a folder.
-fn relative(base: &Path, path: &Path) -> String {
-    let same = base.components().zip(path.components()).take_while(|(a, b)| a == b).count();
-    let up = base.components().skip(same).map(|_| "..".to_owned());
-    let down = path.components().skip(same).map(|part| part.as_os_str().to_string_lossy().into_owned());
-    up.chain(down).collect::<Vec<_>>().join("/")
+/// Case-insensitive for ASCII, which is what keys and most titles are.
+/// What the definition of a term says behind its name: `{short}{long}`,
+/// `[short]{long}` or `{name=..,description=..}`.
+fn term(text: &str, name_end: usize) -> Vec<&str> {
+    let end = (name_end + 4000).min(text.len());
+    let end = (end..=text.len()).find(|&at| text.is_char_boundary(at)).unwrap_or(text.len());
+    let mut rest = text.get(name_end..end).and_then(|rest| rest.split_once('}')).map_or("", |(_, rest)| rest);
+    let mut groups: Vec<&str> = Vec::new();
+    while groups.len() < 2 {
+        // The end of a line does not end the arguments, but an empty line does.
+        rest = rest.trim_start_matches([' ', '\t', '%']);
+        rest = rest.strip_prefix("\r\n").or(rest.strip_prefix('\n')).unwrap_or(rest).trim_start_matches([' ', '\t']);
+        let close = match rest.bytes().next() {
+            Some(b'{') => b'}',
+            Some(b'[') => b']',
+            _ => break,
+        };
+        let mut depth = 0usize;
+        let found = rest.bytes().enumerate().skip(1).find(|&(_, byte)| {
+            if byte == close && depth == 0 {
+                return true;
+            }
+            depth += usize::from(byte == b'{');
+            depth = depth.saturating_sub(usize::from(byte == b'}'));
+            false
+        });
+        let Some((end, _)) = found else { break };
+        groups.push(rest[1..end].trim());
+        rest = &rest[end + 1..];
+    }
+    let Some(settings) = groups.first().filter(|group| {
+        let key = group.split('=').next().unwrap_or_default().trim_start_matches(['%', ' ', '\n', '\r', '\t']);
+        group.contains('=') && key.trim_end().bytes().all(|byte| byte.is_ascii_alphabetic() || byte == b'-')
+    }) else {
+        return groups;
+    };
+    let mut values = [""; 5];
+    let mut depth = 0usize;
+    let parts = settings.split(|letter: char| {
+        depth += usize::from(letter == '{');
+        depth = depth.saturating_sub(usize::from(letter == '}'));
+        letter == ',' && depth == 0
+    });
+    for (key, value) in parts.filter_map(|part| part.split_once('=')) {
+        let key = key.rsplit('\n').next().unwrap_or(key).trim();
+        if let Some(at) = ["short", "name", "text", "long", "description"].iter().position(|known| *known == key) {
+            values[at] = bib::bare(value);
+        }
+    }
+    let first = values[..3].iter().find(|value| !value.is_empty());
+    let mut out: Vec<&str> = first.copied().into_iter().collect();
+    let long = values[3..].iter().find(|value| !value.is_empty()).copied();
+    // `\longnewglossaryentry{key}{name=..}{description}`
+    out.extend(long.or(groups.get(1).copied()));
+    out
 }
 
-/// Case-insensitive for ASCII, which is what keys and most titles are.
 pub(crate) fn contains(text: &str, word: &str) -> bool {
     let (text, word) = (text.as_bytes(), word.as_bytes());
     let Some(&first) = word.first() else {

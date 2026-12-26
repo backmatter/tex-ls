@@ -111,6 +111,8 @@ impl Format {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Build {
     pub root: Option<String>,
+    /// Where the settings name it.
+    pub root_place: Range<usize>,
     pub aux_dir: Option<String>,
     pub pdf_dir: Option<String>,
     pub pdf_filename: Option<String>,
@@ -179,7 +181,10 @@ impl Config {
                     let build = &mut out.build;
                     for (key, value) in read.table(value) {
                         let place = match key.get_ref().as_ref() {
-                            "root" => &mut build.root,
+                            "root" => {
+                                build.root_place = value.span();
+                                &mut build.root
+                            }
                             "aux-dir" => &mut build.aux_dir,
                             "pdf-dir" => &mut build.pdf_dir,
                             "pdf-filename" => &mut build.pdf_filename,
@@ -461,24 +466,24 @@ impl Wrapper {
 }
 
 /// What `init` writes: every setting with its default.
-pub const EXAMPLE: &str = r#"# Settings of tex-ls. Everything here is optional and shows the default.
+pub const EXAMPLE: &str = r#"# Settings of tex-ls. Everything here is optional.
 
 # Folders and files that are not part of the project, as in .gitignore.
 # exclude = ["build/"]
 
-[format]
+[format]                   # These are the defaults.
 # line-width = 80          # Setting this fills paragraphs to the width.
 # indent-width = 2
 # item-indent = "hang"     # hang, indent, none
 # wrap = "preserve"        # preserve, reflow, stable, sentence, semantic
 # math-wrap = "auto"       # auto, preserve, single-line, break
 # line-ending = "auto"     # auto, lf, crlf, native
-# lang = "en"              # For the ends of sentences: en, de, fr, es, cs
+# lang = "en"              # For the ends of sentences: en, de, fr, es, cs (default: that of babel)
 
 [lint]
-# select = []              # Only these rules, also ones that are off.
-# extend-select = []       # These rules as well.
-# ignore = []              # Rules that do not run.
+# select = ["undefined-ref"]             # Only these rules, instead of the usual ones.
+# extend-select = ["unreferenced-label"] # These rules as well.
+# ignore = ["straight-quotes"]           # Rules that do not run.
 
 [build]
 # root = "main.tex"

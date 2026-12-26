@@ -116,7 +116,7 @@ fn text_is_wrapped_in_the_way_that_was_asked_for() {
         "[format]\nwrap = \"sentence\"\n[format.no-break-abbreviations]\ndefault = [\"Abk.\"]\n",
         "Read Abk. Two is one.\nEnd\n",
     );
-    // `\\citep` belongs to the sentence before it, and `\\cite` to where it is.
+    // `\citep` belongs to the sentence before it, and `\cite` to where it is.
     becomes(
         "One.\n\\citep{a} Two. \\cite{b} three.\n\\cite{c} four.\n",
         &mode("sentence"),
@@ -181,4 +181,54 @@ fn entries_have_one_field_in_each_line() {
     let once = edited("/p/a.bib", text, "", &Part::All).unwrap();
     assert_eq!(once, wanted);
     assert_eq!(edited("/p/a.bib", &once, "", &Part::All).unwrap(), wanted);
+}
+
+#[test]
+fn a_length_behind_a_row_belongs_to_its_end() {
+    becomes(
+        "\\begin{tabular}{ll}\na & b \\\\[2pt] ccc&d\\\\*[1em]\n[e]&f\n\\end{tabular}\n",
+        "",
+        "\\begin{tabular}{ll}\n  a   & b \\\\[2pt]\n  ccc & d \\\\*[1em]\n  [e] & f\n\\end{tabular}\n",
+    );
+    becomes("Street\\\\[1ex] City \\\\ [a]\n", "", "Street\\\\[1ex]\nCity \\\\\n[a]\n");
+    // Every row has its line if one has.
+    becomes(
+        "\\[ f=\\begin{cases}1&x>0\\\\\n-1&x<0\\end{cases}\\]\n",
+        "",
+        "\\[\n  f=\\begin{cases}\n    1  &x>0 \\\\\n    -1 &x<0\\end{cases}\\]\n",
+    );
+}
+
+#[test]
+fn lists_within_a_line_stay_there() {
+    let text = "{\\begin{itemize}\\item a \\item b \\end{itemize}}\n";
+    becomes(text, "", text);
+    let table = format!("\\begin{{tabular}}{{l}}\n  {}\\end{{tabular}}\n", text.replace('\n', " \\\\\n"));
+    becomes(&table, "", &table);
+}
+
+#[test]
+fn sentences_end_where_the_language_ends_them() {
+    let one = |config: &str, text: &str, wanted: &str| {
+        becomes(text, &format!("[format]\nwrap = \"sentence\"\n{config}"), wanted);
+    };
+    one("", "One. \\\\ Two, e. g. three. Four\n", "One. \\\\\nTwo, e. g. three.\nFour\n");
+    let text = "Am 3. Oktober ist z. B. etwas. Und i. d. R. nicht. Ende u. U. hier\n";
+    one("lang = \"de\"", text, "Am 3. Oktober ist z. B. etwas.\nUnd i. d. R. nicht.\nEnde u. U. hier\n");
+    let german = "\\documentclass{article}\n\\usepackage[english, ngerman]{babel}\n\\begin{document}\n";
+    one(
+        "",
+        &format!("{german}Am 3. Oktober usw. Hier\n\\end{{document}}\n"),
+        &format!("{german}Am 3. Oktober usw. Hier\n\\end{{document}}\n"),
+    );
+    let other = german.replace("english, ngerman", "main=english, ngerman");
+    one("", &format!("{other}At 3. Then\n\\end{{document}}\n"), &format!("{other}At 3.\nThen\n\\end{{document}}\n"));
+}
+
+#[test]
+fn a_title_and_an_author_have_their_own_lines() {
+    let text = "\\title{One}\n\\author{Two}\n\\frametitle{Three}\n\\framesubtitle{Four}\ntext\n";
+    for wrap in ["reflow", "sentence", "semantic", "stable"] {
+        becomes(text, &format!("[format]\nwrap = \"{wrap}\"\n"), text);
+    }
 }

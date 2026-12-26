@@ -20,6 +20,7 @@ applies the others as well.
 | [`undefined-citation`](#undefined-citation) | warning | on |  |
 | [`undefined-term`](#undefined-term) | warning | on |  |
 | [`unknown-command`](#unknown-command) | warning | on | unsafe |
+| [`unknown-environment`](#unknown-environment) | warning | on | unsafe |
 | [`duplicate-package`](#duplicate-package) | warning | on |  |
 | [`unknown-option`](#unknown-option) | warning | on |  |
 | [`sectioning-level-jump`](#sectioning-level-jump) | information | on |  |
@@ -34,6 +35,8 @@ applies the others as well.
 | [`label-before-caption`](#label-before-caption) | warning | on | unsafe |
 | [`verbatim-trailing-text`](#verbatim-trailing-text) | warning | on |  |
 | [`blank-line-in-keyval`](#blank-line-in-keyval) | error | on | safe |
+| [`blank-line-in-formula`](#blank-line-in-formula) | error | on | safe |
+| [`blank-line-in-argument`](#blank-line-in-argument) | error | on |  |
 | [`deprecated-command`](#deprecated-command) | information | on | unsafe |
 | [`makeat-macro`](#makeat-macro) | warning | on |  |
 | [`indented-docstrip-guard`](#indented-docstrip-guard) | warning | on |  |
@@ -68,7 +71,7 @@ The fix, which is not safe, makes this of it:
 
 ## `missing-file`
 
-A file that is loaded and does not exist.
+A file, such as a chapter or a picture, that does not exist or that is not where TeX looks for it.
 
 ```tex
 \input{gone}
@@ -230,6 +233,34 @@ Nothing is reported for:
 \usepackage{gone}\whatever
 ```
 
+## `unknown-environment`
+
+An environment that neither the project, LaTeX nor a loaded package has. Silent if one of the packages cannot be read.
+
+```tex
+\begin{itemze}\item a\end{itemze}
+```
+
+> warning: the environment `itemze` is not defined; did you mean `itemize`?
+
+The fix, which is not safe, makes this of it:
+
+```tex
+\begin{itemize}\item a\end{itemize}
+```
+
+Nothing is reported for:
+
+```tex
+\newtheorem{thm}{T}\begin{thm}\end{thm}
+
+\strangetheorem{thm}\begin{thm}\end{thm}
+
+\newcommand{\small}{}\begin{small}\end{small}
+
+\usepackage{amsmath}\begin{align*}a\end{align*}
+```
+
 ## `duplicate-package`
 
 A package that one file loads twice.
@@ -325,7 +356,7 @@ $a$$b$
 `eqnarray` instead of `align`: its spacing is wrong.
 
 ```tex
-\begin{eqnarray*}a\end{eqnarray*}
+\usepackage{amsmath}\begin{eqnarray*}a&=&b\\&&c\end{eqnarray*}
 ```
 
 > information: `eqnarray*` has wrong spacing; use `align*` of `amsmath`
@@ -333,7 +364,7 @@ $a$$b$
 The fix, which is not safe, makes this of it:
 
 ```tex
-\begin{align*}a\end{align*}
+\usepackage{amsmath}\begin{align*}a&=b\\&c\end{align*}
 ```
 
 Nothing is reported for:
@@ -434,6 +465,8 @@ Nothing is reported for:
 \let\a\textbf
 
 \newcommand{\a}{\textbf}
+
+\usepackage[font={\textbf}]{own}
 ```
 
 ## `extra-alignment-tab`
@@ -441,7 +474,7 @@ Nothing is reported for:
 A table row with more cells than the table has columns.
 
 ```tex
-\begin{tabular}{lp{1cm}}a&b&c\end{tabular}
+\begin{tabular}{ll}a&\multicolumn{2}{c}{b}\end{tabular}
 ```
 
 > error: this row has more than 2 cells
@@ -449,9 +482,7 @@ A table row with more cells than the table has columns.
 Nothing is reported for:
 
 ```tex
-\begin{tabular}{*{3}{c}}a&b&c\end{tabular}
-
-\begin{tabular}{ll}a&\begin{tabular}{l}b\end{tabular}\\a&b\end{tabular}
+\begin{tabular}{ll}\multicolumn{2}{c}{b}\\a&b\end{tabular}
 ```
 
 ## `label-before-caption`
@@ -516,6 +547,67 @@ Nothing is reported for:
 \footnote{a
 
 b}
+```
+
+## `blank-line-in-formula`
+
+An empty line in a formula, which stops TeX.
+
+```tex
+\begin{equation}
+a
+
+\end{equation}
+```
+
+> error: TeX stops at an empty line in `equation`
+
+The fix makes this of it:
+
+```tex
+\begin{equation}
+a
+\end{equation}
+```
+
+Nothing is reported for:
+
+```tex
+\begin{equation}
+a
+%
+\end{equation}
+
+\begin{equation}\mbox{a
+
+b}\end{equation}
+```
+
+## `blank-line-in-argument`
+
+An empty line in the argument of `\textbf` and its relatives, which stops TeX.
+
+```tex
+\textbf{a
+
+b}
+```
+
+> error: TeX stops at an empty line in the argument of `\textbf`
+
+Nothing is reported for:
+
+```tex
+\textbf{a
+b}
+
+\mbox{a
+
+b}
+
+\textbf{\parbox{1cm}{a
+
+b}}
 ```
 
 ## `deprecated-command`
@@ -642,6 +734,12 @@ Nothing is reported for:
 
 ```tex
 \verb|...|
+
+\foreach \x in {1,...,5} {\x}
+
+\strange 1,...,5
+
+Name: .....
 ```
 
 ## `straight-quotes`
@@ -668,6 +766,10 @@ Nothing is reported for:
 \usepackage[german]{babel}"a"
 
 \url{"a"}
+
+\texttt{"a"}
+
+{\ttfamily "a"}
 ```
 
 ## `swallowed-space`
@@ -732,6 +834,8 @@ Nothing is reported for:
 
 ```tex
 $a$ \ref{a}\label{a}
+
+in \cref{a}\label{a}
 ```
 
 ## `space-before-command`
@@ -826,7 +930,7 @@ A `% tex-ls` comment without an effect.
 a % tex-ls skip nothing
 ```
 
-> warning: there is no rule `nothing`
+> warning: there is no rule `nothing`; a reason goes behind a colon
 
 Nothing is reported for:
 

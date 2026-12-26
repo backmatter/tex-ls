@@ -1,7 +1,8 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use texls::config::Wrap;
 use texls::format::Part;
+use texls::library::{KERNEL, PROGRAMMING, Summary};
 use texls::project::{FileKind, Project, scan_file};
 use texls::scan::{Fault, Kind, Wrappers, scan};
 use texls::text::{Encoding, line_starts, offset, position};
@@ -525,22 +526,17 @@ fn arbitrary_input_is_safe() {
         }
         formats_well(&format!("% {}\n", text.replace('\n', "\n% ")), "/p/a.dtx");
     };
-    // More of them with `ROUNDS=100000`, or others with `ROUNDS=5000..9000`.
-    let rounds = std::env::var("ROUNDS").unwrap_or_else(|_| "4000".to_owned());
-    let (from, to) = rounds.split_once("..").unwrap_or(("0", &rounds));
-    let (from, to): (usize, usize) = (from.parse().unwrap(), to.parse().unwrap());
-    std::thread::scope(|scope| {
-        for part in 0..4 {
-            let check = &check;
-            scope.spawn(move || (from + part..to).step_by(4).for_each(check));
-        }
-    });
+    each_round("4000", check);
 }
 
 /// Formatting changes nothing but blanks, and nothing the second time.
 fn formats_well(text: &str, path: &str) {
-    let once = |text: &str, wrap: Wrap| {
-        let mut made = project(&[(path, text)]);
+    // Reading what LaTeX defines takes longer than formatting a short text, so
+    // all of them are edits of one project.
+    let mut made = project(&[(path, text)]);
+    let mut once = |text: &str, wrap: Wrap| {
+        put(&mut made, path, text);
+        made.join();
         made.defaults.wrap = Some(wrap);
         made.defaults.line_width = Some(30);
         let edits = made.format(0, None, &Part::All).ok()?;
@@ -795,4 +791,327 @@ fn folders_of_a_window_do_not_see_the_trees_of_each_other() {
     assert_eq!(paths("first.sty"), [Some(one.join("first.sty")), None, None]);
     assert!(paths("common.sty").iter().all(|path| *path == Some(all.join("common.sty"))));
     std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn code_stays_code_however_it_is_made() {
+    let same = [
+        "\\newminted{python}{}\\begin{pythoncode}\n  a:\n    b  = $\n\\end{pythoncode}\n",
+        "\\DefineVerbatimEnvironment{out}{Verbatim}{}\\begin{out}\n  a $ {\n\\end{out}\n",
+        "\\newenvironment{raw}{\\VerbatimEnvironment\\begin{Verbatim}}{\\end{Verbatim}}\\begin{raw}\n  a $ {\n\\end{raw}\n",
+        "\\newtcblisting{box}{}\\begin{box}\n  a $ {\n\\end{box}\n",
+        "\\newenvironment{lines}{\\obeylines}{}\\begin{lines}\na\n  b\n\\end{lines}\n",
+        "\\NewDocumentCommand{\\code}{v}{\\texttt{#1}}\\code{50 % of  $ \\x}\\code|{|\n",
+        "\\newmintinline{c}{}\\cinline|a  { $|\n",
+    ];
+    for text in same {
+        let made = project(&[("/p/a.tex", text)]);
+        assert_eq!(messages(&made), [""; 0], "{text}");
+        let edits = made.format(0, None, &Part::All).unwrap();
+        let new = texls::text::apply(text, &edits);
+        let body = |text: &str| {
+            text[text.find("\\begin{").or(text.find("\\code{")).or(text.find("\\cinline")).unwrap()..].to_owned()
+        };
+        let inner = text.find("\n").unwrap();
+        assert!(new.ends_with(&text[inner..]) || body(&new) == body(text), "{new}");
+    }
+    let fine = [
+        "\\foreach \\x in {1,...,5} {\\x}\n",
+        "\\begin{grammar}\n<a> ::= `{' <b> \\alt \"$\" | `\\'' `x\n\\end{grammar}\n",
+    ];
+    for text in fine {
+        assert_eq!(messages(&project(&[("/p/a.tex", text)])), [""; 0], "{text}");
+    }
+}
+
+#[test]
+fn files_are_looked_for_where_tex_looks() {
+    let head = "\\documentclass{article}\\usepackage{graphicx}\\graphicspath{{img/}}\\begin{document}";
+    let main = format!("{head}\\input{{ch/a}}\\includegraphics{{plot}}\\includegraphics{{gone}}\\end{{document}}");
+    let mut made = project(&[
+        ("/p/main.tex", &main),
+        ("/p/ch/a.tex", "\\input{b}\\input{ch/b}\\includegraphics{near}\\includegraphics<1->[a]{example-image}"),
+        ("/p/ch/b.tex", "b"),
+    ]);
+    assert_eq!(messages(&made).len(), 0, "nobody knows which files there are");
+    made.exists = Some(|path| ["/p/img/plot.pdf", "/p/ch/near.png"].iter().any(|there| path == Path::new(there)));
+    let found = messages(&made);
+    assert_eq!(found.len(), 3, "{found:?}");
+    assert!(found.iter().any(|text| text.contains("file `gone` was not found")), "{found:?}");
+    for name in ["b", "near"] {
+        assert!(
+            found.iter().any(|text| text.contains(&format!("TeX looks for `{name}` in the folder of"))),
+            "{found:?}"
+        );
+    }
+}
+
+#[test]
+fn a_definition_is_the_one_people_mean() {
+    let mut made = project(&[("/p/a.tex", "\\documentclass{article}\\usepackage{links}\n")]);
+    made.install(None);
+    let read = |name: &str, text: &str| (name.to_owned(), Some(Summary::of(Path::new(&format!("/tex/{name}")), text)));
+    made.learn(vec![
+        read(KERNEL, "\\def\\ref{}\n\\def\\itemize{}\n"),
+        read("article.cls", "\n\\newcommand\\newblock{\\hskip 1em}\n"),
+        read("links.sty", "\\let\\ref\\relax\n"),
+    ]);
+    made.join();
+    let site = |word: &str, environment: bool| {
+        let (path, line) = made.installed_site(0, word, environment)?;
+        Some((path.file_name()?.to_str()?.to_owned(), line))
+    };
+    assert_eq!(site("ref", false), Some((KERNEL.to_owned(), 0)));
+    assert_eq!(site("itemize", true), Some((KERNEL.to_owned(), 1)));
+    assert_eq!(site("newblock", false), Some(("article.cls".to_owned(), 1)));
+    assert_eq!(site("hskip", false), None);
+}
+
+/// A package may name a command of another one without having it.
+#[test]
+fn a_name_in_a_package_is_not_always_a_definition() {
+    let uses =
+        "\\begin{align}\\end{align}\\begin{landscape}\\end{landscape}\\toggletrue{a}\\titleformat{a}{b}{c}{d}{e}";
+    let said = |package: &str| {
+        let text =
+            format!("\\documentclass{{article}}\\usepackage{{tensor}}\\begin{{document}}{uses}\\end{{document}}\n");
+        let mut made = project(&[("/p/a.tex", &text)]);
+        made.install(None);
+        let read =
+            |name: &str, text: &str| (name.to_owned(), Some(Summary::of(Path::new(&format!("/tex/{name}")), text)));
+        made.learn(vec![
+            read(KERNEL, "\\def\\ref{}\\def\\title{}\\newenvironment{document}{}{}\n"),
+            read("article.cls", "\\DeclareOption{landscape}{}\n"),
+            read("tensor.sty", package),
+            read("etoolbox.sty", "\\newrobustcmd*{\\toggletrue}[1]{}\n"),
+            read(PROGRAMMING, ""),
+        ]);
+        made.join();
+        let found = messages(&made);
+        ["align", "landscape", "toggletrue", "titleformat"].map(|name| found.iter().any(|text| text.contains(name)))
+    };
+    assert_eq!(said(""), [true; 4]);
+    let mentions = "\\define@key{Field}{align}{}\\@ifpackageloaded{landscape}{}\n% \\toggletrue\n\\PackageInfo{a}{we align text}\n";
+    assert_eq!(said(mentions), [true; 4]);
+    assert_eq!(
+        said("\\DeclareOption{align}{}\n\\@for\\x:=gather, align\\do{\\@namedef{landscape}{}}\n"),
+        [false, false, true, true]
+    );
+    let early = "\\ifx\\a\\b\n\\endinput\\fi\n\\RequirePackage{etoolbox}\n\\let\\titleformat\\relax\n";
+    assert_eq!(said(early), [true, true, false, false]);
+}
+
+#[test]
+fn what_goes_on_to_the_end_is_the_only_mistake() {
+    let faults = |text: &str| faults(text).into_iter().map(|(fault, _)| fault).collect::<Vec<_>>();
+    let document =
+        |inner: &str| format!("\\begin{{document}}{{\\begin{{center}}\n{inner}\n\\end{{center}}}}\\end{{document}}\n");
+    assert_eq!(faults(&document("")), []);
+    assert_eq!(faults(&document("\\iffalse")), [Fault::OpenFalse]);
+    assert_eq!(faults(&document("\\iffalse \\iftoggle{x}{a}{b} \\fi")), []);
+    assert_eq!(faults(&document("\\begin{verbatim}")), [Fault::OpenVerbatim]);
+    assert_eq!(faults(&document("\\begin{document}")), [Fault::Again]);
+    assert_eq!(faults(&format!("{}\\iffalse", document(""))), []);
+}
+
+#[test]
+fn a_missing_end_goes_where_the_environment_has_to_end() {
+    let fixed = |text: &str| {
+        let made = project(&[("/p/a.tex", text)]);
+        texls::text::apply(text, &made.fixes(0, true, &mut HashSet::new()).0)
+    };
+    assert_eq!(fixed("\\emph{\\begin{center} a} b\n"), "\\emph{\\begin{center} a\\end{center}} b\n");
+    assert_eq!(
+        fixed("\\emph{\n  \\begin{center}\n  a\n} b\n"),
+        "\\emph{\n  \\begin{center}\n  a\n  \\end{center}\n} b\n"
+    );
+    let before = "\\begin{document}\n\\begin{center}\na\n\\end{document}\nnot read\n";
+    assert_eq!(fixed(before), before.replace("a\n", "a\n\\end{center}\n"));
+    assert_eq!(
+        fixed("\\begin{center}\n\\begin{document}\n\\end{document}\n"),
+        "\\begin{center}\n\\begin{document}\n\\end{document}\n"
+    );
+}
+
+/// Documents of all commands that tex-ls knows, in any order and with mistakes.
+/// Whatever is asked, the answer has to fit the text, and all fixes together
+/// have to come to an end.
+#[test]
+fn answers_fit_any_document() {
+    let items = &texls::known::known().items;
+    let snippets = [
+        "text",
+        "a_1",
+        "50\\%",
+        "é",
+        "\n",
+        "\n\n",
+        " ",
+        "{",
+        "}",
+        "$",
+        "\\[",
+        "\\]",
+        "&",
+        "\\\\",
+        "\\\\[2pt]",
+        "% note\n",
+        "one",
+        "ch/b",
+        "a.png",
+        "2cm",
+        "red!50",
+        "key = {value}",
+        "#1",
+        "\\label{one}",
+        "\\ref{one}",
+        "\\ref{two}",
+        "\\cite{knuth, lost}",
+        "\\newcommand{\\mine}[1]{x #1}",
+        "\\mine{one}",
+        "\\input{ch/b}",
+        "\\graphicspath{{ch/}}",
+        "\\iffalse",
+        "\\fi",
+        "\\verb|{|",
+        "% tex-ls: ignore undefined-ref",
+        "...",
+        "\"a\"",
+        "e.g. ",
+        "\\newtheorem{claim}{Claim}",
+        "\\newglossaryentry{t}{name={T}, description={d}}",
+        "\\DeclareMathOperator{\\tr}{tr}",
+        "\\makeatletter",
+        "\\begin{grammar}<a> ::= `$' \\end{grammar}",
+        "\\newminted{c}{}",
+        "\\begin{ccode}",
+        "\\end{ccode}",
+    ];
+    let check = |round: usize| {
+        let mut seed = 7 + round as u64 * 0x9E37_79B9;
+        let mut pick = |below: usize| {
+            seed = seed.wrapping_mul(0x5851_F42D_4C95_7F2D).wrapping_add(0x1405_7B7E_F767_814F);
+            (seed >> 33) as usize % below
+        };
+        let mut body = |out: &mut String| {
+            for _ in 0..pick(25) {
+                if pick(3) == 0 {
+                    out.push_str(snippets[pick(snippets.len())]);
+                    continue;
+                }
+                let item = &items[pick(items.len())];
+                match item.nature {
+                    Some(_) => out.push_str(&format!("\\begin{{{}}}", item.name)),
+                    None => out.push_str(&format!("\\{}", item.name)),
+                }
+                for argument in item.arguments.iter().filter(|argument| argument.name != "*") {
+                    let (open, close) = if argument.optional { ('[', ']') } else { ('{', '}') };
+                    let inner = snippets[pick(snippets.len())];
+                    match pick(8) {
+                        0 => {}
+                        1 => out.push_str(&format!("{open}{inner}")),
+                        _ => out.push_str(&format!("{open}{inner}{close}")),
+                    }
+                }
+                if item.nature.is_some() {
+                    out.push_str(snippets[pick(snippets.len())]);
+                    if pick(8) > 0 {
+                        out.push_str(&format!("\\end{{{}}}", item.name));
+                    }
+                }
+            }
+        };
+        let mut main = "\\documentclass{article}\n\\usepackage{amsmath}\n\\begin{document}\n".to_owned();
+        body(&mut main);
+        main.push_str("\n\\bibliography{r}\n\\end{document}\n");
+        let mut chapter = String::new();
+        body(&mut chapter);
+        let bib = "@article{knuth,\n  title = {A {TeX} book}\n  year = 1984,,\n  journal = jan # \"x\"\n}\n@bok{two, title = 1}\n";
+        let paths = ["/p/a.tex", "/p/ch/b.tex", "/p/r.bib"];
+        let mut made = project(&[(paths[0], &main), (paths[1], &chapter), (paths[2], bib)]);
+        let story = format!("round {round}: {main:?} {chapter:?}");
+        let fits = |made: &Project, id: u32, start: u32, end: u32, what: &str| {
+            let text = &made.file(id).unwrap().text;
+            let inside = start <= end && text.get(start as usize..end as usize).is_some();
+            assert!(inside, "{what} {start}..{end} of file {id}, {story}");
+        };
+        for id in 0..3u32 {
+            for found in made.diagnostics(id) {
+                fits(&made, id, found.start, found.end, found.code);
+                if let Some((file, start, end, _)) = found.related {
+                    fits(&made, file, start, end, "related");
+                }
+                for (file, start, end, _) in found.fix.iter().flat_map(|fix| made.edits(id, fix)) {
+                    fits(&made, file, start, end, "fix");
+                }
+            }
+            made.outline(id).iter().for_each(|symbol| fits(&made, id, symbol.start, symbol.end, "outline"));
+            let lines = made.file(id).unwrap().text.split('\n').count() as u32;
+            assert!(made.folds(id).iter().all(|fold| fold.0 < fold.1 && fold.1 < lines), "folds of {id}, {story}");
+            let facts = made.file(id).unwrap().scan.facts.len();
+            (0..facts).for_each(|index| drop(made.load(id, index)));
+            let length = made.file(id).unwrap().text.len();
+            let text = made.file(id).unwrap().text.clone();
+            for at in (round % 7..=length).step_by(7).filter(|&at| text.is_char_boundary(at)) {
+                let answer = made.complete(id, at, 5);
+                fits(&made, id, answer.start as u32, answer.end as u32, "completion");
+                if let Some((_, start, end)) = made.hover(id, at) {
+                    fits(&made, id, start, end, "hover");
+                }
+                if let Some((start, end, _)) = made.targets(id, at) {
+                    fits(&made, id, start, end, "target");
+                }
+                made.load_at(id, at);
+                made.signature(id, at);
+                let Some(name) = made.name_at(id, at) else { continue };
+                made.references(&name).iter().for_each(|site| fits(&made, site.file, site.start, site.end, "use"));
+                let edits = made.rename(&name, "renamed").unwrap_or_default();
+                edits.iter().for_each(|(site, _)| fits(&made, site.file, site.start, site.end, "rename"));
+                for pair in edits.windows(2) {
+                    let (first, next) = (&pair[0].0, &pair[1].0);
+                    assert!((first.file, first.end) <= (next.file, next.start), "rename of {name:?} {story}");
+                }
+            }
+        }
+        made.symbols("a", 50);
+        formats_well(&main, "/p/a.tex");
+        formats_well(&chapter, "/p/a.tex");
+        let moves = [(PathBuf::from("/p/ch"), PathBuf::from("/p/parts/one"))];
+        for (id, start, end, _) in made.move_files(&moves, |_| true) {
+            fits(&made, id, start, end, "move");
+        }
+        for (id, path) in paths.iter().enumerate() {
+            let (mut texts, mut tried) = (Vec::new(), HashSet::new());
+            loop {
+                let (edits, _) = made.fixes(id as u32, true, &mut tried);
+                if edits.is_empty() {
+                    break;
+                }
+                for pair in edits.windows(2) {
+                    assert!(pair[0].1 <= pair[1].0, "{pair:?} {story}");
+                }
+                let text = made.file(id as u32).unwrap().text.clone();
+                let new = texls::text::apply(&text, &edits);
+                assert!(new != text && !texts.contains(&new) && texts.len() < 30, "{edits:?} go in circles, {story}");
+                texts.push(text);
+                put(&mut made, path, &new);
+                made.join();
+            }
+        }
+    };
+    each_round("1500", check);
+}
+
+/// More of them with `ROUNDS=100000`, or others with `ROUNDS=5000..9000`.
+fn each_round(usual: &str, check: impl Fn(usize) + Sync) {
+    let rounds = std::env::var("ROUNDS").unwrap_or_else(|_| usual.to_owned());
+    let (from, to) = rounds.split_once("..").unwrap_or(("0", &rounds));
+    let (from, to): (usize, usize) = (from.parse().unwrap(), to.parse().unwrap());
+    std::thread::scope(|scope| {
+        let threads = std::thread::available_parallelism().map_or(4, usize::from);
+        for part in 0..threads {
+            let check = &check;
+            scope.spawn(move || (from + part..to).step_by(threads).for_each(check));
+        }
+    });
 }

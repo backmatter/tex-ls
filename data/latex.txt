@@ -5,6 +5,7 @@
 #   name[optional]{argument}  description
 #   @name{argument} type  description         an environment
 #   = name character name character           symbols
+#   [name] or [name.cls]                      a package, or a class
 #
 # The name of an argument says what is in it, see `Holds` in known.rs.
 
@@ -165,8 +166,8 @@ DeclareDocumentCommand{command}{arguments}{definition}  Defines a command, new o
 NewDocumentEnvironment{environment}{arguments}{begin}{end}  Defines an environment with an argument specification
 RenewDocumentEnvironment{environment}{arguments}{begin}{end}  Defines an environment again
 NewCommandCopy{command}{command}  Copies a command
-IfNoValueTF{argument}{definition}{definition}  Tests for a missing optional argument
-IfBooleanTF{argument}{definition}{definition}  Tests for a star
+IfNoValueTF{argument}{then}{else}  Tests for a missing optional argument
+IfBooleanTF{argument}{then}{else}  Tests for a star
 newtheorem*{environment}[counter]{title}[within]  Defines a theorem environment
 newcounter{counter}[within]  New counter
 setcounter{counter}{number}  Sets a counter
@@ -218,8 +219,8 @@ protect  Keeps a command from being expanded
 ensuremath{math}  Math mode, wherever it is used
 makeatletter  Makes @ a letter
 makeatother  Makes @ a sign again
-IfFileExists{file}{definition}{definition}  Tests whether a file exists
-InputIfFileExists{file}{definition}{definition}  Reads a file if it exists
+IfFileExists{file}{then}{else}  Tests whether a file exists
+InputIfFileExists{file}{then}{else}  Reads a file if it exists
 typeout{message}  Writes to the terminal
 message{message}  Writes to the terminal
 PackageError{package}{message}{help}  Reports an error of a package
@@ -1250,33 +1251,33 @@ KwOut{text}  Output of an algorithm
 KwTo  The word “to”
 KwRet{text}  The word “return”
 Return  The word “return”
-Begin{definition}  Block between “begin” and “end”
-If{text}{definition}  Condition
-uIf{text}{definition}  Condition without “end”, when another part follows
-lIf{text}{definition}  Condition in one line
-ElseIf{text}{definition}  Another condition
-uElseIf{text}{definition}  Another condition without “end”, when another part follows
-lElseIf{text}{definition}  Another condition in one line
-Else{definition}  Otherwise
-uElse{definition}  Otherwise, without “end”
-lElse{definition}  Otherwise, in one line
-eIf{text}{definition}{definition}  Condition with an alternative
-Switch{text}{definition}  Choice between cases
-Case{text}{definition}  One case of a choice
-uCase{text}{definition}  One case of a choice, without “end”
-lCase{text}{definition}  One case of a choice in one line
-Other{definition}  What happens in no case of a choice
-For{text}{definition}  Loop
-lFor{text}{definition}  Loop in one line
-ForEach{text}{definition}  Loop over a set
-lForEach{text}{definition}  Loop over a set in one line
-ForAll{text}{definition}  Loop over a set
-lForAll{text}{definition}  Loop over a set in one line
-ForPar{text}{definition}  Loop with parallel steps
-While{text}{definition}  Loop with a condition
-lWhile{text}{definition}  Loop with a condition in one line
-Repeat{text}{definition}  Loop with a condition at its end
-lRepeat{text}{definition}  Loop with a condition at its end in one line
+Begin{block}  Block between “begin” and “end”
+If{condition}{block}  Condition
+uIf{condition}{block}  Condition without “end”, when another part follows
+lIf{condition}{block}  Condition in one line
+ElseIf{condition}{block}  Another condition
+uElseIf{condition}{block}  Another condition without “end”, when another part follows
+lElseIf{condition}{block}  Another condition in one line
+Else{block}  Otherwise
+uElse{block}  Otherwise, without “end”
+lElse{block}  Otherwise, in one line
+eIf{condition}{then}{else}  Condition with an alternative
+Switch{condition}{block}  Choice between cases
+Case{condition}{block}  One case of a choice
+uCase{condition}{block}  One case of a choice, without “end”
+lCase{condition}{block}  One case of a choice in one line
+Other{block}  What happens in no case of a choice
+For{condition}{block}  Loop
+lFor{condition}{block}  Loop in one line
+ForEach{condition}{block}  Loop over a set
+lForEach{condition}{block}  Loop over a set in one line
+ForAll{condition}{block}  Loop over a set
+lForAll{condition}{block}  Loop over a set in one line
+ForPar{condition}{block}  Loop with parallel steps
+While{condition}{block}  Loop with a condition
+lWhile{condition}{block}  Loop with a condition in one line
+Repeat{condition}{block}  Loop with a condition at its end
+lRepeat{condition}{block}  Loop with a condition at its end in one line
 tcp*{text}  Comment in one line
 tcc*{text}  Comment of any length
 SetKw{name}{text}  Defines a keyword
@@ -1298,7 +1299,7 @@ SetAlgoNoLine  Shows no lines beside blocks
 SetAlgoNoEnd  Hides the end of blocks
 SetStartEndCondition{text}{text}{text}  What is around conditions
 
-[beamer]
+[beamer.cls]
 usetheme[options]{theme}  Theme of the slides
 usecolortheme[options]{colortheme}  Colors of the slides
 usefonttheme[options]{fonttheme}  Fonts of the slides
@@ -1437,3 +1438,12 @@ expval*{body}  Expectation value
 vb*{body}  Bold vector
 grad  Gradient
 curl  Curl
+
+[syntax]
+grammarindent  Length by which a rule of a grammar is indented
+grammarparsep  Length between the rules of a grammar
+synt{text}  Name of a rule of a grammar
+lit*{text}  Symbol of a grammar, as it is typed
+alt  Another choice in a rule of a grammar
+@grammar code  Rules of a grammar
+@syntdiag code  Syntax diagram

@@ -6,6 +6,7 @@ use crate::dtx::{self, Halves};
 use crate::hash::{HashedMap, hash};
 use crate::installed::Installed;
 use crate::library::{self, Depth, Library, Reach, Summary};
+use crate::moves::PICTURES;
 use crate::query::Outline;
 use crate::rules::Diagnostic;
 use crate::scan::{Fact, Kind, MADE, Scan, Wrapper, Wrappers};
@@ -16,7 +17,7 @@ use std::cmp::Ordering as Order;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 pub type FileId = u32;
 
@@ -49,12 +50,24 @@ pub enum Space {
     Macro,
     Environment,
     Term,
+    Counter,
+    /// `@string` in a bibliography. Small letters and capitals are the same, and
+    /// only [`crate::bib`] knows where they are.
+    String,
 }
 
 impl Space {
     pub fn key(self, name: u64) -> u64 {
-        name ^ [0, 0x517C_C1B7_2722_0A95, 0x2545_F491_4F6C_DD1D, 0x6C62_272E_07BB_0142, 0x3C6E_F372_FE94_F82B]
-            [self as usize]
+        const SIGNS: [u64; 7] = [
+            0,
+            0x517C_C1B7_2722_0A95,
+            0x2545_F491_4F6C_DD1D,
+            0x6C62_272E_07BB_0142,
+            0x3C6E_F372_FE94_F82B,
+            0x9216_D5D9_8979_FB1B,
+            0x452E_EC27_9C1D_8E3F,
+        ];
+        name ^ SIGNS[self as usize]
     }
 
     pub fn defined_by(kind: Kind) -> Option<Self> {
@@ -64,6 +77,7 @@ impl Space {
             Kind::Macro => Self::Macro,
             Kind::EnvDef => Self::Environment,
             Kind::Term => Self::Term,
+            Kind::Counter => Self::Counter,
             _ => return None,
         })
     }
@@ -74,6 +88,7 @@ impl Space {
             Kind::Cite => Self::Entry,
             Kind::Begin | Kind::End => Self::Environment,
             Kind::Gloss => Self::Term,
+            Kind::Count => Self::Counter,
             _ => return Self::defined_by(kind),
         })
     }
@@ -98,9 +113,11 @@ pub struct File {
     uses: Vec<u64>,
     /// Everything that can change how files join, reduced to one value.
     links: u64,
-    /// Has its own `\\begin{document}`, so it is a document even if another
+    /// Has its own `\begin{document}`, so it is a document even if another
     /// file loads it as well.
     own_document: bool,
+    /// The document that a comment such as `% !TeX root = ../main.tex` names.
+    root: Option<PathBuf>,
     habits: Habits,
     /// Names of installed files that this one can load.
     asks: Vec<String>,
@@ -112,7 +129,21 @@ pub struct File {
     pub(crate) described: Mutex<HashMap<u32, String>>,
     /// Whether a command may be defined here in an unusual way, by its hash.
     pub(crate) makes: Mutex<HashedMap<bool>>,
+    signs: OnceLock<Signs>,
 }
+
+/// What the whole text of a file says about the documents with it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Signs {
+    /// It changes where TeX looks for files, in a way that nobody can follow.
+    pub hides_places: bool,
+    /// It cites all that is in the bibliography.
+    pub cites_all: bool,
+}
+
+/// Commands that change where TeX looks for files.
+const HIDDEN_PLACES: &[&str] =
+    &["input@path", "Ginput@path", "inputpath", "DeclareGraphicsExtensions", "DeclareGraphicsRule"];
 
 impl File {
     /// The part that TeX sets as text, with blanks instead of the rest.
@@ -132,9 +163,9 @@ impl File {
         self.text.get(fact.start as usize..fact.end as usize).unwrap_or_default()
     }
 
-    /// The name of a command that TeX puts together, such as `\thex`.
+    /// The name of a definition that TeX puts together, such as `\thex`.
     fn made(&self, fact: &Fact) -> Option<&str> {
-        let is_made = fact.kind == Kind::Macro && fact.level == MADE;
+        let is_made = matches!(fact.kind, Kind::Macro | Kind::EnvDef) && fact.level == MADE;
         let found =
             is_made.then(|| self.scan.made.iter().find(|(at, key, _)| (*at, *key) == (fact.start, fact.hash)))?;
         found.map(|(.., name)| name.as_str())
@@ -181,6 +212,30 @@ impl File {
         matches!(space, Space::Macro | Space::Environment) || self.uses(key) || self.defines(key)
     }
 
+    pub(crate) fn signs(&self) -> Signs {
+        *self.signs.get_or_init(|| {
+            // Every edit asks for this, and the scan knows the commands.
+            let used = |name: &str| self.scan.uses.hash.contains(&(hash(name.as_bytes()) as u32));
+            let hidden = HIDDEN_PLACES.iter().map(|name| hash(name.as_bytes())).collect::<Vec<_>>();
+            let of_kind = |kinds: &[Kind]| self.scan.facts.iter().any(|fact| kinds.contains(&fact.kind));
+            let defined = |fact: &Fact| fact.kind == Kind::Macro && hidden.contains(&fact.hash);
+            let guessed = |(_, folder): (_, &str)| folder.contains(['\\', '#']);
+            let hides_places = self.kind != FileKind::Bib
+                && (of_kind(&[Kind::ImportDir])
+                    || HIDDEN_PLACES.iter().any(|name| used(name))
+                    || self.scan.facts.iter().any(defined)
+                    || (used("input") || used("Ginput")) && self.text.contains("input@path")
+                    || of_kind(&[Kind::Class, Kind::Package])
+                        && (self.text.contains("[demo]") || self.text.contains("TEXINPUTS"))
+                    || used("graphicspath") && crate::look::graphics_folders(&self.text).any(guessed));
+            Signs { hides_places, cites_all: used("nocite") && self.text.contains("\\nocite{*}") }
+        })
+    }
+
+    pub(crate) fn used(&self) -> &[u64] {
+        &self.uses
+    }
+
     pub(crate) fn uses(&self, key: u64) -> bool {
         self.uses.binary_search(&key).is_ok()
     }
@@ -223,72 +278,89 @@ pub(crate) struct Habits {
     pub quotes: bool,
     /// The space after a sentence is like any other.
     pub narrow: bool,
+    /// The code of the main language, if the document names one.
+    pub language: &'static str,
+}
+
+/// Languages of `babel` and `polyglossia`: code, whether `"` starts short forms
+/// such as `"=`, and names.
+const LANGUAGES: &[(&str, bool, &str)] = &[
+    ("en", false, "english american british usenglish ukenglish canadian australian newzealand"),
+    ("de", true, "german ngerman germanb austrian naustrian swissgerman nswissgerman"),
+    ("nl", true, "dutch"),
+    ("af", true, "afrikaans"),
+    ("fi", true, "finnish"),
+    ("sv", true, "swedish"),
+    ("nb", true, "norsk norwegian"),
+    ("nn", true, "nynorsk"),
+    ("da", true, "danish"),
+    ("pl", true, "polish"),
+    ("cs", true, "czech"),
+    ("sk", true, "slovak"),
+    ("ru", true, "russian"),
+    ("uk", true, "ukrainian"),
+    ("bg", true, "bulgarian"),
+    ("be", true, "belarusian"),
+    ("sl", true, "slovene slovenian"),
+    ("et", true, "estonian"),
+    ("gl", true, "galician"),
+    ("is", true, "icelandic"),
+    ("eu", true, "basque"),
+    ("ca", true, "catalan"),
+    ("hr", true, "croatian"),
+    ("sr", true, "serbian"),
+    ("hu", true, "hungarian magyar"),
+    ("fr", false, "french francais acadian canadien"),
+    ("it", false, "italian"),
+    ("es", false, "spanish"),
+    ("pt", false, "portuguese brazil brazilian portuges"),
+    ("el", false, "greek"),
+    ("tr", false, "turkish"),
+    ("ro", false, "romanian"),
+    ("la", false, "latin"),
+    ("vi", false, "vietnamese"),
+];
+
+fn language(name: &str) -> Option<&'static (&'static str, bool, &'static str)> {
+    LANGUAGES.iter().find(|(.., names)| names.split(' ').any(|known| known == name))
 }
 
 impl Habits {
+    fn join(&mut self, other: Self) {
+        self.quotes |= other.quotes;
+        self.narrow |= other.narrow;
+        if self.language.is_empty() {
+            self.language = other.language;
+        }
+    }
+
     fn of(text: &str, scan: &Scan) -> Self {
-        // Languages in which `"` is the start of short forms such as `"=`.
-        const QUOTES: &[&str] = &[
-            "german",
-            "ngerman",
-            "germanb",
-            "austrian",
-            "naustrian",
-            "swissgerman",
-            "nswissgerman",
-            "dutch",
-            "afrikaans",
-            "finnish",
-            "swedish",
-            "norsk",
-            "nynorsk",
-            "norwegian",
-            "danish",
-            "polish",
-            "czech",
-            "slovak",
-            "russian",
-            "ukrainian",
-            "bulgarian",
-            "belarusian",
-            "slovene",
-            "slovenian",
-            "estonian",
-            "galician",
-            "icelandic",
-            "basque",
-            "catalan",
-            "croatian",
-            "serbian",
-            "hungarian",
-            "magyar",
-        ];
-        const OTHERS: &[&str] = &[
-            "french",
-            "francais",
-            "acadian",
-            "canadien",
-            "italian",
-            "spanish",
-            "portuguese",
-            "brazil",
-            "brazilian",
-            "portuges",
-            "greek",
-            "turkish",
-            "romanian",
-            "latin",
-            "vietnamese",
-        ];
         let mut out = Self::default();
         for fact in &scan.facts {
             if !matches!(fact.kind, Kind::Package | Kind::Class) {
                 continue;
             }
             let load = &text[fact.from as usize..fact.end as usize];
-            for word in load.split(|letter: char| !letter.is_ascii_alphanumeric()) {
-                out.quotes |= QUOTES.contains(&word);
-                out.narrow |= QUOTES.contains(&word) || OTHERS.contains(&word);
+            let is_babel = fact.kind == Kind::Package && load.ends_with("babel");
+            let mut main = false;
+            for word in load.split(|letter: char| !(letter.is_ascii_alphanumeric() || letter == '=')) {
+                let known = language(word.strip_prefix("main=").unwrap_or(word));
+                let Some((code, quotes, _)) = known else { continue };
+                out.quotes |= quotes;
+                out.narrow |= *code != "en";
+                // The last one counts, unless another is called the main one.
+                if (is_babel || fact.kind == Kind::Class) && !main {
+                    out.language = code;
+                }
+                main |= word.starts_with("main=");
+            }
+        }
+        for command in ["\\setdefaultlanguage", "\\setmainlanguage"] {
+            let Some(at) = memchr::memmem::find(text.as_bytes(), command.as_bytes()) else { continue };
+            let rest = &text[at..];
+            let name = rest.find('{').and_then(|open| rest[open + 1..].split('}').next());
+            if let Some((code, ..)) = name.and_then(|name| language(name.trim())) {
+                out.language = code;
             }
         }
         for (words, flag) in [
@@ -329,6 +401,13 @@ pub struct Project {
     wanted: BTreeSet<PathBuf>,
     /// Files that are there and whose text nobody has given.
     present: BTreeSet<PathBuf>,
+    /// Files that `\import` loads, which look for others next to themselves.
+    imported: BTreeSet<FileId>,
+    /// Whether a file exists that is no part of the project, such as a picture.
+    /// `None` if nobody can tell, or if TeX looks in more places than that.
+    pub exists: Option<fn(&Path) -> bool>,
+    /// Files that `exists` has found, because every report asks for them.
+    there: Mutex<HashSet<PathBuf>>,
     /// `None` until the host has looked, `Some(None)` without TeX.
     pub(crate) installed: Option<Arc<Installed>>,
     /// The editor highlights the most common languages in listings itself.
@@ -465,7 +544,7 @@ impl Project {
             part |= fact.kind == Kind::Class && &text[fact.start as usize..fact.end as usize] == "subfiles";
             if let Some(space) = Space::defined_by(fact.kind) {
                 defs.push(space.key(fact.hash));
-            } else if matches!(fact.kind, Kind::Ref | Kind::Cite | Kind::Gloss) {
+            } else if matches!(fact.kind, Kind::Ref | Kind::Cite | Kind::Gloss | Kind::Count) {
                 uses.extend(Space::named_by(fact.kind).map(|space| space.key(fact.hash)));
             }
             if matches!(
@@ -488,10 +567,15 @@ impl Project {
             }
         }
         own_document &= !part;
+        let root = if own_document || kind != FileKind::Document { None } else { named_root(path, &text) };
+        if let Some(root) = &root {
+            links ^= hash(root.as_os_str().as_encoded_bytes());
+        }
         let habits = match kind {
             FileKind::Bib => Habits::default(),
             _ => Habits::of(&text, &scan),
         };
+        links ^= hash(habits.language.as_bytes());
         links =
             [own_document, habits.quotes, habits.narrow].iter().fold(links, |bits, &flag| bits << 1 | u64::from(flag));
         defs.sort_unstable();
@@ -536,12 +620,14 @@ impl Project {
             uses,
             links,
             own_document,
+            root,
             habits,
             asks,
             documents,
             externals,
             described: Mutex::default(),
             makes: Mutex::default(),
+            signs: OnceLock::new(),
         });
         Some(id)
     }
@@ -714,8 +800,7 @@ impl Project {
         let mut out = self.file(id).map_or(Habits::default(), |file| file.habits);
         for &document in self.documents(id) {
             let habits = self.documents[document as usize].habits;
-            out.quotes |= habits.quotes;
-            out.narrow |= habits.narrow;
+            out.join(habits);
         }
         out
     }
@@ -733,6 +818,7 @@ impl Project {
     pub fn install(&mut self, installed: Option<Installed>) {
         let installed = installed.map_or_else(|| Installed::catalog().clone(), Arc::new);
         self.library.check(|name| installed.path(name));
+        self.there.get_mut().unwrap_or_else(PoisonError::into_inner).clear();
         self.installed = Some(installed);
         self.stale = true;
     }
@@ -834,13 +920,13 @@ impl Project {
     /// Where a loaded name can be, most likely first.
     fn candidates(&self, file: &File, name: &str, kind: Kind, import: Option<(&str, bool)>) -> Vec<PathBuf> {
         let suffix = match kind {
-            Kind::Input | Kind::External => ".tex",
+            Kind::Input | Kind::External | Kind::Only => ".tex",
             Kind::Bib => ".bib",
             Kind::Package => ".sty",
             _ => ".cls",
         };
         let complete = Path::new(name).extension().is_some_and(|ext| {
-            matches!(kind, Kind::Input | Kind::External) && FileKind::of(Path::new(name)).is_some()
+            matches!(kind, Kind::Input | Kind::External | Kind::Only) && FileKind::of(Path::new(name)).is_some()
                 || ext == &suffix[1..]
         });
         let names = if complete { vec![name.to_owned()] } else { vec![format!("{name}{suffix}"), name.to_owned()] };
@@ -856,6 +942,77 @@ impl Project {
             }
         }
         bases.iter().flat_map(|base| names.iter().map(|name| normal(&base.join(name)))).collect()
+    }
+
+    /// The folders from which TeX looks for what a file names: those of the
+    /// main files. A chapter's own folder is not one of them, unless something
+    /// makes it so.
+    pub fn bases(&self, id: FileId) -> Vec<&Path> {
+        let Some(file) = self.file(id) else {
+            return Vec::new();
+        };
+        let own = file.scan.facts.iter().any(|fact| fact.kind == Kind::Class) || self.imported.contains(&id);
+        let mut out: Vec<&Path> = self.roots_of(id).chain(own.then_some(file.path.as_path())).collect();
+        if out.is_empty() {
+            out.push(&file.path);
+        }
+        out.iter_mut().for_each(|path| *path = path.parent().unwrap_or(path));
+        let mut seen = HashSet::new();
+        out.retain(|path| seen.insert(*path));
+        out
+    }
+
+    /// Whether a file exists that is no part of the project.
+    pub(crate) fn is_there(&self, path: &Path, exists: fn(&Path) -> bool) -> bool {
+        let known = || self.there.lock().unwrap_or_else(PoisonError::into_inner);
+        if known().contains(path) {
+            return true;
+        }
+        let found = exists(path);
+        if found {
+            known().insert(path.to_owned());
+        }
+        found
+    }
+
+    /// Asks again for all files that are no part of the project.
+    pub fn look_again(&mut self) {
+        self.there.get_mut().unwrap_or_else(PoisonError::into_inner).clear();
+        let prints = |fact: &Fact| matches!(fact.kind, Kind::Graphics | Kind::Listing);
+        let with: Vec<FileId> =
+            self.files().filter(|(_, file)| file.scan.facts.iter().any(prints)).map(|(id, _)| id).collect();
+        self.dirty.extend(with);
+    }
+
+    /// Where a file can be that TeX prints as it is, such as a picture.
+    pub fn paths<'a>(&'a self, id: FileId, name: &'a str, kind: Kind) -> impl Iterator<Item = PathBuf> + 'a {
+        self.paths_from(self.bases(id), id, name, kind)
+    }
+
+    pub(crate) fn paths_from<'a>(
+        &'a self,
+        bases: Vec<&'a Path>,
+        id: FileId,
+        name: &'a str,
+        kind: Kind,
+    ) -> impl Iterator<Item = PathBuf> + 'a {
+        let picture = kind == Kind::Graphics;
+        let endings: &[&str] = match kind {
+            Kind::Graphics => PICTURES,
+            Kind::Library => &PICTURES[..1],
+            Kind::Listing => &["", ".tex", ".pdf"],
+            _ => &["", ".tex"],
+        };
+        let mut folders = vec![""];
+        if picture {
+            folders.extend(self.graphics_folders(id).map(|(.., folder)| folder));
+        }
+        bases.into_iter().flat_map(move |base| {
+            let places: Vec<PathBuf> = folders.iter().map(|folder| base.join(folder)).collect();
+            places
+                .into_iter()
+                .flat_map(move |place| endings.iter().map(move |ending| normal(&place.join(format!("{name}{ending}")))))
+        })
     }
 
     /// The file a loading fact resolves to.
@@ -931,12 +1088,24 @@ impl Project {
                 written.insert(normal(&file.path.with_file_name(file.str(fact))));
             }
         }
+        let mut imported = BTreeSet::new();
         for (id, file) in self.files() {
+            match file.root.as_ref().map(|root| self.id(root).ok_or(root)) {
+                Some(Ok(root)) if root != id => {
+                    loads[root as usize].push(id);
+                    loaded[id as usize] = true;
+                }
+                Some(Err(root)) => drop(wanted.insert(root.clone())),
+                _ => {}
+            }
             for (index, fact) in file.scan.facts.iter().enumerate() {
                 if !matches!(fact.kind, Kind::Input | Kind::Bib | Kind::Package | Kind::Class | Kind::External) {
                     continue;
                 }
                 let target = self.target(file, index);
+                if fact.level == 2 {
+                    imported.extend(target.as_ref().ok());
+                }
                 if fact.kind == Kind::External {
                     let prefix =
                         if fact.level == 1 { file.str(&file.scan.facts[index - 1]).to_owned() } else { String::new() };
@@ -1005,8 +1174,7 @@ impl Project {
                     document.open_labels |= file.scan.open_labels;
                     document.open_cites |= file.scan.open_cites || foreign.contains(&id);
                     document.open_terms |= file.scan.open_terms;
-                    document.habits.quotes |= file.habits.quotes;
-                    document.habits.narrow |= file.habits.narrow;
+                    document.habits.join(file.habits);
                     document.incomplete |=
                         file.scan.open_inputs && file.kind == FileKind::Document || incomplete.contains(&id);
                     document.lacking |= lacking.contains(&id);
@@ -1030,6 +1198,7 @@ impl Project {
             }
         }
         self.missing = missing;
+        self.imported = imported;
         self.wanted = wanted;
         self.documents = documents;
         self.settle();
@@ -1118,6 +1287,18 @@ impl Project {
                 .map(move |fact| (id, fact))
         })
     }
+}
+
+/// The document in `% !TeX root = ../main.tex`, which has to be close to the
+/// start of a file.
+fn named_root(path: &Path, text: &str) -> Option<PathBuf> {
+    let name = text.lines().take(10).find_map(|line| {
+        let (key, value) = line.trim_start().strip_prefix('%')?.split_once('=')?;
+        key.trim().eq_ignore_ascii_case("!tex root").then(|| value.trim())
+    })?;
+    let root = normal(&path.with_file_name("").join(name));
+    let root = if root.extension().is_none() { root.with_extension("tex") } else { root };
+    (!name.is_empty() && root != path && FileKind::of(&root).is_some()).then_some(root)
 }
 
 /// Identifies a load within its file: the name, its kind and its directory.

@@ -1,26 +1,35 @@
 //! Comments that turn rules or the formatter off:
 //! `% tex-ls skip rule: reason`, `% tex-ls off rule` to `% tex-ls on rule`, and
-//! `% tex-ls skip-file rule`. Without a rule they are for everything. With
+//! `% tex-ls skip-file rule`. Without a rule they are for everything, and there
+//! can be several, with blanks or commas between them. With
 //! `tex-ls-lint` or `tex-ls-format` they are for one of the two. A bibliography
 //! has them in `@comment{..}`.
 use crate::bib;
-use crate::rules::{Diagnostic, find, report};
+use crate::rules::{Diagnostic, Rule, find, report};
 use crate::scan::{Kind, Scan};
 use memchr::memmem;
 
 pub struct Silence {
-    /// Range and rule. Without a rule it is for all of them.
-    lint: Vec<(u32, u32, Option<&'static str>)>,
+    lint: Vec<Hidden>,
     format: Vec<(u32, u32)>,
     /// Comments without an effect.
     pub inert: Vec<Diagnostic>,
+}
+
+struct Hidden {
+    start: u32,
+    end: u32,
+    /// Without a rule it is for all of them.
+    rule: Option<&'static Rule>,
+    /// The comment.
+    place: (u32, u32),
 }
 
 struct Order<'a> {
     start: u32,
     end: u32,
     what: &'a str,
-    rule: Option<&'a str>,
+    rules: Vec<&'a str>,
     lint: bool,
     format: bool,
 }
@@ -35,17 +44,18 @@ fn order(text: &str, start: usize, end: usize) -> Option<Order<'_>> {
         _ => return None,
     };
     let rest = rest.split(':').next().unwrap_or_default();
-    let mut words = rest.split_whitespace();
+    let mut words = rest.split([' ', '\t', ',']).filter(|word| !word.is_empty());
     let what = words.next().unwrap_or_default();
-    let rule = words.next();
+    let rules: Vec<&str> = words.collect();
+    let format = format && (rules.is_empty() || !lint);
     Some(Order {
         start: start as u32,
         end: end as u32,
         what,
-        rule,
+        rules,
         lint,
         // Naming a rule is only about that rule.
-        format: format && (rule.is_none() || !lint),
+        format,
     })
 }
 
@@ -87,16 +97,17 @@ impl Silence {
             let found = &orders[index];
             let place = (found.start, found.end);
             let mut wrong = |message: String| out.inert.push(report("inert-suppression", place, message));
-            let rule = match found.rule {
-                Some(name) if found.lint => match find(name) {
-                    Some(rule) => Some(rule.id),
-                    None => {
-                        wrong(format!("there is no rule `{name}`"));
-                        continue;
-                    }
-                },
-                _ => None,
-            };
+            let mut rules = Vec::new();
+            for name in found.rules.iter().filter(|_| found.lint) {
+                match find(name) {
+                    Some(rule) if rule.id == "parse" => wrong("`parse` is always shown".to_owned()),
+                    Some(rule) => rules.push(rule),
+                    None => wrong(format!("there is no rule `{name}`; a reason goes behind a colon")),
+                }
+            }
+            if found.lint && rules.is_empty() && !found.rules.is_empty() {
+                continue;
+            }
             if is_bib && found.format && !found.lint {
                 wrong("bibliographies have no format comments".to_owned());
                 continue;
@@ -113,7 +124,7 @@ impl Silence {
                 "off" => {
                     let same = |order: &Order| {
                         order.what == "on"
-                            && (order.lint, order.format, order.rule) == (found.lint, found.format, found.rule)
+                            && (order.lint, order.format, &order.rules) == (found.lint, found.format, &found.rules)
                     };
                     match (index + 1..orders.len()).find(|&later| same(&orders[later]) && !used[later]) {
                         Some(on) => {
@@ -136,9 +147,11 @@ impl Silence {
                     continue;
                 }
             };
-            if found.lint {
-                out.lint.push((range.0, range.1, rule));
+            let hidden = |rule| Hidden { start: range.0, end: range.1, rule, place };
+            if found.lint && rules.is_empty() {
+                out.lint.push(hidden(None));
             }
+            out.lint.extend(rules.into_iter().map(|rule| hidden(Some(rule))));
             if found.format {
                 out.format.push(range);
             }
@@ -147,15 +160,28 @@ impl Silence {
     }
 
     pub fn hides(&self, found: &Diagnostic) -> bool {
-        found.code != "parse"
-            && self.lint.iter().any(|&(start, end, rule)| {
-                start <= found.start && found.start < end.max(start + 1) && rule.is_none_or(|rule| rule == found.code)
-            })
+        found.code != "parse" && self.lint.iter().any(|hidden| hidden.has(found))
+    }
+
+    /// Comments for a rule that finds nothing there. `certain` says of which
+    /// rules that is known.
+    pub fn unused(&self, found: &[Diagnostic], certain: impl Fn(&Rule) -> bool) -> Vec<Diagnostic> {
+        let idle = self.lint.iter().filter(|hidden| !found.iter().any(|found| hidden.has(found)));
+        let idle = idle.filter_map(|hidden| Some((hidden.place, hidden.rule.filter(|rule| certain(rule))?.id)));
+        idle.map(|(place, rule)| report("inert-suppression", place, format!("`{rule}` finds nothing here"))).collect()
     }
 
     /// Whether the formatter leaves a range alone.
     pub fn keeps(&self, start: u32, end: u32) -> bool {
         self.format.iter().any(|&(from, to)| from < end && start < to)
+    }
+}
+
+impl Hidden {
+    fn has(&self, found: &Diagnostic) -> bool {
+        self.start <= found.start
+            && found.start < self.end.max(self.start + 1)
+            && self.rule.is_none_or(|rule| rule.id == found.code)
     }
 }
 

@@ -124,7 +124,8 @@ change all of them.
 
 The language of the text, such as `en`, `de` or `pt-BR`. It decides which
 abbreviations do not end a sentence. There are lists for English, German, French,
-Spanish and Czech. The default is English.
+Spanish and Czech. The default is the language that the document sets with `babel`
+or `polyglossia`, otherwise English.
 
 ### `no-break-abbreviations`
 

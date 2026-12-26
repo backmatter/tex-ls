@@ -56,7 +56,11 @@ fn is_entry(kind: &[u8]) -> bool {
 pub fn scan(text: &str) -> Scan {
     let bytes = text.as_bytes();
     let mut out = Scan { lines: line_starts(bytes), ..Scan::default() };
-    let ids = memmem::Finder::new(b"ids");
+    // Few files have such fields, and reading all of them takes time.
+    let special = LINKS.iter().chain(&["ids"]).any(|name| {
+        let capital = format!("{}{}", name[..1].to_ascii_uppercase(), &name[1..]);
+        [*name, &capital, &name.to_ascii_uppercase()].iter().any(|name| memmem::find(bytes, name.as_bytes()).is_some())
+    });
     for item in items(bytes) {
         if !is_entry(&bytes[item.kind.0..item.kind.1]) {
             continue;
@@ -72,8 +76,8 @@ pub fn scan(text: &str) -> Scan {
                 kind: Kind::Entry,
                 level: 0,
             });
-            if ids.find(&bytes[end..item.to]).is_some() {
-                aliases(bytes, &item, end, &mut out.facts);
+            if special {
+                linked(bytes, &item, end, &mut out.facts);
             }
         }
         if !item.closed {
@@ -88,9 +92,15 @@ pub fn scan(text: &str) -> Scan {
     out
 }
 
-fn aliases(bytes: &[u8], item: &Item, key_end: usize, out: &mut Vec<Fact>) {
+/// Fields that name other entries.
+pub const LINKS: [&str; 5] = ["crossref", "xref", "xdata", "related", "entryset"];
+
+/// Other keys of an entry, and those of entries that it names.
+fn linked(bytes: &[u8], item: &Item, key_end: usize, out: &mut Vec<Fact>) {
     pairs(&bytes[..item.to], key_end, |name, value| {
-        if !bytes[name.0..name.1].eq_ignore_ascii_case(b"ids") {
+        let name = &bytes[name.0..name.1];
+        let own = name.eq_ignore_ascii_case(b"ids");
+        if !own && !LINKS.iter().any(|link| name.eq_ignore_ascii_case(link.as_bytes())) {
             return true;
         }
         let plain = |byte: u8| !byte.is_ascii_whitespace() && !matches!(byte, b',' | b'{' | b'}' | b'"');
@@ -104,13 +114,13 @@ fn aliases(bytes: &[u8], item: &Item, key_end: usize, out: &mut Vec<Fact>) {
                     end: end as u32,
                     from: item.from as u32,
                     to: item.to as u32,
-                    kind: Kind::Entry,
-                    level: ALIAS,
+                    kind: if own { Kind::Entry } else { Kind::Cite },
+                    level: if own { ALIAS } else { 0 },
                 });
             }
             at = end + 1;
         }
-        false
+        true
     });
 }
 
@@ -158,7 +168,11 @@ const CLASS: [u8; 256] = {
         if byte.is_ascii_whitespace() {
             table[at] |= BLANK;
         }
-        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_') {
+        // What BibTeX accepts in a name, except for signs that nobody uses there.
+        if byte > b' '
+            && byte != 127
+            && !matches!(byte, b'"' | b'#' | b'%' | b'\'' | b'(' | b')' | b',' | b'=' | b'{' | b'}' | b'\\' | b'@')
+        {
             table[at] |= NAME;
         }
         if !matches!(byte, b'\\' | b'{' | b'}' | b'"' | b',') {
@@ -255,6 +269,8 @@ pub struct Entry {
     pub key: Range,
     /// Those of `@string` are its names.
     pub fields: Vec<Field>,
+    /// Where reading the fields stopped.
+    pub stop: usize,
     /// The closing brace.
     pub close: usize,
     pub to: usize,
@@ -286,12 +302,201 @@ pub fn entries(text: &str) -> Vec<Entry> {
             open: item.open,
             key: name,
             fields,
+            stop: end,
             close,
             to: item.to,
             complete: item.closed && end == close,
         }
     };
     items(bytes).map(read).collect()
+}
+
+/// Something that stops BibTeX.
+pub struct Mistake {
+    pub place: Range,
+    pub message: String,
+    /// An edit that is certainly meant: what it does, where, and the new text.
+    pub fix: Option<(&'static str, Range, &'static str)>,
+    /// Biber has no problem with it.
+    pub old: bool,
+}
+
+/// The length of the correct part of a value: strings, numbers and names with
+/// `#` between them.
+fn correct(value: &[u8]) -> usize {
+    let mut at = 0;
+    loop {
+        let start = at;
+        let mut depth = 0usize;
+        while let Some(&byte) = value.get(at) {
+            match byte {
+                b'\\' => at += 1,
+                b'{' => depth += 1,
+                b'}' => depth = depth.saturating_sub(1),
+                b'"' if depth == 0 && at > start => {
+                    at += 1;
+                    break;
+                }
+                _ => {}
+            }
+            at += 1;
+            if depth == 0 && value[start] != b'"' {
+                if value[start] != b'{' {
+                    at = run(value, at, |byte| !byte.is_ascii_whitespace() && !b"#{}\",".contains(&byte));
+                }
+                break;
+            }
+        }
+        let end = at.min(value.len());
+        at = run(value, end, |byte| byte.is_ascii_whitespace());
+        if value.get(at) != Some(&b'#') {
+            return end;
+        }
+        at = run(value, at + 1, |byte| byte.is_ascii_whitespace());
+        if at >= value.len() {
+            return value.len();
+        }
+    }
+}
+
+impl Field {
+    /// The part of the value that BibTeX can read.
+    pub fn correct(&self, text: &str) -> Range {
+        (self.value.0, self.value.0 + correct(&text.as_bytes()[self.value.0..self.value.1]))
+    }
+}
+
+pub fn mistakes(text: &str, entry: &Entry) -> Vec<Mistake> {
+    let bytes = text.as_bytes();
+    let mut out = Vec::new();
+    let mut add = |place: Range, message: String, fix, old| out.push(Mistake { place, message, fix, old });
+    let blank = |at: usize| run(bytes, at, |byte| byte.is_ascii_whitespace());
+    let name = |at: usize| (at, skip(bytes, at, NAME));
+    let named = |place: Range| text.get(place.0..place.1).unwrap_or_default();
+    let is_field = |place: Range| place.0 < place.1 && bytes.get(blank(place.1)) == Some(&b'=');
+    let comma = |at: usize| Some(("Add the comma", (at, at), ","));
+    if entry.key.0 == entry.key.1 && entry.fields.is_empty()
+        || text[entry.kind.0..entry.kind.1].eq_ignore_ascii_case("string")
+    {
+        return out;
+    }
+    let after = blank(entry.key.1);
+    match bytes.get(after) {
+        Some(b',') | None => {}
+        Some(_) if after >= entry.close => {}
+        Some(b'=') => {
+            add(entry.key, "this entry has no key".to_owned(), None, false);
+            return out;
+        }
+        Some(_) if is_field(name(after)) => {
+            add(
+                entry.key,
+                format!("a `,` is missing behind the key `{}`", named(entry.key)),
+                comma(entry.key.1),
+                false,
+            );
+        }
+        Some(_) => {
+            let end = run(bytes, after, |byte| !byte.is_ascii_whitespace() && !b",{}".contains(&byte));
+            add((entry.key.0, end.max(entry.key.1)), "a key has no blanks in it".to_owned(), None, false);
+            return out;
+        }
+    }
+    let mut before = entry.key.1;
+    for field in &entry.fields {
+        let between = &bytes[before..field.name.0];
+        if let Some(second) = between
+            .iter()
+            .rposition(|&byte| byte == b',')
+            .filter(|_| between.iter().filter(|&&byte| byte == b',').count() > 1)
+        {
+            let place = (before + second, before + second + 1);
+            add(place, "there is no field between these commas".to_owned(), Some(("Remove it", place, "")), false);
+        }
+        before = field.value.1;
+        let end = field.correct(text).1;
+        let next = blank(end);
+        if next >= field.value.1 {
+            continue;
+        }
+        match name(next) {
+            found if is_field(found) => {
+                add(found, format!("a `,` is missing before `{}`", named(found)), comma(end), false);
+            }
+            found => {
+                let place = (next, found.1.max(next + 1));
+                let message = format!("the value of `{}` has ended before this", named(field.name));
+                add(place, message, None, false);
+            }
+        }
+    }
+    if entry.stop < entry.close {
+        let found = name(entry.stop);
+        let mut place = (entry.stop, found.1.max(entry.stop + 1));
+        while !text.is_char_boundary(place.1) {
+            place.1 += 1;
+        }
+        match bytes[entry.stop] {
+            b'%' => {
+                let end = memchr(b'\n', &bytes[entry.stop..entry.close]).map_or(entry.close, |end| entry.stop + end);
+                let message = "BibTeX has no comments inside of an entry; leave out the `%` and put `_` before the name of a field to turn it off";
+                add((entry.stop, end), message.to_owned(), None, true);
+            }
+            _ if found.0 < found.1 => add(place, format!("a `=` is missing behind `{}`", named(found)), None, false),
+            _ => add(place, "a field such as `title = {..}` should start here".to_owned(), None, false),
+        }
+    }
+    out
+}
+
+/// The names of strings in a value such as `jan # "~1"`.
+pub fn names(value: &str) -> impl Iterator<Item = Range> {
+    let bytes = value.as_bytes();
+    let mut at = 0;
+    std::iter::from_fn(move || {
+        let (mut depth, mut quoted) = (0usize, false);
+        while at < bytes.len() {
+            match bytes[at] {
+                b'{' => depth += 1,
+                b'}' => depth = depth.saturating_sub(1),
+                b'"' if depth == 0 => quoted = !quoted,
+                byte if depth == 0 && !quoted && (byte.is_ascii_alphabetic()) => {
+                    let start = at;
+                    while at < bytes.len() && !bytes[at].is_ascii_whitespace() && !b"#,{}\"".contains(&bytes[at]) {
+                        at += 1;
+                    }
+                    return Some((start, at));
+                }
+                _ => {}
+            }
+            at += 1;
+        }
+        None
+    })
+}
+
+/// A place where a string of `@string` is defined or used.
+pub struct Mention {
+    pub start: usize,
+    pub end: usize,
+    /// What it stands for, where it is defined.
+    pub value: Option<Range>,
+}
+
+pub fn mentions(text: &str) -> Vec<Mention> {
+    let mut out = Vec::new();
+    for entry in entries(text) {
+        let defines = text[entry.kind.0..entry.kind.1].eq_ignore_ascii_case("string");
+        for field in &entry.fields {
+            if defines {
+                out.push(Mention { start: field.name.0, end: field.name.1, value: Some(field.value) });
+            }
+            let shift = field.value.0;
+            let used = names(&text[field.value.0..field.correct(text).1]);
+            out.extend(used.map(|(start, end)| Mention { start: shift + start, end: shift + end, value: None }));
+        }
+    }
+    out
 }
 
 /// Web addresses in the fields of entries, and where they are.

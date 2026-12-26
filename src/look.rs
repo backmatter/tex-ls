@@ -123,8 +123,11 @@ fn named(fact: &Fact) -> Option<(Paint, u8)> {
         Kind::EnvDef => (Paint::Type, DECLARATION),
         Kind::Begin | Kind::End => (Paint::Type, 0),
         Kind::Package | Kind::Class | Kind::Library => (Paint::Namespace, 0),
-        Kind::Input | Kind::Bib | Kind::Graphics | Kind::ImportDir | Kind::External | Kind::Written => (Paint::Path, 0),
-        Kind::Macro | Kind::Local | Kind::Section => return None,
+        Kind::Input | Kind::Only | Kind::Bib | Kind::Graphics | Kind::Listing => (Paint::Path, 0),
+        Kind::ImportDir | Kind::External | Kind::Written => (Paint::Path, 0),
+        Kind::Counter => (Paint::Variable, DECLARATION),
+        Kind::Count => (Paint::Variable, 0),
+        Kind::Macro | Kind::Local | Kind::Section | Kind::Literal => return None,
     })
 }
 
@@ -243,16 +246,11 @@ impl Project {
         Some((listing::find(name, self.delegates)?, own))
     }
 
-    /// Folders in `\graphicspath{{figures/}}` of the documents with a file.
-    pub fn graphics_folders(&self, id: FileId) -> impl Iterator<Item = &str> {
-        let files = self.siblings(id).into_iter().filter_map(|id| self.file(id));
-        files.flat_map(|file| {
-            let finder = memmem::find_iter(file.text.as_bytes(), "\\graphicspath");
-            finder.flat_map(|at| {
-                let rest = file.text[at + 13..].split("}}").next().unwrap_or_default();
-                rest.split(['{', '}']).map(str::trim).filter(|folder| !folder.is_empty())
-            })
-        })
+    /// Folders in `\graphicspath{{figures/}}` of the documents with a file, and
+    /// where they are.
+    pub fn graphics_folders(&self, id: FileId) -> impl Iterator<Item = (FileId, usize, &str)> {
+        let files = self.siblings(id).into_iter().filter_map(|id| Some((id, self.file(id)?)));
+        files.flat_map(|(id, file)| graphics_folders(&file.text).map(move |(start, folder)| (id, start, folder)))
     }
 
     /// What can be selected around an offset, from the inside to the outside.
@@ -313,6 +311,14 @@ impl Project {
     }
 }
 
+pub fn graphics_folders(text: &str) -> impl Iterator<Item = (usize, &str)> {
+    memmem::find_iter(text.as_bytes(), "\\graphicspath").flat_map(move |at| {
+        let rest = text[at + 13..].split("}}").next().unwrap_or_default();
+        let folders = rest.split(['{', '}']).map(str::trim).filter(|folder| !folder.is_empty());
+        folders.map(move |folder| (folder.as_ptr() as usize - text.as_ptr() as usize, folder))
+    })
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Fold {
     Region,
@@ -364,8 +370,11 @@ impl Project {
                 Kind::Entry if fact.level == 0 => fold(fact.from, fact.to.saturating_sub(1), 0, Fold::Region),
                 Kind::Package => {
                     loads = match loads {
-                        Some((start, end)) if text[end as usize..fact.from as usize].trim().is_empty() => {
-                            Some((start, fact.to))
+                        // One command can load several.
+                        Some((start, end))
+                            if text.get(end as usize..fact.from as usize).is_none_or(|gap| gap.trim().is_empty()) =>
+                        {
+                            Some((start, end.max(fact.to)))
                         }
                         other => {
                             if let Some((start, end)) = other {
@@ -435,6 +444,7 @@ fn pairs(tokens: &Tokens, at: u32, out: &mut Vec<(u32, u32)>) {
         }
         let mate = token.mate as usize;
         let (mut from, mut to) = (index, mate);
+        let mut whole = false;
         if token.mark == Mark::Word {
             // `\begin{name}` and `\end{name}` with their braces.
             let name = tokens.argument(index).map_or(index, |(_, close)| close);
@@ -450,11 +460,16 @@ fn pairs(tokens: &Tokens, at: u32, out: &mut Vec<(u32, u32)>) {
                     Mark::Close | Mark::Right if all[before].mate != NONE => start = all[before].mate as usize,
                     Mark::Word => {
                         from = before;
+                        whole = true;
                         break;
                     }
                     _ => break,
                 }
             }
+        }
+        // All of its arguments: `\frac{a}` alone is nothing.
+        if whole && let Some((_, last)) = tokens.groups(from).last() {
+            to = to.max(last);
         }
         out.push((all[from].start, all[to].end));
     }

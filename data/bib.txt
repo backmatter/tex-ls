@@ -3,16 +3,16 @@
 article: author title journaltitle|journal date|year; volume number pages doi issn url month eid
 book: author|editor title date|year; publisher address|location edition volume series isbn pages doi url
 mvbook: author|editor title date|year; publisher location volumes isbn
-inbook: author title booktitle date|year; publisher pages chapter editor location isbn
+inbook: author|editor title booktitle|chapter|pages date|year; publisher pages chapter editor location isbn
 bookinbook: author title booktitle date|year; publisher pages
 suppbook: author title booktitle date|year; publisher pages
-booklet: title date|year; author howpublished location type
+booklet: title; author date|year howpublished location type
 collection: editor title date|year; publisher location volume series isbn
 mvcollection: editor title date|year; publisher location volumes isbn
 incollection: author title booktitle date|year; editor publisher pages location chapter
 suppcollection: author title booktitle date|year; editor publisher pages
 dataset: author|editor title date|year; publisher version doi url
-manual: title date|year; author|editor organization edition version url
+manual: title; date|year author|editor organization edition version url
 misc: ; title author howpublished date|year note url
 online: author|editor title url|doi|eprint date|year|urldate; urldate organization
 electronic: title url|doi|eprint; author date|year urldate

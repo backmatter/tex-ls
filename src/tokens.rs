@@ -7,7 +7,8 @@
 use crate::commands::table;
 use crate::hash::{HashedMap, hash};
 use crate::known::{Argument, Holds, Nature, known};
-use crate::scan::{Kind, Scan, Wrappers};
+use crate::project::Space;
+use crate::scan::{Kind, LINES, Scan, Wrappers};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
@@ -165,6 +166,8 @@ enum Expect {
     Known(&'static [Argument<'static>]),
     /// Whatever follows a command that is not in the tables.
     Unknown,
+    /// `*` and `[2pt]`, right behind `\\\\`.
+    Length,
 }
 
 struct Open {
@@ -297,7 +300,7 @@ pub fn tokens<'a>(text: &'a str, scan: &Scan, package: bool, wrappers: &Wrappers
                     }
                     _ => lexer.push(start, at, Mark::Symbol, extra),
                 }
-                lexer.expect = Expect::Nothing;
+                lexer.expect = if &bytes[start..at] == b"\\\\" { Expect::Length } else { Expect::Nothing };
             }
             b'{' => {
                 let (holds, then) = lexer.argument(false);
@@ -357,7 +360,9 @@ pub fn tokens<'a>(text: &'a str, scan: &Scan, package: bool, wrappers: &Wrappers
             b'&' => lexer.simple(start, at, Mark::Tab, extra),
             b'^' | b'_' => lexer.simple(start, at, Mark::Script, extra),
             b'~' => lexer.simple(start, at, Mark::Tie, extra),
-            b'*' if lexer.follows_word(start) => lexer.push(start, at, Mark::Text, extra | NAME),
+            b'*' if lexer.follows_word(start) || matches!(lexer.expect, Expect::Length) => {
+                lexer.push(start, at, Mark::Text, extra | NAME);
+            }
             // The slides on which a command of beamer works.
             b'<' if lexer.follows_word(start)
                 && let Some(end) = bytes[start..limit]
@@ -439,6 +444,7 @@ impl Lexer<'_> {
             Expect::Unknown if self.flags & MATH != 0 && !optional => (Holds::Same, Expect::Unknown),
             Expect::Unknown if self.flags & CODE != 0 => (Holds::Code, Expect::Unknown),
             Expect::Unknown => (Holds::Name, Expect::Unknown),
+            Expect::Length => (if optional { Holds::Name } else { Holds::Same }, Expect::Nothing),
             Expect::Known(all) => {
                 let mut index = 0;
                 while index < all.len() && all[index].optional != optional {
@@ -462,6 +468,7 @@ impl Lexer<'_> {
             Expect::Unknown => self.out.last().is_some_and(|last| {
                 last.end as usize == start && matches!(last.mark, Mark::Word | Mark::Close | Mark::Right)
             }),
+            Expect::Length => self.out.last().is_some_and(|last| last.end as usize == start),
             Expect::Known(all) => {
                 all.iter().take_while(|argument| argument.optional).any(|argument| argument.name != "*")
             }
@@ -586,6 +593,7 @@ impl Lexer<'_> {
         let flags = match nature.or_else(|| known.nature(environment)) {
             Some(Nature::Math | Nature::Align) => self.inside(Holds::Math),
             Some(Nature::Code | Nature::Raw) => self.inside(Holds::Code),
+            None if self.keeps_lines(environment) => self.flags | KEEP,
             _ => self.flags,
         };
         self.open.push(Open {
@@ -602,6 +610,12 @@ impl Lexer<'_> {
             None => Expect::Unknown,
         };
         (outside, self.expect)
+    }
+
+    /// Whether the ends of lines are printed in an environment of the project.
+    fn keeps_lines(&self, environment: u64) -> bool {
+        let known = self.wrappers.get(&Space::Environment.key(environment));
+        known.into_iter().flatten().any(|wrapper| wrapper.kind == Kind::EnvDef && wrapper.level == LINES)
     }
 
     /// `{name}` right behind `\begin`: the name and the offset after it.

@@ -13,9 +13,7 @@ extension. Do not increment release versions by hand. Use release-plz's default 
 policy.
 
 The server, VS Code extension, lockfiles, and `vVERSION` tag use one version.
-Older extension-only releases used independent versions; the first synchronized
-release is 0.1.2. The unpublished module for web pages
-keeps its own version.
+The unpublished module for web pages keeps its own version.
 
 Run `python3 scripts/sync_release_versions.py` to check consistency. The release
 workflow runs it with `--write --changelog` on the release PR after release-plz

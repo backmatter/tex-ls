@@ -12,7 +12,7 @@
         },
         {
           "const": "missing-file",
-          "description": "A file that is loaded and does not exist."
+          "description": "A file, such as a chapter or a picture, that does not exist or that is not where TeX looks for it."
         },
         {
           "const": "unknown-package",
@@ -41,6 +41,10 @@
         {
           "const": "unknown-command",
           "description": "A command that neither the project, LaTeX nor a loaded package has. Silent if one of the packages cannot be read."
+        },
+        {
+          "const": "unknown-environment",
+          "description": "An environment that neither the project, LaTeX nor a loaded package has. Silent if one of the packages cannot be read."
         },
         {
           "const": "duplicate-package",
@@ -97,6 +101,14 @@
         {
           "const": "blank-line-in-keyval",
           "description": "An empty line in a list of settings, which stops TeX."
+        },
+        {
+          "const": "blank-line-in-formula",
+          "description": "An empty line in a formula, which stops TeX."
+        },
+        {
+          "const": "blank-line-in-argument",
+          "description": "An empty line in the argument of `\\textbf` and its relatives, which stops TeX."
         },
         {
           "const": "deprecated-command",
@@ -157,6 +169,10 @@
         {
           "const": "duplicate-key",
           "description": "A bibliography key that is defined more than once in a document."
+        },
+        {
+          "const": "unknown-entry-type",
+          "description": "A type of entry that looks like a misspelled one."
         },
         {
           "const": "missing-required-field",

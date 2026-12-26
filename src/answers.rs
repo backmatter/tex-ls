@@ -330,6 +330,16 @@ impl<H: Host> Session<H> {
         }
         let mut range = Json::default();
         self.range(&mut range, id, answer.start as u32, answer.end as u32);
+        // With two ranges, the editor knows whether it inserts or replaces.
+        let two = self.client.replaces && answer.last != answer.end;
+        let mut both = Json::default();
+        if two {
+            both.raw("\"insert\":").raw(std::str::from_utf8(&range.0).unwrap_or_default()).raw(",\"replace\":");
+            self.range(&mut both, id, answer.start as u32, answer.last as u32);
+        } else {
+            both.raw("\"range\":").raw(std::str::from_utf8(&range.0).unwrap_or_default());
+        }
+        let both = std::str::from_utf8(&both.0).unwrap_or_default();
         let range = std::str::from_utf8(&range.0).unwrap_or_default();
         let file = self.project.file(id);
         let typed = file.and_then(|file| file.text.get(answer.start..at)).unwrap_or_default();
@@ -341,7 +351,8 @@ impl<H: Host> Session<H> {
             && !self.project.is_reading();
         out.raw("{\"isIncomplete\":").raw(if whole { "false," } else { "true," });
         if self.client.shared_range {
-            out.raw("\"itemDefaults\":{\"editRange\":").raw(range).raw("},");
+            out.raw("\"itemDefaults\":{\"editRange\":");
+            out.raw(if two { "{" } else { "" }).raw(if two { both } else { range }).raw(if two { "}}," } else { "}," });
         }
         let mut detail = String::new();
         out.raw("\"items\":").list(answer.items.iter().zip(10_000..), |out, (item, order)| {
@@ -382,11 +393,13 @@ impl<H: Host> Session<H> {
             }
             let new = snippet.unwrap_or(&item.label);
             if !self.client.shared_range {
-                out.raw(",\"textEdit\":{\"range\":").raw(range).raw(",\"newText\":").text(new).raw("}");
+                out.raw(",\"textEdit\":{").raw(both).raw(",\"newText\":").text(new).raw("}");
             } else if new != item.label {
                 out.raw(",\"textEditText\":").text(new);
             }
-            if let Some((line, new)) = item.needs.and_then(|package| self.project.load_edit(id, package)) {
+            // An editor changes only this file along with it.
+            let load = item.needs.and_then(|package| self.project.load_site(id, package));
+            if let Some((_, line, new)) = load.filter(|(file, ..)| *file == id) {
                 out.raw(",\"additionalTextEdits\":[");
                 self.edit(out, id, (line, line), &new);
                 out.raw("]");
@@ -406,11 +419,10 @@ impl<H: Host> Session<H> {
         let (folder, start) = typed.rsplit_once('/').map_or(("", typed), |(folder, start)| (folder, start));
         answer.start = at - start.len();
         let mut bases = Vec::new();
-        for path in self.project.roots_of(id).chain([file.path.as_path()]) {
-            let base = path.parent().unwrap_or(path);
+        for base in self.project.bases(id) {
             bases.push(base.to_owned());
             if files.endings.contains(&"png") {
-                bases.extend(self.project.graphics_folders(id).map(|folder| base.join(folder)));
+                bases.extend(self.project.graphics_folders(id).map(|(.., folder)| base.join(folder)));
             }
         }
         let mut found: Vec<(bool, String)> = Vec::new();
@@ -489,7 +501,8 @@ impl<H: Host> Session<H> {
             return Err((FAILED, "there is no name here".to_owned()));
         };
         let new = params["newName"].as_str().unwrap_or_default();
-        let sites = self.project.rename(&name, new).map_err(|reason| (FAILED, reason))?;
+        let sites =
+            self.project.rename(&name, &self.project.completed(&name, new)).map_err(|reason| (FAILED, reason))?;
         out.raw("{\"changes\":{");
         for (index, group) in sites.chunk_by(|(a, _), (b, _)| a.file == b.file).enumerate() {
             out.raw(if index > 0 { "," } else { "" });
@@ -527,7 +540,7 @@ impl<H: Host> Session<H> {
             first = false;
         };
         if wants(params, "source.fixAll.tex-ls") {
-            let edits = self.project.fixes(id, false);
+            let (edits, _) = self.project.fixes(id, false, &mut Default::default());
             if !edits.is_empty() {
                 next(out, "Fix all that is certain", "source.fixAll.tex-ls");
                 self.edits(out, id, &edits);
@@ -542,9 +555,14 @@ impl<H: Host> Session<H> {
                 next(out, &fix.title, "quickfix");
                 out.raw("\"isPreferred\":true,\"diagnostics\":[");
                 self.diagnostic(out, id, item);
-                out.raw("],");
-                self.edits(out, id, &fix.edits);
-                out.raw("}");
+                out.raw("],\"edit\":{\"changes\":{");
+                let edits = self.project.edits(id, fix);
+                for (index, group) in edits.chunk_by(|(a, ..), (b, ..)| a == b).enumerate() {
+                    out.raw(if index > 0 { "," } else { "" });
+                    self.uri(out, group[0].0);
+                    out.raw(":").list(group, |out, (id, start, end, new)| self.edit(out, *id, (*start, *end), new));
+                }
+                out.raw("}}}");
             }
             let mut rules: Vec<&str> = Vec::new();
             for item in near.iter().filter(|item| item.code != "parse" && item.code != "inert-suppression") {
@@ -621,25 +639,7 @@ impl<H: Host> Session<H> {
 
     /// Finds a file that is not part of the project, such as a picture.
     fn look_for(&self, id: FileId, name: &str, kind: Kind) -> Option<PathBuf> {
-        let file = self.project.file(id)?;
-        let endings: &[&str] = match kind {
-            Kind::Graphics => &["", ".pdf", ".png", ".jpg", ".jpeg", ".eps", ".svg", ".mps"],
-            Kind::Library => &[""],
-            _ => &["", ".tex"],
-        };
-        for path in self.project.roots_of(id).chain([file.path.as_path()]) {
-            let base = path.parent().unwrap_or(path);
-            let folders = (kind == Kind::Graphics).then(|| self.project.graphics_folders(id)).into_iter().flatten();
-            for folder in std::iter::once("").chain(folders) {
-                for ending in endings {
-                    let path = normal(&base.join(folder).join(format!("{name}{ending}")));
-                    if self.host.is_file(&path) {
-                        return Some(path);
-                    }
-                }
-            }
-        }
-        None
+        self.project.paths(id, name, kind).find(|path| self.host.is_file(path))
     }
 
     fn definition(&self, id: FileId, at: usize, _: &Value, out: &mut Json) -> Reply {
@@ -717,7 +717,11 @@ impl<H: Host> Session<H> {
     }
 
     fn format(&self, id: FileId, params: &Value, out: &mut Json, part: impl Fn(&Value) -> Part) -> Reply {
-        let tab = params["options"]["tabSize"].as_u64().filter(|size| (1..=1000).contains(size));
+        // Where a line is indented with tabs, their size is how wide they look
+        // and says nothing about spaces.
+        let options = &params["options"];
+        let spaces = options["insertSpaces"] != false;
+        let tab = options["tabSize"].as_u64().filter(|size| spaces && (1..=1000).contains(size));
         match self.project.format(id, tab.map(|size| size as usize), &part(params)) {
             Ok(edits) => {
                 out.list(&edits, |out, (start, end, new)| self.edit(out, id, (*start, *end), new));

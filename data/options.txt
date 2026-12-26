@@ -1,12 +1,18 @@
 # Settings of commands, environments and packages: `name: key key= key=a|b`.
-# A key with `=` needs a value. `@color`, `@length` and `@bool` say which kind.
+# A key with `=` needs a value. `@color`, `@length` and `@bool` say which kind, and
+# `@languages` and `@styles` are those that the project defines for `listings`.
+# `@color` alone is for keys: every color is one.
 # Written for this project. Options of other packages come from their files.
 \includegraphics: width=@length height=@length scale= angle= keepaspectratio trim= clip page= viewport= origin= draft interpolate=@bool
 \includepdf: pages= scale= angle= nup= frame=@bool landscape pagecommand= fitpaper=@bool addtotoc=
-\lstinputlisting: language= caption= label= firstline= lastline= numbers=none|left|right style= basicstyle= frame=single|lines|tb|none breaklines=@bool linerange=
-lstlisting: language= caption= label= numbers=none|left|right style= basicstyle= frame=single|lines|tb|none breaklines=@bool float= escapeinside= mathescape=@bool firstnumber=
-\lstset: language= numbers=none|left|right numberstyle= stepnumber= numbersep=@length style= basicstyle= keywordstyle= commentstyle= stringstyle= identifierstyle= backgroundcolor= frame=single|lines|tb|none rulecolor= breaklines=@bool breakatwhitespace=@bool tabsize= showspaces=@bool showstringspaces=@bool showtabs=@bool captionpos=t|b escapeinside= literate= morekeywords= columns=fixed|flexible|fullflexible mathescape=@bool extendedchars=@bool inputencoding=
+\lstinputlisting: language=@languages|ABAP|Ada|Algol|Assembler|Awk|bash|Basic|C|C++|Clean|Cobol|csh|Delphi|Eiffel|erlang|Fortran|Gnuplot|Haskell|HTML|IDL|Java|ksh|Lisp|Logo|Lua|make|Mathematica|Matlab|MetaPost|ML|Modula-2|Oberon-2|Octave|Pascal|Perl|PHP|PostScript|Prolog|Python|R|Ruby|S|SAS|Scala|Scilab|sh|SPARQL|SQL|tcl|TeX|VBScript|Verilog|VHDL|XML|XSLT caption= label= firstline= lastline= numbers=none|left|right style=@styles basicstyle= frame=single|lines|tb|none breaklines=@bool linerange=
+lstlisting: language=@languages|ABAP|Ada|Algol|Assembler|Awk|bash|Basic|C|C++|Clean|Cobol|csh|Delphi|Eiffel|erlang|Fortran|Gnuplot|Haskell|HTML|IDL|Java|ksh|Lisp|Logo|Lua|make|Mathematica|Matlab|MetaPost|ML|Modula-2|Oberon-2|Octave|Pascal|Perl|PHP|PostScript|Prolog|Python|R|Ruby|S|SAS|Scala|Scilab|sh|SPARQL|SQL|tcl|TeX|VBScript|Verilog|VHDL|XML|XSLT caption= label= numbers=none|left|right style=@styles basicstyle= frame=single|lines|tb|none breaklines=@bool float= escapeinside= mathescape=@bool firstnumber=
+\lstset: language=@languages|ABAP|Ada|Algol|Assembler|Awk|bash|Basic|C|C++|Clean|Cobol|csh|Delphi|Eiffel|erlang|Fortran|Gnuplot|Haskell|HTML|IDL|Java|ksh|Lisp|Logo|Lua|make|Mathematica|Matlab|MetaPost|ML|Modula-2|Oberon-2|Octave|Pascal|Perl|PHP|PostScript|Prolog|Python|R|Ruby|S|SAS|Scala|Scilab|sh|SPARQL|SQL|tcl|TeX|VBScript|Verilog|VHDL|XML|XSLT numbers=none|left|right numberstyle= stepnumber= numbersep=@length style=@styles basicstyle= keywordstyle= commentstyle= stringstyle= identifierstyle= backgroundcolor= frame=single|lines|tb|none rulecolor= breaklines=@bool breakatwhitespace=@bool tabsize= showspaces=@bool showstringspaces=@bool showtabs=@bool captionpos=t|b escapeinside= literate= morekeywords= columns=fixed|flexible|fullflexible mathescape=@bool extendedchars=@bool inputencoding=
 minted: linenos frame=none|lines|single|leftline|topline|bottomline framesep=@length bgcolor=@color fontsize= breaklines autogobble tabsize= highlightlines= firstline= lastline= style= mathescape escapeinside=
+\setminted: =minted
+\inputminted: =minted
+\mintinline: =minted
+\lstinline: =lstlisting
 \hypersetup: colorlinks=@bool linkcolor=@color citecolor=@color urlcolor=@color filecolor=@color allcolors=@color hidelinks pdftitle= pdfauthor= pdfsubject= pdfkeywords= pdflang= pdfpagemode= pdfstartview= bookmarks=@bool bookmarksnumbered=@bool bookmarksopen=@bool breaklinks=@bool unicode=@bool pdfborder= linktoc=none|section|page|all plainpages=@bool hypertexnames=@bool
 \geometry: a4paper a5paper b5paper letterpaper legalpaper margin=@length top=@length bottom=@length left=@length right=@length inner=@length outer=@length hmargin= vmargin= textwidth=@length textheight=@length headheight=@length headsep=@length footskip=@length marginparwidth=@length marginparsep=@length bindingoffset=@length includehead includefoot includeheadfoot includemp twoside landscape paperwidth=@length paperheight=@length showframe nohead nofoot
 \captionsetup: font= labelfont= textfont= format=plain|hang labelformat= labelsep=colon|period|space|quad|newline|none justification=justified|centering|raggedright|raggedleft|centerlast singlelinecheck=@bool width=@length margin=@length skip=@length position=top|bottom|auto name= list=@bool
@@ -17,6 +23,21 @@ enumerate: leftmargin= topsep=@length itemsep=@length parsep=@length noitemsep n
 description: leftmargin= topsep=@length itemsep=@length noitemsep nosep font= style=standard|multiline|nextline|sameline|unboxed labelwidth=@length
 axis: xlabel= ylabel= zlabel= title= width=@length height=@length xmin= xmax= ymin= ymax= domain= samples= grid=none|major|minor|both legend legend\ pos=north\ east|north\ west|south\ east|south\ west|outer\ north\ east axis\ lines=box|left|middle|center|right|none xmode=normal|log ymode=normal|log xtick= ytick= xticklabels= yticklabels= enlargelimits=@bool scale\ only\ axis colorbar colormap/viridis no\ markers smooth ybar xbar stack\ plots=x|y|none
 tikzpicture: scale= baseline= node\ distance= >=stealth|latex|Stealth|To remember\ picture overlay x= y= every\ node/.style= every\ path/.style= transform\ shape
+\tikzset: @color thick thin semithick very\ thick ultra\ thick very\ thin ultra\ thin line\ width=@length dashed dotted densely\ dashed loosely\ dashed densely\ dotted loosely\ dotted -> <- <-> ->> |-| -stealth -latex -Stealth >=stealth|latex|Stealth|To draw=@color fill=@color text=@color color=@color opacity= draw\ opacity= fill\ opacity= text\ opacity= pattern= pattern\ color=@color shade top\ color=@color bottom\ color=@color left\ color=@color right\ color=@color ball\ color=@color inner\ color=@color outer\ color=@color circle rectangle ellipse diamond shape= regular\ polygon regular\ polygon\ sides= minimum\ size=@length minimum\ width=@length minimum\ height=@length inner\ sep=@length outer\ sep=@length text\ width=@length align=left|center|right|justify font= anchor=center|north|south|east|west|north\ east|north\ west|south\ east|south\ west|base|mid at= above below left right above\ left above\ right below\ left below\ right above= below= left= right= node\ distance=@length on\ grid label= pin= name= midway near\ start near\ end pos= sloped auto swap bend\ left= bend\ right= out= in= loop\ above loop\ below loop\ left loop\ right rounded\ corners=@length sharp\ corners double double\ distance=@length line\ cap=round|butt|rect line\ join=round|bevel|miter scale= xscale= yscale= rotate= shift= xshift=@length yshift=@length domain= samples= smooth variable= step= help\ lines decorate decoration= postaction= preaction= matrix\ of\ nodes matrix\ of\ math\ nodes row\ sep=@length column\ sep=@length nodes= execute\ at\ begin\ node= every\ node/.style= every\ path/.style= style= clip even\ odd\ rule use\ as\ bounding\ box transform\ shape
+\draw: =\tikzset
+\node: =\tikzset
+\path: =\tikzset
+\fill: =\tikzset
+\filldraw: =\tikzset
+\coordinate: =\tikzset
+\tikz: =\tikzset
+scope: =\tikzset
+\pgfplotsset: =axis
+semilogxaxis: =axis
+semilogyaxis: =axis
+loglogaxis: =axis
+polaraxis: =axis
+\addplot: @color thick very\ thick ultra\ thick dashed dotted domain= samples= smooth no\ marks only\ marks mark=*|x|+|o|square|square*|triangle|triangle*|diamond|none mark\ size=@length ybar xbar fill=@color draw=@color color=@color opacity= forget\ plot name\ path=
 tcolorbox: title= colback=@color colframe=@color coltitle=@color colbacktitle=@color fonttitle= breakable enhanced sharp\ corners arc=@length boxrule=@length left=@length right=@length top=@length bottom=@length width=@length float= halign=left|center|right valign=top|center|bottom listing\ only before\ skip=@length after\ skip=@length label= drop\ shadow
 frame: fragile allowframebreaks plain t c b label= noframenumbering squeeze shrink= standout
 \todo: inline color=@color backgroundcolor=@color bordercolor=@color linecolor=@color size= caption= author= noline disable

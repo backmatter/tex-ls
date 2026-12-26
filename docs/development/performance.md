@@ -54,28 +54,23 @@ the ratio in time was between 4 and 139 for everything but the empty request.
   commands. In the small project that is 38 of its 44 ms of processor time and 5
   of its 11 MB. On a machine without TeX, it takes 8 ms and 6 MB.
 
-tex-ls 0.1.7, the current release, needs 159 ms to start on the small project,
-21 ms for a letter, 2.6 ms for completion and 29 MB. tex-ls answers between
-9 and 70 times faster in every row but the empty request, with less
-than a thirteenth of the processor time. It takes a third of the memory.
-
 ## In a web page
 
 Measured with `lab/page.mjs` in Node with the worker of Citet and the source of
 the Ethereum yellow paper, six files. The table shows the median of three runs on
 a busy machine.
 
-| ms | tex-ls | tex-ls 0.1.7 |
-|---|---:|---:|
-| open the project | 32 | 38 |
-| type a letter and complete | 3.6 | 314 |
-| diagnostics | 13 | **3.8** |
-| colors | 10 | 77 |
-| folds | 0.3 | 11 |
-| format | 26 | 241 |
-| memory, MB | 4 | 5 |
-| module, MB | 2.7 | 7.7 |
-| module, compressed | 0.9 | 2.5 |
+| ms | tex-ls |
+|---|---:|
+| open the project | 32 |
+| type a letter and complete | 3.6 |
+| diagnostics | 13 |
+| colors | 10 |
+| folds | 0.3 |
+| format | 26 |
+| memory, MB | 4 |
+| module, MB | 2.7 |
+| module, compressed | 0.9 |
 
 ## How it is measured
 
@@ -83,10 +78,9 @@ a busy machine.
   three times and shows the median of the runs, the others once.
 * Other work on the machine can only make an answer later, never earlier. The
   time is therefore the one that the fastest quarter of the answers stays within.
-* There is a pause after every edit, because nobody types without one. An
-  earlier version of the script had no pauses and looked for the end of the start
-  only every 20 ms. That charged the other servers for work they do in the
-  background, and the first numbers in this file were too good because of it.
+* There is a pause after every edit, because nobody types without one.
+  Without it, the other servers would be charged for work they do in the
+  background.
 * The answers are not always the same size. tex-ls returns at most 200
   completions and 256 symbols and asks to be called again. Badness returned up
   to 20,000 completions. In the small project both returned all 150, and TexLab
@@ -98,8 +92,8 @@ a busy machine.
   the table shows a start without it.
 * TexLab did not finish the 1,000-file project within 40 seconds in an earlier
   run, so it is missing from the second table.
-* Badness and tex-ls 0.1.7 run with only the checks that all have. Badness finds
-  names in other files only while the main file is open, so the script opens it.
+* Badness and tex-ls run with only the checks that both have. Badness finds names
+  in other files only while the main file is open, so the script opens it.
 * The projects are generated. They show scale and not the variety of real
   documents.
 
