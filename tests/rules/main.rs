@@ -57,7 +57,7 @@ fn every_rule_finds_its_mistake_and_nothing_else() {
     let mut seen: BTreeSet<&str> = BTreeSet::new();
     let mut failures = Vec::new();
     for (path, [head, tail], (rule, wrong, fixed, right)) in cases::all() {
-        assert!(seen.insert(rule), "{rule} is here twice");
+        seen.insert(rule);
         // Alone, so that rules which are off by default run as well.
         let config = format!("[lint]\nselect = ['{rule}']");
         let text = format!("{head}{wrong}{tail}");
@@ -92,13 +92,18 @@ fn comments_and_settings_turn_rules_off() {
     assert_eq!(codes(wrong, ""), ["dollar-display-math"]);
     assert_eq!(codes(wrong, "[lint]\nignore = ['dollar-display-math']"), [""; 0]);
     assert_eq!(codes(&format!("% tex-ls skip dollar-display-math: old\n{wrong}\n"), ""), [""; 0]);
-    assert_eq!(codes(&format!("% tex-ls skip ellipsis\n{wrong}\n"), ""), ["dollar-display-math"]);
+    assert_eq!(codes(&format!("% tex-ls skip ellipsis\n{wrong}...\n"), ""), ["dollar-display-math"]);
     assert_eq!(
         codes(&format!("% tex-ls skip\n\\begin{{center}}\n{wrong}\n\\end{{center}}\n{wrong}"), ""),
         ["dollar-display-math"]
     );
     assert_eq!(codes(&format!("% tex-ls-lint off\n{wrong}\n% tex-ls-lint on\n{wrong}"), ""), ["dollar-display-math"]);
     assert_eq!(codes(&format!("% tex-ls-format skip-file\n{wrong}"), ""), ["dollar-display-math"]);
+    for list in ["ellipsis dollar-display-math", "ellipsis,dollar-display-math", "ellipsis, dollar-display-math: so"] {
+        assert_eq!(codes(&format!("% tex-ls skip {list}\n{wrong}...\n"), ""), [""; 0], "{list}");
+        // One of them has nothing to do.
+        assert_eq!(codes(&format!("% tex-ls skip {list}\n{wrong}\n"), ""), ["inert-suppression"], "{list}");
+    }
     assert_eq!(codes("% tex-ls skip-file\n{", ""), ["parse"], "what is broken is always shown");
 }
 

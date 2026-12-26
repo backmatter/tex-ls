@@ -4,7 +4,7 @@
 Silence looks like correctness in every other comparison. This is the check
 against it.
 
-    plant.py CORPUS NEW [OLD]
+    plant.py CORPUS TEX-LS
 """
 import argparse, collections, concurrent.futures, json, pathlib, shutil, subprocess, tempfile
 
@@ -15,7 +15,7 @@ MISTAKES = {
     "command": "\\plantednowhere",
     "environment": "\\begin{itemize}",
 }
-RULES = {"undefined-reference": "reference", "undefined-ref": "reference", "undefined-citation": "citation", "unknown-command": "command", "duplicate-label": "duplicate", "syntax": "environment", "parse": "environment", "missing-file": "file"}
+RULES = {"undefined-ref": "reference", "undefined-citation": "citation", "unknown-command": "command", "duplicate-label": "duplicate", "parse": "environment", "missing-file": "file"}
 
 
 def main_file(folder):
@@ -35,9 +35,9 @@ def found(command, folder, path, first):
         return hits, collections.Counter({"no answer in 10 s": 1})
     data = path.read_bytes()
     for item in json.loads(done.stdout or "[]"):
-        rule = RULES.get(item.get("code") or item.get("rule"))
+        rule = RULES.get(item["code"])
         same = (folder / item["path"]).resolve() == path.resolve()
-        line = item.get("line") or data.count(b"\n", 0, item["start"]) + 1
+        line = item["line"]
         if same and first <= line < first + len(MISTAKES) and rule == list(MISTAKES)[line - first]:
             hits.add(rule)
         elif rule == "file":
@@ -45,7 +45,7 @@ def found(command, folder, path, first):
     return hits, blockers
 
 
-def plant(source, commands):
+def plant(source, command):
     with tempfile.TemporaryDirectory() as temporary:
         folder = pathlib.Path(temporary) / "p"
         shutil.copytree(source, folder, symlinks=True)
@@ -56,31 +56,28 @@ def plant(source, commands):
         at = data.rindex(b"\n\\end{document}") + 1
         path.write_bytes(data[:at] + "".join(text + "\n" for text in MISTAKES.values()).encode() + data[at:])
         first = data.count(b"\n", 0, at) + 1
-        return source.name, [found(command, folder, path, first) for command in commands]
+        return source.name, found(command, folder, path, first)
 
 
 def main():
     args = argparse.ArgumentParser(description=__doc__)
-    args.add_argument("corpus", type=pathlib.Path), args.add_argument("new"), args.add_argument("old", nargs="?")
+    args.add_argument("corpus", type=pathlib.Path), args.add_argument("server")
     args = args.parse_args()
-    commands = [[args.new, "check", ".", "--json"]]
-    if args.old:
-        commands.append([args.old, "lint", "--no-config", "--output", "json", "."])
-    counts, missed, total = [collections.Counter() for _ in commands], [], 0
+    command = [args.server, "check", ".", "--json"]
+    count, missed, total = collections.Counter(), [], 0
     folders = sorted(path for path in args.corpus.iterdir() if path.is_dir())
     with concurrent.futures.ThreadPoolExecutor(5) as pool:
-        for name, results in pool.map(lambda folder: plant(folder, commands), folders):
-            if results is None:
+        for name, result in pool.map(lambda folder: plant(folder, command), folders):
+            if result is None:
                 continue
             total += 1
-            for count, (hits, _) in zip(counts, results):
-                count.update(hits)
-            hits, blockers = results[0]
+            hits, blockers = result
+            count.update(hits)
             if len(hits) < len(MISTAKES):
                 missed.append(f"{name}: not found {', '.join(sorted(set(MISTAKES) - hits))} {dict(blockers) or ''}")
     print(f"{total} documents")
     for mistake in MISTAKES:
-        print(f"{mistake:12}" + "".join(f"{count[mistake]:6}" for count in counts))
+        print(f"{mistake:12}{count[mistake]:6}")
     print("\n".join(missed))
 
 

@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """Asks two servers the same questions in real projects and shows where only one
-of them has an answer. answers.py NEW OLD CORPUS [--kinds hover,link] [--show N]
+of them has an answer. answers.py TEX-LS OTHER CORPUS [--kinds hover,link] [--show N]
 
-Like agree.py, it finds questions and not verdicts.
+It finds questions and not verdicts.
 """
 import argparse, collections, concurrent.futures, json, os, pathlib, random, re, time
 from speed import Server
 
 args = argparse.ArgumentParser(description=__doc__)
-args.add_argument("new"), args.add_argument("old"), args.add_argument("corpus", type=pathlib.Path)
+args.add_argument("ours"), args.add_argument("other"), args.add_argument("corpus", type=pathlib.Path)
 args.add_argument("--kinds", default="definition,references,hover,rename,completion,outline,link"), args.add_argument("--show", type=int, default=12)
 args.add_argument("--places", type=int, default=60), args.add_argument("--match", default=""), args.add_argument("--skip")
 args.add_argument("--seconds", type=float, default=4, help="for the questions about places, for each server and project")
@@ -80,7 +80,7 @@ def compare(folder):
             seen.add(place[3])
             chosen.append(place)
     opened = sorted({place[0] for place in chosen}, key=str)
-    servers = [Server(binary, folder) for binary in (args.new, args.old)]
+    servers = [Server(binary, folder) for binary in (args.ours, args.other)]
     answers = []
     for server in servers:
         server.ask("initialize", {"processId": None, "rootUri": folder.as_uri(), "workspaceFolders": [{"uri": folder.as_uri(), "name": "p"}], "capabilities": ABILITIES})
@@ -106,12 +106,12 @@ def compare(folder):
             print(server.name, len(mine), f"{time.time() - limit + args.seconds:.1f}s")
         answers.append(mine)
         server.stop()
-    new, old = answers
-    for key in {**old, **new}:
+    ours, other = answers
+    for key in {**other, **ours}:
         path, line, column, word, kind = key
-        if kind not in ("outline", "link") and not (key in new and key in old):
+        if kind not in ("outline", "link") and not (key in ours and key in other):
             continue  # One of them had no time for it.
-        out.append((kind, bool(new.get(key)), bool(old.get(key)), f"{path.relative_to(folder.parent)}:{line + 1}:{column}", word, str(new.get(key))[:160], str(old.get(key))[:160]))
+        out.append((kind, bool(ours.get(key)), bool(other.get(key)), f"{path.relative_to(folder.parent)}:{line + 1}:{column}", word, str(ours.get(key))[:160], str(other.get(key))[:160]))
     return out
 
 
@@ -125,15 +125,15 @@ with concurrent.futures.ThreadPoolExecutor(5) as pool:
         except Exception as error:
             print(jobs[job].name, repr(error)[:200])
             continue
-        for kind, new, old, place, word, a, b in rows:
-            count[kind, new, old] += 1
-            if new != old:
-                only[kind, "new" if new else "old"].append((place, word, a if new else b))
-print(f"{'':12}{'both':>8}{'new':>8}{'old':>8}{'none':>8}")
+        for kind, ours, other, place, word, a, b in rows:
+            count[kind, ours, other] += 1
+            if ours != other:
+                only[kind, "ours" if ours else "other"].append((place, word, a if ours else b))
+print(f"{'':12}{'both':>8}{'ours':>8}{'other':>8}{'none':>8}")
 for kind in sorted({kind for kind, _, _ in count}):
     print(f"{kind:12}" + "".join(f"{count[kind, *which]:8}" for which in ((True, True), (True, False), (False, True), (False, False))))
 for (kind, who), rows in sorted(only.items()):
-    if who == "old":
+    if who == "other":
         print(f"\n{kind}: only {who}, {len(rows)}")
         words = collections.Counter(word for _, word, _ in rows)
         random.Random(1).shuffle(rows)

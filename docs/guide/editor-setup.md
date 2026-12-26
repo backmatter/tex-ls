@@ -101,7 +101,8 @@ have its own. These are the defaults:
 ```
 
 `lineWidth` and `indentWidth` are for projects whose `tex-ls.toml` does not say
-anything about them. The tab size of the editor goes before `indentWidth`.
+anything about them. The tab size of an editor that
+indents with spaces goes before `indentWidth`. The formatter never writes tabs.
 
 `environmentNames` gives environments of your own a place in the outline:
 `{ "exercise": "Exercise" }`. `sourceContext` shows what a label is about when

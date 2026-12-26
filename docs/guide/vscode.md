@@ -22,12 +22,11 @@ rules. This lets coauthors use the same preferences. See the
 
 The extension needs VS Code 1.91 or later. Packages are prepared for Linux,
 macOS, and Windows, on Intel/AMD and ARM64 computers. VS Code picks the package
-for your computer from the versions available in the Marketplace.
-The first release, 0.1.0, supports Linux on Intel/AMD only.
+for your computer.
 
 For an offline installation, use **Extensions: Install from VSIX** and select
 the package for your computer. See [GitHub Releases](https://github.com/backmatter/tex-ls/releases)
-for available downloads. Older releases may contain only the command-line program.
+for the downloads.
 
 ## Work on a remote computer
 

@@ -3,7 +3,7 @@ use crate::complete::place;
 use crate::hash::hash;
 use crate::installed::Installed;
 use crate::known::{Item, arguments, known};
-use crate::library::{Definition, Depth, Summary, signature};
+use crate::library::{Definition, Depth, KERNEL, Summary, signature};
 use crate::project::{File, FileId, FileKind, Project, Space};
 use crate::query::Site;
 use crate::scan::{Fact, Kind};
@@ -71,10 +71,38 @@ fn comment(text: &str, start: usize) -> String {
     lines.join(" ")
 }
 
+fn names_file(kind: Kind) -> bool {
+    use Kind::{Bib, Class, External, Graphics, Input, Library, Listing, Only, Package};
+    matches!(kind, Input | Only | Package | Class | Bib | Graphics | Listing | External | Library)
+}
+
 impl Project {
     /// The definition in an installed file.
-    fn installed_definition(&self, id: FileId, word: &str, environment: bool) -> Option<(&Summary, &Definition)> {
-        self.reaches(id).find_map(|reach| reach.find(word, environment))
+    pub(crate) fn installed_definition(
+        &self,
+        id: FileId,
+        word: &str,
+        environment: bool,
+    ) -> Option<(&Summary, &Definition)> {
+        let Some(home) = self.item(id, word, environment).map(|item| item.package) else {
+            return self.reaches(id).find_map(|reach| reach.find(word, environment));
+        };
+        // Many packages change `\ref`, but what people look for is the command
+        // of LaTeX.
+        let rank = |file: &Summary| match (home, file.file_name()) {
+            ("", KERNEL) => 0,
+            ("", name) if name.ends_with(".cls") => 1,
+            (home, name)
+                if !home.is_empty() && name.strip_suffix(".sty").or(name.strip_suffix(".cls")) == Some(home) =>
+            {
+                0
+            }
+            _ => 2,
+        };
+        // `\begin{itemize}` runs `\itemize`.
+        let named = self.reaches(id).flat_map(|reach| reach.find_all(word, environment));
+        let others = self.reaches(id).filter(|_| environment).flat_map(|reach| reach.find_all(word, false));
+        named.chain(others).min_by_key(|(file, _)| rank(file))
     }
 
     /// The same for a command that is not for users.
@@ -109,11 +137,7 @@ impl Project {
         let file = self.file(id)?;
         let before = file.scan.facts.partition_point(|fact| fact.start as usize <= offset);
         let near = file.scan.facts[..before].iter().enumerate().rev().take(64);
-        let mut loads = near.filter(|(_, fact)| {
-            use Kind::{Bib, Class, External, Graphics, Input, Library, Package};
-            offset <= fact.end as usize
-                && matches!(fact.kind, Input | Package | Class | Bib | Graphics | External | Library)
-        });
+        let mut loads = near.filter(|(_, fact)| offset <= fact.end as usize && names_file(fact.kind));
         loads.next().map(|(index, fact)| (file, index, fact))
     }
 
@@ -126,13 +150,13 @@ impl Project {
 
     /// What a fact loads, if it loads something.
     pub fn load(&self, id: FileId, index: usize) -> Option<Target> {
-        use Kind::{Bib, Class, External, Graphics, Input, Library, Package};
+        use Kind::{Graphics, Library, Listing};
         let file = self.file(id)?;
         let fact = &file.scan.facts[index];
-        if !matches!(fact.kind, Input | Package | Class | Bib | Graphics | External | Library) {
+        if !names_file(fact.kind) {
             return None;
         }
-        if !matches!(fact.kind, Graphics | Library)
+        if !matches!(fact.kind, Graphics | Library | Listing)
             && let Ok(target) = self.target(file, index)
         {
             return Some(Target::Site(Site { file: target, start: 0, end: 0, definition: true }));
@@ -223,11 +247,24 @@ impl Project {
         let text = match name.space {
             Space::Macro => self.hover_defined(id, from, &word, false),
             Space::Environment => self.hover_defined(id, from, &word, true),
+            Space::String => {
+                let value = self.definition(&name).first().and_then(|site| self.string_value(site));
+                let month = known().strings.contains(&&*word.to_ascii_lowercase());
+                let shown = |value: &str| {
+                    if value.contains('#') { value.to_owned() } else { crate::bib::bare(value).to_owned() }
+                };
+                value
+                    .map(|value| format!("`{word}` = {}", shown(value)))
+                    .or(month.then(|| format!("`{word}` is a month")))
+            }
             _ => {
                 let (id, fact) = self.definitions(name.space, hash(word.as_bytes()), from).next()?;
                 let file = self.file(id)?;
-                let mut out = format!("`{}` — ", file.name(fact));
-                self.describe(file, fact, &mut out);
+                let mut out = format!("`{}`", file.name(fact));
+                let about = self.described(file, fact);
+                if !about.is_empty() {
+                    out.push_str(&format!(" — {about}"));
+                }
                 if let Some(label) = self.number(id, fact.hash).filter(|label| !label.number.is_empty()) {
                     out.push_str(&format!("\n\nNumber {} on page {} in the last build", label.number, label.page));
                 }
@@ -241,7 +278,7 @@ impl Project {
     /// The file behind a name, and what it says about itself.
     fn hover_load(&self, file: &File, index: usize) -> Option<String> {
         let fact = &file.scan.facts[index];
-        if fact.kind != Kind::Graphics
+        if !matches!(fact.kind, Kind::Graphics | Kind::Listing)
             && let Ok(target) = self.target(file, index)
         {
             return Some(format!("`{}`", self.file(target)?.path.display()));
@@ -323,9 +360,17 @@ impl Project {
         let entries = crate::bib::entries(&file.text);
         let entry = entries.iter().find(|entry| entry.kind.0 <= offset && offset <= entry.kind.1)?;
         let kind = known().entry(&file.text[entry.kind.0..entry.kind.1])?;
-        let needed: Vec<String> = kind.required.iter().map(|names| names.join(" or ")).collect();
-        let needed = if needed.is_empty() { "nothing".to_owned() } else { needed.join(", ") };
-        let text = format!("**{}** needs {needed}\n\nOften also: {}", kind.name, kind.common.join(", "));
+        let biblatex = self.uses_biblatex(id);
+        let shown = |all: &[Vec<&'static str>]| -> String {
+            all.iter().map(|names| kind.fitting(names, biblatex).join(" or ")).collect::<Vec<_>>().join(", ")
+        };
+        let mut text = format!("**{}**", kind.name);
+        if !kind.required.is_empty() {
+            text += &format!(" needs {}", shown(&kind.required));
+        }
+        if !kind.common.is_empty() {
+            text += &format!("\n\nOften also: {}", shown(&kind.common));
+        }
         Some((text, entry.kind.0 as u32, entry.kind.1 as u32))
     }
 

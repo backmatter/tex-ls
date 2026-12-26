@@ -32,6 +32,9 @@ pub struct Fix {
     pub edits: Vec<(u32, u32, String)>,
     /// The printed document stays the same, or is what was certainly meant.
     pub safe: bool,
+    /// A package that has to be loaded as well, or nothing. Its place can be in
+    /// another file, see [`crate::project::Project::load_site`].
+    pub package: &'static str,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -60,7 +63,7 @@ use Severity::{Error, Hint, Information, Warning};
 pub const RULES: &[Rule] = &[
     // Structure and names. `parse` cannot be turned off.
     rule("parse", true, Error, false, "Braces and environments that do not fit together."),
-    rule("missing-file", true, Error, false, "A file that is loaded and does not exist."),
+    rule("missing-file", true, Error, false, "A file, such as a chapter or a picture, that does not exist or that is not where TeX looks for it."),
     rule("unknown-package", true, Warning, false, "A package or class that is neither in the project nor installed."),
     rule("duplicate-label", true, Warning, false, "A label that is defined more than once in a document."),
     rule("undefined-ref", true, Warning, false, "A reference to a label that no document with this file defines."),
@@ -68,6 +71,7 @@ pub const RULES: &[Rule] = &[
     rule("undefined-citation", true, Warning, false, "A citation of a key that no bibliography of the document has."),
     rule("undefined-term", true, Warning, false, "A term or acronym that is used and not defined."),
     rule("unknown-command", true, Warning, false, "A command that neither the project, LaTeX nor a loaded package has. Silent if one of the packages cannot be read."),
+    rule("unknown-environment", true, Warning, false, "An environment that neither the project, LaTeX nor a loaded package has. Silent if one of the packages cannot be read."),
     rule("duplicate-package", true, Warning, false, "A package that one file loads twice."),
     rule("unknown-option", true, Warning, false, "An option that a package of this project does not declare."),
     rule("sectioning-level-jump", true, Information, false, "A heading that skips a level, such as a subsubsection right below a section."),
@@ -84,6 +88,8 @@ pub const RULES: &[Rule] = &[
     rule("label-before-caption", true, Warning, true, "A `\\label` before the `\\caption` it should number: it refers to the section instead."),
     rule("verbatim-trailing-text", true, Warning, true, "Text behind `\\end{verbatim}`, which TeX drops."),
     rule("blank-line-in-keyval", true, Error, true, "An empty line in a list of settings, which stops TeX."),
+    rule("blank-line-in-formula", true, Error, true, "An empty line in a formula, which stops TeX."),
+    rule("blank-line-in-argument", true, Error, true, "An empty line in the argument of `\\textbf` and its relatives, which stops TeX."),
     rule("deprecated-command", true, Information, true, "Font commands such as `\\bf`, which `\\bfseries` and `\\textbf` replaced in 1994."),
     rule("makeat-macro", true, Warning, true, "A command with `@` outside of `\\makeatletter`: TeX reads a shorter name."),
     rule("indented-docstrip-guard", true, Warning, false, "A `%<...>` in a `.dtx` file that is not at the start of its line."),
@@ -101,6 +107,7 @@ pub const RULES: &[Rule] = &[
     rule("dash-length", false, Hint, true, "`5-10` instead of `5--10`."),
     // Bibliographies.
     rule("duplicate-key", true, Warning, false, "A bibliography key that is defined more than once in a document."),
+    rule("unknown-entry-type", true, Warning, false, "A type of entry that looks like a misspelled one."),
     rule("missing-required-field", true, Warning, false, "An entry without a field that its type needs."),
     rule("unknown-field", true, Warning, false, "A field that looks like a misspelled one."),
     rule("empty-field", true, Hint, false, "A field without a value."),
@@ -139,12 +146,13 @@ pub fn report(code: &'static str, range: (u32, u32), message: impl Into<String>)
 impl Diagnostic {
     pub fn replace(mut self, new: impl Into<String>, safe: bool) -> Self {
         let new = new.into();
-        self.fix = Some(Fix { title: format!("Replace with {new}"), edits: vec![(self.start, self.end, new)], safe });
+        let edits = vec![(self.start, self.end, new.clone())];
+        self.fix = Some(Fix { title: format!("Replace with {new}"), edits, safe, package: "" });
         self
     }
 
     pub fn edit(mut self, title: &str, edits: Vec<(u32, u32, String)>, safe: bool) -> Self {
-        self.fix = Some(Fix { title: title.to_owned(), edits, safe });
+        self.fix = Some(Fix { title: title.to_owned(), edits, safe, package: "" });
         self
     }
 }
@@ -173,9 +181,19 @@ struct Around<'a> {
     end: usize,
     /// `\left` without `\right` so far.
     lefts: Vec<usize>,
+    /// Everything here is in typewriter, where `"` prints as it is.
+    typed: bool,
 }
 
-const REFERENCES: &[&str] = &["ref", "eqref", "pageref", "cite", "citep", "parencite", "cref", "vref"];
+/// Commands and environments in which a `$$` starts no formula of its own, or
+/// that nobody knows.
+fn is_page(owner: &str) -> bool {
+    use Nature::{Float, List, Text};
+    let nature = || known().nature(crate::hash::hash(owner.as_bytes()));
+    matches!(owner, "" | "document" | "footnote" | "parbox") || matches!(nature(), Some(Text | List | Float))
+}
+
+const REFERENCES: &[&str] = &["ref", "eqref", "pageref", "cite", "citep", "parencite"];
 const NUMBERED: &[&str] = &[
     "Figure",
     "Fig.",
@@ -218,6 +236,12 @@ const WORDS: &[&str] = &[
     "color",
     "mathop",
 ];
+
+impl<'a> Around<'a> {
+    fn new(owner: &'a str, token: usize, end: usize) -> Self {
+        Self { owner, token, end, lefts: Vec::new(), typed: false }
+    }
+}
 
 struct Checker<'a> {
     page: &'a Page<'a>,
@@ -280,19 +304,15 @@ impl<'a> Checker<'a> {
                         self.script(index);
                     }
                     let owner = self.owner(index);
-                    self.around.push(Around { owner, token: index, end: token.mate as usize, lefts: Vec::new() });
+                    let mut around = Around::new(owner, index, token.mate as usize);
+                    around.typed = matches!(owner, "texttt" | "url" | "path");
+                    self.around.push(around);
                 }
                 Mark::Math if token.mate != NONE && token.mate as usize > index => {
                     if t.str(index) == "$$" && !token.is(CODE) {
-                        let close = t.all[token.mate as usize];
-                        let edits = vec![
-                            (token.start, token.end, "\\[".to_owned()),
-                            (close.start, close.end, "\\]".to_owned()),
-                        ];
-                        let found = self.add("dollar-display-math", index, "`$$` is plain TeX; use `\\[` and `\\]`");
-                        *found = found.clone().edit("Replace with \\[ and \\]", edits, true);
+                        self.dollars(index, token.mate as usize);
                     }
-                    self.around.push(Around { owner: "", token: index, end: token.mate as usize, lefts: Vec::new() });
+                    self.around.push(Around::new("", index, token.mate as usize));
                 }
                 Mark::Break => {
                     quote = None;
@@ -320,6 +340,20 @@ impl<'a> Checker<'a> {
         if !wanted.is_empty() && !words.any(|word| wanted.contains(&word)) {
             let end = t.text.find('\n').unwrap_or(t.text.len()) as u32;
             self.out.push(report("missing-provides", (0, end), format!("`\\{}` is missing", wanted[0])));
+        }
+    }
+
+    fn dollars(&mut self, open: usize, close: usize) {
+        let t = self.t;
+        // The number of `\eqno` cannot be inside of `\[`.
+        let numbered = (open..close).any(|index| matches!(t.word(index), Some("eqno" | "leqno")));
+        // In a line, such as in an `\mbox`, `$$` is an empty formula.
+        let safe = self.around.iter().all(|around| is_page(around.owner));
+        let found = self.add("dollar-display-math", open, "`$$` is plain TeX; use `\\[` and `\\]`");
+        if !numbered {
+            let edits = [(open, "\\["), (close, "\\]")];
+            let edits = edits.map(|(index, new)| (t.all[index].start, t.all[index].end, new.to_owned()));
+            *found = found.clone().edit("Replace with \\[ and \\]", edits.to_vec(), safe);
         }
     }
 
@@ -407,6 +441,11 @@ impl<'a> Checker<'a> {
                     around.lefts.push(index);
                 }
                 return;
+            }
+            "ttfamily" | "tt" => {
+                if let Some(around) = self.around.last_mut() {
+                    around.typed = true;
+                }
             }
             "right" if !token.is(CODE) => {
                 let found = self.around.last_mut().and_then(|around| around.lefts.pop());
@@ -540,7 +579,11 @@ impl<'a> Checker<'a> {
                 _ => false,
             };
             if ends || blank {
-                if token.mark == Mark::Right {
+                // `[font={\textbf}]` hands the command on.
+                let value = token.mark == Mark::Close
+                    && token.mate != NONE
+                    && t.before(token.mate as usize).is_some_and(|before| t.str(before).ends_with('='));
+                if token.mark == Mark::Right || value {
                     return;
                 }
                 break;
@@ -575,7 +618,7 @@ impl<'a> Checker<'a> {
             return;
         }
         let end = token.mate as usize;
-        self.around.push(Around { owner: name, token: index, end, lefts: Vec::new() });
+        self.around.push(Around::new(name, index, end));
         if token.is(CODE | KEEP) {
             return;
         }
@@ -587,9 +630,24 @@ impl<'a> Checker<'a> {
                 if let (Some(from), Some(to)) = (t.argument(index), t.argument(end)) {
                     let place = |(open, _): (usize, usize)| (t.all[open].end, t.all[open].end + name.len() as u32);
                     let ((a, b), (c, d)) = (place(from), place(to));
-                    let edits = vec![(a, b, new.clone()), (c, d, new.clone())];
+                    let mut edits = vec![(a, b, new.clone())];
+                    // `align` has one `&` where `eqnarray` has two.
+                    let mut tabs = 0;
+                    for inner in direct(t, from.1 + 1, end) {
+                        match t.all[inner].mark {
+                            Mark::Tab => tabs += 1,
+                            Mark::Symbol if t.str(inner) == "\\\\" => tabs = 0,
+                            _ => {}
+                        }
+                        if t.all[inner].mark == Mark::Tab && tabs == 2 {
+                            edits.push((t.all[inner].start, t.all[inner].end, String::new()));
+                        }
+                    }
+                    edits.push((c, d, new.clone()));
                     let title = format!("Replace with {new}");
-                    self.out.push(report("obsolete-environment", (a, b), message).edit(&title, edits, false));
+                    let mut found = report("obsolete-environment", (a, b), message).edit(&title, edits, false);
+                    found.fix.as_mut().expect("just made").package = "amsmath";
+                    self.out.push(found);
                 }
             }
             "tabular" | "tabular*" | "array" => self.columns(index, end),
@@ -677,6 +735,11 @@ impl<'a> Checker<'a> {
                             Some(span) => cells += span.saturating_sub(1),
                             None => return,
                         }
+                        if cells > count && !reported {
+                            reported = true;
+                            let message = format!("this row has more than {count} cells");
+                            self.add("extra-alignment-tab", index, message);
+                        }
                     }
                     // A project command can contain cells.
                     Some(word) if (self.page.own)(word) => return,
@@ -689,13 +752,37 @@ impl<'a> Checker<'a> {
 
     fn blank_line(&mut self, index: usize) {
         let Some(around) = self.around.last() else { return };
-        // These two read an empty line without an error.
-        let settings = !matches!(around.owner, "hypersetup" | "sisetup")
+        let mark = self.mark(around.token);
+        if mark == Some(Mark::Word) {
+            return self.blank_formula(index);
+        }
+        // This one reads an empty line without an error.
+        let settings = around.owner != "sisetup"
+            && mark == Some(Mark::Open)
             && known().commands(crate::hash::hash(around.owner.as_bytes())).next().is_some_and(|item| {
-                item.arguments.len() == 1 && item.arguments[0].name == "options" && !item.arguments[0].optional
+                let mut needed = item.arguments.iter().filter(|argument| !argument.optional);
+                needed.next().is_some_and(|argument| argument.name == "options") && needed.next().is_none()
             });
-        let bracket = self.mark(around.token) == Some(Mark::Left);
+        let bracket = mark == Some(Mark::Left);
         let (last, code) = (around.end, self.t.all[index].is(CODE));
+        const SHORT: &[&str] = &[
+            "textbf",
+            "textit",
+            "textsl",
+            "textsc",
+            "texttt",
+            "textsf",
+            "textrm",
+            "textmd",
+            "textup",
+            "emph",
+            "textcolor",
+        ];
+        if mark == Some(Mark::Open) && SHORT.contains(&around.owner) && !code && !(self.page.own)(around.owner) {
+            let message = format!("TeX stops at an empty line in the argument of `\\{}`", around.owner);
+            self.add("blank-line-in-argument", index, message);
+            return;
+        }
         if (settings || bracket) && !code && index < last {
             let blank = self.t.str(index);
             let new = format!("\n{}", &blank[blank.rfind(['\n', '\r']).map_or(0, |at| at + 1)..]);
@@ -703,6 +790,37 @@ impl<'a> Checker<'a> {
             let edits = vec![(found.start, found.end, new)];
             *found = found.clone().edit("Remove the empty line", edits, true);
         }
+    }
+
+    /// An empty line in an environment that is a formula.
+    fn blank_formula(&mut self, index: usize) {
+        // The others may have one between two rows.
+        const FORMULAS: &[&str] = &[
+            "equation",
+            "displaymath",
+            "math",
+            "align",
+            "alignat",
+            "flalign",
+            "gather",
+            "multline",
+            "eqnarray",
+            "split",
+            "aligned",
+            "gathered",
+            "alignedat",
+            "tikzcd",
+        ];
+        let Some(around) = self.around.last() else { return };
+        let owner = around.owner;
+        if !FORMULAS.contains(&owner.trim_end_matches('*')) || self.t.all[index].is(CODE) || (self.page.own)(owner) {
+            return;
+        }
+        let blank = self.t.str(index);
+        let new = format!("\n{}", &blank[blank.rfind(['\n', '\r']).map_or(0, |at| at + 1)..]);
+        let found = self.add("blank-line-in-formula", index, format!("TeX stops at an empty line in `{owner}`"));
+        let edits = vec![(found.start, found.end, new)];
+        *found = found.clone().edit("Remove the empty line", edits, true);
     }
 
     fn script(&mut self, open: usize) {
@@ -731,7 +849,7 @@ impl<'a> Checker<'a> {
 
     fn quotes(&mut self, index: usize, quote: &mut Option<u32>) {
         let token = self.t.all[index];
-        if classes(self.t.str(index)) & QUOTE == 0 {
+        if classes(self.t.str(index)) & QUOTE == 0 || self.around.iter().any(|around| around.typed) {
             return;
         }
         for (at, _) in self.t.str(index).match_indices('"') {
@@ -760,8 +878,14 @@ impl<'a> Checker<'a> {
             let dots = word[at..].bytes().take_while(|&byte| byte == b'.').count();
             let start = token.start + at as u32;
             let rest = &word[at + dots..];
+            // `{1,...,5}` is a list for a command, and `.....` a line to fill.
+            if dots > 4 || word[..at].ends_with(',') && rest.starts_with(',') {
+                return;
+            }
             // `\dots` eats a space, and a letter would become part of its name.
-            let new = if rest.starts_with(|first: char| first.is_ascii_alphabetic())
+            let new = if dots == 4 {
+                "\\dots."
+            } else if rest.starts_with(|first: char| first.is_ascii_alphabetic())
                 || rest.is_empty() && matches!(self.mark(index + 1), Some(Mark::Space | Mark::Line))
             {
                 "\\dots{}"

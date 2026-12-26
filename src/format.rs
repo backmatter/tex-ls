@@ -32,6 +32,8 @@ struct Style {
     math: MathWrap,
     line_end: &'static str,
     abbreviations: Vec<String>,
+    /// `3.` is the third.
+    ordinals: bool,
 }
 
 /// How many columns a text takes.
@@ -74,8 +76,42 @@ const ABBREVIATIONS: &[(&str, &str)] = &[
     ),
 ];
 
+/// Languages that write a number with a dot for the first, the second and so on.
+const ORDINALS: &[&str] =
+    &["de", "cs", "sk", "pl", "da", "nb", "nn", "no", "fi", "hu", "sl", "hr", "sr", "et", "lv", "is", "tr"];
+
+/// Commands that say something about the document. Each has its own line.
+const ALONE: &[&str] = &[
+    "title",
+    "subtitle",
+    "author",
+    "date",
+    "institute",
+    "affil",
+    "affiliation",
+    "address",
+    "email",
+    "keywords",
+    "publishers",
+    "dedication",
+    "subject",
+    "titlehead",
+    "logo",
+    "titlegraphic",
+    "frametitle",
+    "framesubtitle",
+    "caption",
+    "captionof",
+    "subcaption",
+    "bibliography",
+    "bibliographystyle",
+];
+
 /// Commands behind the end of a sentence that still belong to it.
 const ATTACHED: &[&str] = &[
+    "newline",
+    "linebreak",
+    "label",
     "parencite",
     "citep",
     "citealp",
@@ -163,7 +199,7 @@ const RELATIONS: &[&str] = &[
 ];
 
 impl Project {
-    fn style(&self, file: &File, tab: Option<usize>) -> Style {
+    fn style(&self, id: FileId, file: &File, tab: Option<usize>) -> Style {
         let config = self.config(&file.path);
         let own = &config.format;
         let base: &Format = if config.source.as_os_str().is_empty() { &self.defaults } else { own };
@@ -184,8 +220,8 @@ impl Project {
         };
         let wrap = own.wrap.or(self.defaults.wrap);
         let wrap = Format { wrap, line_width, ..Format::default() }.wrap();
-        let language =
-            base.lang.as_deref().unwrap_or("en").split(['-', '_']).next().unwrap_or("en").to_ascii_lowercase();
+        let language = base.lang.as_deref().unwrap_or_else(|| self.habits(id).language);
+        let language = language.split(['-', '_']).next().unwrap_or_default().to_ascii_lowercase();
         let list = ABBREVIATIONS.iter().find(|(name, _)| *name == language).unwrap_or(&ABBREVIATIONS[0]);
         let mut abbreviations: Vec<String> = list.1.split_whitespace().map(str::to_owned).collect();
         for name in ["default", &language] {
@@ -203,6 +239,7 @@ impl Project {
             wrap,
             line_end,
             abbreviations,
+            ordinals: ORDINALS.contains(&language.as_str()),
         }
     }
 
@@ -219,7 +256,7 @@ impl Project {
         if let Some(at) = memchr::memchr_iter(b'\r', text.as_bytes()).find(|&at| alone(at)) {
             return Err(format!("line {} ends with a carriage return alone", line(at as u32)));
         }
-        let style = self.style(file, tab);
+        let style = self.style(id, file, tab);
         let silence = Silence::read(text, &file.scan, file.kind == FileKind::Bib);
         let keeps = |start: u32, end: u32| silence.as_ref().is_some_and(|silence| silence.keeps(start, end));
         let mut edits = if file.kind == FileKind::Bib {
@@ -459,7 +496,7 @@ impl<'a> Layout<'a> {
         match token.mark {
             Mark::Break => Gap::Break,
             // At the start of a file, a line end is an empty line.
-            Mark::Line if index == 0 => Gap::Line,
+            Mark::Line if index == 0 || index + 1 == self.all.len() => Gap::Line,
             _ if index == 0 => Gap::Space,
             // `\lstinline |x|`
             Mark::Space if self.all.get(index + 1).is_some_and(|next| next.mark == Mark::Raw) => Gap::Keep,
@@ -575,6 +612,11 @@ impl<'a> Layout<'a> {
             }
             start = index + 1;
         }
+        for index in 0..self.all.len() {
+            if self.tokens.word(index).is_some_and(|word| ALONE.contains(&word)) && !self.all[index].is(CODE | MATH) {
+                bare.push((index, self.tail(index) + 1));
+            }
+        }
         for (start, end) in bare {
             for gap in [start.checked_sub(1), Some(end)].into_iter().flatten() {
                 if let Some(gap @ Gap::Soft(true)) = self.gaps.get_mut(gap) {
@@ -588,7 +630,9 @@ impl<'a> Layout<'a> {
     fn place(&mut self, index: usize, parent: Option<usize>) {
         let token = self.all[index];
         let word = self.tokens.str(index);
-        let outside = parent.is_none_or(|parent| self.all[parent].mark == Mark::Word && !self.all[index].is(MATH));
+        let within = parent.is_some_and(|parent| self.inline.contains(&parent));
+        let outside =
+            !within && parent.is_none_or(|parent| self.all[parent].mark == Mark::Word && !self.all[index].is(MATH));
         if let Some(name) = self.environment(index) {
             let end = token.mate as usize;
             let nature = self.nature(name);
@@ -596,6 +640,10 @@ impl<'a> Layout<'a> {
                 parent.and_then(|parent| self.nature(self.environment(parent)?)).is_some_and(Nature::has_columns);
             if !self.has_line(index, end) && (!outside || cell) {
                 self.inline.push(index);
+                // With a line end in it, the next run would lay it out as a block.
+                for gap in self.gaps[index..end].iter_mut().filter(|gap| matches!(gap, Gap::Soft(_))) {
+                    *gap = Gap::Space;
+                }
                 return;
             }
             let closed = match self.tokens.word(end) {
@@ -613,6 +661,7 @@ impl<'a> Layout<'a> {
             return;
         }
         match word {
+            "\\item" if within => {}
             "\\item" => self.before(index),
             "\\\\" => {
                 let mut last = index;
@@ -624,8 +673,7 @@ impl<'a> Layout<'a> {
                         _ => break,
                     }
                 }
-                let inline =
-                    parent.is_none_or(|parent| self.all[parent].mark != Mark::Word || self.inline.contains(&parent));
+                let inline = within || parent.is_none_or(|parent| self.all[parent].mark != Mark::Word);
                 let rule = self
                     .tokens
                     .after(last)
@@ -679,7 +727,13 @@ impl<'a> Layout<'a> {
                     None => self.column += width(text),
                 }
                 if let Some(new) = self.insert.remove(&index) {
-                    self.column += new.len();
+                    match new.rfind('\n') {
+                        Some(at) => {
+                            self.column = new.len() - at - 1;
+                            self.indent = self.column;
+                        }
+                        None => self.column += new.len(),
+                    }
                     out.push((token.end, token.end, new));
                 }
                 continue;
@@ -871,25 +925,29 @@ impl<'a> Layout<'a> {
 
     /// Width of the tokens `from..=to` on one line, `None` if they cannot be.
     fn span(&self, from: usize, to: usize) -> Option<usize> {
+        let (sum, whole) = self.first_line(from, to);
+        whole.then_some(sum)
+    }
+
+    /// Width of what is on the first line of some tokens, and whether that is
+    /// all of them.
+    fn first_line(&self, from: usize, to: usize) -> (usize, bool) {
         let mut sum = 0;
         for index in from..=to {
             let token = &self.all[index];
             sum += match self.gaps[index] {
-                _ if token.mark == Mark::Comment => return None,
-                _ if !token.mark.is_blank() => {
-                    let text = self.tokens.str(index);
-                    if text.contains('\n') {
-                        return None;
-                    }
-                    width(text)
-                }
-                Gap::Line | Gap::Break => return None,
-                Gap::Keep if token.mark != Mark::Space => return None,
+                _ if token.mark == Mark::Comment => return (sum, false),
+                _ if !token.mark.is_blank() => match self.tokens.str(index).split_once('\n') {
+                    Some((start, _)) => return (sum + width(start), false),
+                    None => width(self.tokens.str(index)),
+                },
+                Gap::Line | Gap::Break => return (sum, false),
+                Gap::Keep if token.mark != Mark::Space => return (sum, false),
                 Gap::Keep => (token.end - token.start) as usize,
                 Gap::Space | Gap::Soft(_) => 1,
             };
         }
-        Some(sum)
+        (sum, true)
     }
 
     /// Chooses the line ends in running text from a soft blank to the next line
@@ -908,7 +966,7 @@ impl<'a> Layout<'a> {
                             || self.all.get(index + 1).is_some_and(|next| next.mark == Mark::Comment)
                     }
                     Gap::Soft(_) => {
-                        widths.push(self.span(last + 1, index - 1).unwrap_or(0));
+                        widths.push(self.first_line(last + 1, index - 1).0);
                         soft.push(index);
                         last = index;
                         false
@@ -920,7 +978,9 @@ impl<'a> Layout<'a> {
                 }
             };
             if ends {
-                widths.push(self.span(last + 1, index - 1).unwrap_or(0));
+                // The first line of what TeX reads as it is stands here as well.
+                let raw = self.all.get(index).is_some_and(|token| token.mark == Mark::Raw);
+                widths.push(self.first_line(last + 1, if raw { index } else { index - 1 }).0);
                 break;
             }
         }
@@ -968,10 +1028,16 @@ impl<'a> Layout<'a> {
                 let word = word.trim_start_matches(['(', '`', '"', '„', '“', '«', '\'']);
                 let short = self.style.abbreviations.iter().any(|known| word.to_lowercase() == *known);
                 let letters = word.trim_end_matches('.');
-                // `J. Smith` and `U.S.`
-                let initial =
-                    letters.chars().count() == 1 && letters.chars().all(char::is_uppercase) || letters.contains('.');
-                !short && !initial
+                // `J. Smith` and `U.S.`, but also `z. B.` and `3. Oktober`.
+                let single = letters.chars().count() == 1;
+                let initial = single && letters.chars().all(char::is_uppercase) || letters.contains('.');
+                let next = self.all.get(blank + 1).map_or("", |_| self.tokens.str(blank + 1));
+                let pair =
+                    single && next.chars().nth(1) == Some('.') && next.chars().all(|c| c == '.' || c.is_alphabetic());
+                let ordinal = self.style.ordinals
+                    && (letters.len() < 3 && letters.bytes().all(|byte| byte.is_ascii_digit())
+                        || single && letters.chars().all(char::is_alphabetic));
+                !short && !initial && !pair && !ordinal
             }
             _ => false,
         };
@@ -982,6 +1048,7 @@ impl<'a> Layout<'a> {
         match next.mark {
             Mark::Word if text == "\\cite" => self.gaps[blank] == Gap::Soft(true),
             Mark::Word => !ATTACHED.contains(&text.trim_start_matches('\\')),
+            Mark::Symbol => text != "\\\\",
             Mark::Text => !text.starts_with(char::is_lowercase),
             _ => true,
         }
@@ -1093,6 +1160,19 @@ impl<'a> Layout<'a> {
         let gap = |column: usize| if tight[column] { "" } else { " " };
         let total: usize = inner + columns.iter().sum::<usize>() + columns.len() * 3;
         let fits = total <= self.style.width;
+        // Rows start lines, or there would be nothing to line up.
+        if fits && known().environments(hash(name.as_bytes())).next().is_some() {
+            for row in rows.iter().filter(|row| row.cells.len() > 1) {
+                let before = row.start - 1;
+                let first = self.tokens.str(row.start);
+                if !self.all[before].mark.is_blank()
+                    && !(self.keeps)(self.all[before].start, self.all[row.start].end)
+                    && !first.starts_with(['[', '*'])
+                {
+                    self.insert.insert(before, format!("{}{}", self.style.line_end, " ".repeat(inner)));
+                }
+            }
+        }
         for row in rows.iter().filter(|row| row.cells.len() > 1 || row.end.is_some()) {
             if !fits {
                 for index in row.start..row.end.unwrap_or(row.start) {

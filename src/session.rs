@@ -81,6 +81,8 @@ pub struct Client {
     pub links: bool,
     pub shared_range: bool,
     pub snippets: bool,
+    /// People choose whether a completion replaces the rest of a word.
+    pub replaces: bool,
     /// It shows a package next to a name.
     pub label_details: bool,
     /// It takes diagnostics from the server instead of asking for them.
@@ -279,6 +281,7 @@ impl<H: Host> Session<H> {
             links: text["definition"]["linkSupport"] == true,
             shared_range: has(&text["completion"]["completionList"]["itemDefaults"], "editRange"),
             snippets: text["completion"]["completionItem"]["snippetSupport"] == true,
+            replaces: text["completion"]["completionItem"]["insertReplaceSupport"] == true,
             label_details: text["completion"]["completionItem"]["labelDetailsSupport"] == true,
             takes_reports: !text["publishDiagnostics"].is_null() || text["diagnostic"].is_null(),
             shows_documents: client["window"]["showDocument"]["support"] == true,

@@ -26,6 +26,7 @@ pub mod known;
 pub mod library;
 pub mod listing;
 pub mod look;
+pub mod moves;
 pub mod project;
 pub mod query;
 pub mod rules;

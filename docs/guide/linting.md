@@ -16,6 +16,10 @@ ways and taste. An editor shows them in open files, and `check` with `--all`.
 reference shows each with an example: [LaTeX](../reference/linter-rules.md),
 [bibliographies](../reference/bib-linter-rules.md).
 
+The project is the folder with the `tex-ls.toml` or the main file. In a folder
+without one, such as `chapters`, it is the closest folder above it whose main file
+loads something from there. `--root` names another one.
+
 ## When it stays quiet
 
 A wrong report costs more trust than a missing one, so tex-ls only reports what it
@@ -57,12 +61,14 @@ A comment turns a rule off for a part of the file:
 | a part of the file | `% tex-ls off RULE` … `% tex-ls on RULE` |
 | the whole file | `% tex-ls skip-file RULE` |
 
-Without a rule, they are for all of them and for the
+There can be several rules, with blanks or commas between them. Without a rule,
+they are for all of them and for the
 [formatter](formatting.md#turning-it-off). `% tex-ls-lint` is only for rules, and
 `% tex-ls-format` only for the formatter. Behind a colon there is room for a
 reason. In a bibliography, use `@comment{tex-ls skip RULE}`.
 
-`inert-suppression` reports a comment that does nothing. What `parse` reports is
+`inert-suppression` reports a comment that does nothing, for example because its
+rule finds nothing there any more. What `parse` reports is
 always shown, because everything behind an open brace is in doubt.
 
 To choose rules for a project, see

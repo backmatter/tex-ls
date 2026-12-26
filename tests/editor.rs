@@ -437,6 +437,14 @@ fn blocks_fold_and_grow_and_change_their_names_together() {
     for wanted in [(0, 3), (5, 6)] {
         assert!(folds.contains(&wanted), "{folds:?}");
     }
+    // Two packages of one command are in one place.
+    editor.open(
+        "loads.tex",
+        "\\documentclass{article}\n\\usepackage{amsmath,amsthm}\n\\usepackage{\n  graphicx,\n  xcolor,\n}\n",
+    );
+    let loads = editor.about("foldingRange", "loads.tex", json!({}));
+    let loads: Vec<_> = loads.as_array().unwrap().iter().map(|fold| (&fold["startLine"], &fold["endLine"])).collect();
+    assert_eq!(loads, [(&json!(1), &json!(5))]);
     let twins = editor.here("linkedEditingRange", "main.tex", &text.replace('¦', "").replacen("center", "cen¦ter", 1));
     let lines: Vec<&Value> = twins["ranges"].as_array().unwrap().iter().map(|range| &range["start"]["line"]).collect();
     assert_eq!(lines, [1, 3]);
@@ -527,6 +535,8 @@ fn formatting_follows_the_editor_and_its_settings() {
         apply(text, &editor.about("formatting", "main.tex", json!({"options": {"tabSize": tab, "insertSpaces": true}})))
     };
     assert_eq!(formatted(&mut editor, 4), "\\begin{center}\n    one two three\n    four\n\\end{center}\n");
+    let tabs = editor.about("formatting", "main.tex", json!({"options": {"tabSize": 8, "insertSpaces": false}}));
+    assert_eq!(apply(text, &tabs), "\\begin{center}\n  one two three\n  four\n\\end{center}\n");
     let set = |editor: &mut Editor, table: Value| {
         editor.ask("tex-ls/updateSettings", json!({"settings": {"format": table}}))["applied"] == true
     };
@@ -824,4 +834,241 @@ fn a_page_sends_the_settings_of_a_project() {
         "\\documentclass{article}\\begin{document}\n\\section{One}\\label{a}wait...\n\\end{document}\n",
     );
     assert_eq!(editor.codes("main.tex"), ["unreferenced-label", "ellipsis"]);
+}
+
+/// What the first completion makes of the text at its cursor.
+fn completed(editor: &mut Editor, path: &str, text: &str, label: &str) -> String {
+    let answer = editor.here("completion", path, text);
+    let items = answer["items"].as_array().unwrap();
+    let item = items.iter().find(|item| item["label"] == label).unwrap_or_else(|| panic!("{label}: {answer}"));
+    let edit = &item["textEdit"];
+    let range = if edit["range"].is_null() { &edit["replace"] } else { &edit["range"] };
+    apply(&text.replace('¦', ""), &json!([{"range": range, "newText": edit["newText"]}]))
+}
+
+#[test]
+fn a_completion_replaces_the_name_that_it_is_in() {
+    let mut editor = Editor::with(
+        Value::Null,
+        json!({"textDocument": {"completion": {"completionItem": {"snippetSupport": true, "insertReplaceSupport": true}}}}),
+    );
+    let label = "\\label{sec:intro}\\label{sec:end}\n";
+    let mut made = |text: &str, wanted: &str| {
+        completed(&mut editor, "a.tex", &format!("{label}{text}"), wanted)[label.len()..].to_owned()
+    };
+    assert_eq!(made("\\ref{sec:in¦tro}", "sec:intro"), "\\ref{sec:intro}");
+    assert_eq!(made("\\ref{¦sec:intro}", "sec:end"), "\\ref{sec:end}");
+    assert_eq!(made("\\cref{sec:e¦n,sec:intro}", "sec:end"), "\\cref{sec:end,sec:intro}");
+    // Nothing closes the name, so what follows is text.
+    assert_eq!(made("\\ref{sec:e¦ and more", "sec:end"), "\\ref{sec:end and more");
+    assert_eq!(made("\\begin{eq¦uation}\n\\end{equation}", "equation"), "\\begin{equation}\n\\end{equation}");
+    assert_eq!(made("\\includegraphics[wid¦th=3cm]{a}", "width"), "\\includegraphics[width=3cm]{a}");
+    assert_eq!(made("\\includegraphics[wid¦]{a}", "width"), "\\includegraphics[width=$0]{a}");
+    // Inside of a command, people choose.
+    assert_eq!(made("\\sub¦sec{A}", "subsection"), "\\subsection{A}");
+    let item = &editor.here("completion", "a.tex", "\\sub¦sec{A}")["items"][0]["textEdit"];
+    assert_eq!([&item["insert"]["end"]["character"], &item["replace"]["end"]["character"]], [4, 7]);
+    assert_eq!(completed(&mut editor, "a.bib", "@misc{a, ti¦tle = {b}}", "title"), "@misc{a, title = {b}}");
+}
+
+#[test]
+fn only_a_name_is_offered_where_only_a_name_belongs() {
+    let mut editor = Editor::new();
+    let mut made = |text: &str| completed(&mut editor, "a.tex", text, "section");
+    for text in [
+        "\\renewcommand{\\sec¦}{x}",
+        "\\renewcommand\\sec¦",
+        "\\let\\old\\sec¦",
+        "\\let\\sec¦\\x",
+        "\\show\\sec¦",
+        "\\ifx\\a\\sec¦",
+    ] {
+        assert_eq!(made(text), text.replace("sec¦", "section"));
+    }
+    for text in ["\\newcommand{\\a}{\\sec¦}", "\\newcommand\\a{\\sec¦}", "\\def\\a{}\\sec¦"] {
+        assert_eq!(made(text), text.replace("sec¦", "section{${1:title}}"), "{text}");
+    }
+}
+
+#[test]
+fn what_people_use_most_comes_first() {
+    let mut editor = Editor::new();
+    editor.install();
+    let head = "\\documentclass{article}\\usepackage{amsmath,graphicx}\\begin{document}\n";
+    for (text, wanted) in [
+        ("\\documentclass{¦}", &["article", "report", "book"][..]),
+        ("\\begin{¦}", &["itemize", "enumerate", "figure"]),
+        ("\\begin{it¦}", &["itemize"]),
+        ("\\sec¦", &["section"]),
+        ("\\inc¦", &["includegraphics", "include"]),
+        ("\\frac¦", &["frac"]),
+    ] {
+        let answer = editor.here("completion", "a.tex", &format!("{head}{text}"));
+        let found: Vec<&str> = labels_of(&answer).into_iter().filter(|name| *name != "document").collect();
+        assert_eq!(found[..wanted.len()], *wanted, "{text}");
+    }
+}
+
+#[test]
+fn labels_and_terms_are_found_by_what_they_are_about() {
+    let mut editor = Editor::new();
+    let head = "\\section{Motivation of it}\\label{s:1}\\begin{figure}\\caption{A nice Plot}\\label{f:1}\\end{figure}\n\
+        \\newacronym{lsp}{LSP}{Language Server Protocol}\\newglossaryentry{tex}{name={\\TeX}, description={A program, for text}}\n\
+        \\longnewglossaryentry{long}{name=Long}{More text}\\acro{ctan}[CTAN]{Archive Network}\\DeclareAcronym{pdf}{\n  short = PDF,\n  long = Document Format}\n";
+    let mut ask = |text: &str| {
+        let answer = editor.here("completion", "a.tex", &format!("{head}{text}"));
+        labels_of(&answer).join(" ")
+    };
+    assert_eq!(ask("\\ref{Motiv¦}"), "s:1");
+    assert_eq!(ask("\\ref{plot¦}"), "f:1");
+    assert_eq!(ask("\\gls{Protocol¦}"), "lsp");
+    let mut hover = |name: &str| {
+        let shown = editor.here("hover", "a.tex", &format!("{head}\\gls{{{name}¦}}"));
+        shown["contents"]["value"].as_str().unwrap().to_owned()
+    };
+    assert_eq!(hover("lsp"), "`lsp` — LSP, Language Server Protocol");
+    assert_eq!(hover("tex"), "`tex` — \\TeX, A program, for text");
+    assert_eq!(hover("long"), "`long` — Long, More text");
+    assert_eq!(hover("ctan"), "`ctan` — CTAN, Archive Network");
+    assert_eq!(hover("pdf"), "`pdf` — PDF, Document Format");
+}
+
+#[test]
+fn completion_knows_more_places() {
+    let mut editor = Editor::new();
+    editor.open("own.sty", "\\ProvidesPackage{own}\\DeclareOption{wide}{}\\DeclareOption{narrow}{}\\ProcessOptions");
+    let head = "\\documentclass{article}\\usepackage{tikz,xcolor,siunitx,listings,own}\\newcounter{mine}\\newtheorem{lemma}{Lemma}\n\
+        \\definecolor{brick}{HTML}{AA0000}\\colorlet{dim}{brick!50}\\lstdefinelanguage{mylang}{}\\lstdefinestyle{plain}{}\\DeclareSIUnit\\parsec{pc}\n\
+        \\label{here}\\begin{document}\n";
+    for (text, wanted) in [
+        ("\\hyperref[he¦]{a}", "here"),
+        ("\\lstset{language=myl¦}", "mylang"),
+        ("\\lstset{language=Pyt¦}", "Python"),
+        ("\\begin{lstlisting}[style=pl¦]", "plain"),
+        ("\\begin{minted}{pyth¦}", "python"),
+        ("\\draw[thi¦]", "thick"),
+        ("\\node[draw, line wi¦]", "line width"),
+        ("\\node[fill=red!20!bri¦]", "brick"),
+        ("\\draw[bri¦]", "brick"),
+        ("\\tikzset{ultra th¦}", "ultra thick"),
+        ("\\textcolor{red!50!b¦}{a}", "blue"),
+        ("\\textcolor{di¦}{a}", "dim"),
+        ("\\usepackage[wi¦]{own}", "wide"),
+        ("\\SI{3}{\\met¦}", "metre"),
+        ("\\qty{3}{\\kilo\\pars¦}", "parsec"),
+        ("\\setcounter{mi¦}{1}", "mine"),
+        ("\\arabic{lem¦}", "lemma"),
+        ("\\numberwithin{equation}{sec¦}", "section"),
+        ("\\newtheorem{b}[lem¦]{B}", "lemma"),
+    ] {
+        let answer = editor.here("completion", "a.tex", &format!("{head}{text}"));
+        assert!(labels_of(&answer).contains(&wanted), "{text}: {:?}", labels_of(&answer));
+    }
+    // A mix keeps its first color.
+    let made = completed(&mut editor, "b.tex", "\\textcolor{red!50!b¦}{a}", "blue");
+    assert_eq!(made, "\\textcolor{red!50!blue}{a}");
+}
+
+#[test]
+fn a_bibliography_has_the_fields_of_its_program() {
+    let fields = |head: &str| {
+        let mut editor = Editor::new();
+        editor
+            .open("a.tex", &format!("\\documentclass{{article}}{head}\\begin{{document}}\\cite{{a}}\\end{{document}}"));
+        let answer = editor.here("completion", "refs.bib", "@article{a, ¦}");
+        let names = labels_of(&answer)[..8].join(" ");
+        assert!(!names.contains('|'), "{names}");
+        let kind = editor.here("completion", "refs.bib", "@artic¦");
+        (names, kind["items"][0]["textEdit"]["newText"].as_str().unwrap().to_owned())
+    };
+    let (names, snippet) = fields("\\bibliography{refs}\\bibliographystyle{plain}");
+    assert!(names.contains("journal ") && names.contains("year") && !names.contains("date"), "{names}");
+    assert_eq!(snippet, "article{$1,\n\tauthor = {$2},\n\ttitle = {$3},\n\tjournal = {$4},\n\tyear = {$5},\n}");
+    let (names, snippet) = fields("\\usepackage{biblatex}\\addbibresource{refs.bib}");
+    assert!(names.contains("journaltitle") && names.contains("date"), "{names}");
+    assert!(snippet.contains("journaltitle = {$4},\n\tdate"), "{snippet}");
+}
+
+#[test]
+fn a_chapter_loads_packages_in_the_main_file() {
+    let mut editor = Editor::new();
+    editor.install();
+    let main = "\\documentclass{article}\n\\usepackage{xcolor}\n\\begin{document}\n\\input{ch}\n\\end{document}\n";
+    editor.open("main.tex", main);
+    editor.open("ch.tex", "\\toprule\n");
+    let found = editor.about("diagnostic", "ch.tex", json!({}));
+    let found = &found["items"][0];
+    assert!(found["message"].as_str().unwrap().contains("booktabs"), "{found}");
+    let actions =
+        editor.about("codeAction", "ch.tex", json!({"range": found["range"], "context": {"diagnostics": []}}));
+    let load = actions.as_array().unwrap().iter().find(|action| action["title"].as_str().unwrap().contains("booktabs"));
+    let edits = &load.expect("a way to load it")["edit"]["changes"][uri("main.tex")];
+    assert_eq!(apply(main, edits), main.replace("{xcolor}\n", "{xcolor}\n\\usepackage{booktabs}\n"));
+    // A class cannot be loaded like that.
+    editor.open("ch.tex", "\\frametitle{a}\n");
+    let found = editor.about("diagnostic", "ch.tex", json!({}));
+    assert!(found["items"][0]["message"].as_str().unwrap().contains("class `beamer`"), "{found}");
+}
+
+#[test]
+fn names_in_a_bibliography_lead_somewhere() {
+    let mut editor = Editor::new();
+    let bib = "@string{acm = {ACM Press}}\n@book{proc, title={P}, publisher=acm}\n@inbook{part, crossref={proc}, publisher = acm}\n";
+    editor.open("refs.bib", bib);
+    let mut at = |method: &str, line: u32, column: u32, mut more: Value| {
+        more["position"] = json!({"line": line, "character": column});
+        editor.about(method, "refs.bib", more)
+    };
+    assert_eq!(at("hover", 1, 34, json!({}))["contents"]["value"], "`acm` = ACM Press");
+    assert_eq!(at("definition", 1, 34, json!({}))[0]["range"]["start"]["line"], 0);
+    assert_eq!(at("references", 1, 34, json!({"context": {"includeDeclaration": true}})).as_array().unwrap().len(), 3);
+    let edits = at("rename", 2, 24, json!({"newName": "whole"}));
+    let made = apply(bib, &edits["changes"][uri("refs.bib")]);
+    assert_eq!(made, bib.replace("proc", "whole"));
+}
+
+#[test]
+fn a_counter_is_a_name() {
+    let mut editor = Editor::new();
+    let text = "\\newcounter{steps}\\setcounter{steps}{1}\\stepcounter{steps}\\arabic{steps}\\thesteps\n";
+    editor.open("a.tex", text);
+    let at = json!({"line": 0, "character": 14});
+    let edits = editor.about("rename", "a.tex", json!({"position": at, "newName": "turns"}));
+    assert_eq!(apply(text, &edits["changes"][uri("a.tex")]), text.replace("steps", "turns"));
+}
+
+#[test]
+fn every_command_follows_its_file() {
+    let mut editor = Editor::new();
+    let text = "\\includeonly{ch/a,ch/b}\\include{ch/a}\\import{ch/}{a}\\lstinputlisting{ch/x.py}\\includepdf{ch/p}\\graphicspath{{ch/}}\n";
+    editor.open("main.tex", text);
+    editor.open("ch/a.tex", "a");
+    editor.open("ch/b.tex", "b");
+    for path in ["ch/x.py", "ch/p.pdf"] {
+        editor.ask("tex-ls/registerFile", json!({"uri": uri(path)}));
+    }
+    let mut moved = |from: &str, to: &str| {
+        let files = json!({"files": [{"oldUri": uri(from), "newUri": uri(to)}]});
+        let edits = editor.ask("workspace/willRenameFiles", files);
+        apply(text, &edits["changes"][uri("main.tex")])
+    };
+    assert_eq!(moved("ch/a.tex", "ch/c.tex"), text.replace("ch/a", "ch/c").replace("{a}", "{c}"));
+    assert_eq!(moved("ch/x.py", "ch/y.py"), text.replace("x.py", "y.py"));
+    assert_eq!(moved("ch", "parts"), text.replace("ch/", "parts/"));
+}
+
+#[test]
+fn a_selection_grows_by_whole_commands() {
+    let mut editor = Editor::new();
+    let (text, position) = cursor("\\frac{¦b}{c} d\n");
+    editor.open("a.tex", &text);
+    let mut shown = Vec::new();
+    let answer = editor.about("selectionRange", "a.tex", json!({"positions": [position]}));
+    let mut range = &answer[0];
+    while !range.is_null() {
+        let column = |side: &str| range["range"][side]["character"].as_u64().unwrap() as usize;
+        shown.push(if range["range"]["end"]["line"] == 0 { &text[column("start")..column("end")] } else { "all" });
+        range = &range["parent"];
+    }
+    assert_eq!(shown, ["b", "{b}", "\\frac{b}{c}", "\\frac{b}{c} d", "all"]);
 }

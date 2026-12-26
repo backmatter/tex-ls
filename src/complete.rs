@@ -1,8 +1,8 @@
 //! What fits at the cursor, and what its place expects.
 use crate::commands::{Role, table};
-use crate::hash::hash;
+use crate::hash::{HashedMap, hash};
 use crate::installed::Installed;
-use crate::known::{Item, Nature, arguments, known};
+use crate::known::{EntryType, Item, Nature, arguments, known};
 use crate::library::{NAMED, signature};
 use crate::project::{File, FileId, FileKind, Project, Space};
 use crate::query::contains;
@@ -10,6 +10,7 @@ use crate::scan::{Fact, Fault, Kind};
 use std::borrow::Cow;
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
+use std::sync::PoisonError;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sort {
@@ -60,6 +61,8 @@ pub struct Answer<'a> {
     pub start: usize,
     /// Behind the cursor, up to where it goes.
     pub end: usize,
+    /// The same if the editor replaces a word and does not insert into it.
+    pub last: usize,
     pub items: Vec<Completion<'a>>,
     pub files: Option<Files>,
 }
@@ -86,6 +89,110 @@ const COLORS: &[&str] = &[
     "teal",
     "violet",
 ];
+/// Languages of Pygments, for `minted`.
+const MINTED: &str = "python c cpp java javascript typescript bash html css json yaml xml sql r julia matlab go rust \
+    ruby php perl haskell scala kotlin swift csharp fortran octave lua latex text make docker diff console toml ini";
+
+/// Units and prefixes of `siunitx`.
+const UNITS: &str = "metre meter kilogram second ampere kelvin mole candela gram litre liter newton joule watt pascal \
+    hertz volt ohm farad coulomb tesla weber henry siemens becquerel gray sievert lumen lux radian steradian degree \
+    degreeCelsius celsius percent minute hour day hectare tonne bar electronvolt dalton astronomicalunit bit byte \
+    decibel arcminute arcsecond katal per squared square cubed cubic tothe raiseto of kilo milli centi micro nano pico \
+    femto atto deci deca hecto mega giga tera peta exa kibi mebi gibi km cm mm um nm pm kg mg ug ms us ns eV keV MeV \
+    GeV TeV kW MW mV kV mA kHz MHz GHz mL kJ MJ";
+
+/// Commands with units in one of their arguments.
+const MEASURES: &[&str] = &[
+    "si",
+    "SI",
+    "unit",
+    "qty",
+    "qtylist",
+    "qtyproduct",
+    "qtyrange",
+    "SIlist",
+    "SIrange",
+    "DeclareSIUnit",
+    "DeclareSIPrefix",
+    "sisetup",
+    "complexqty",
+];
+
+/// Commands behind which only the name of a command belongs, without arguments.
+const NAMING: &[&str] = &[
+    "newcommand",
+    "renewcommand",
+    "providecommand",
+    "DeclareRobustCommand",
+    "NewDocumentCommand",
+    "RenewDocumentCommand",
+    "ProvideDocumentCommand",
+    "DeclareDocumentCommand",
+    "NewExpandableDocumentCommand",
+    "RenewExpandableDocumentCommand",
+    "newcommandx",
+    "renewcommandx",
+    "DeclareMathOperator",
+    "DeclarePairedDelimiter",
+    "def",
+    "gdef",
+    "edef",
+    "xdef",
+    "show",
+    "meaning",
+    "ifdefined",
+    "ifundef",
+    "ifdef",
+    "undef",
+    "robustify",
+    "string",
+    "noexpand",
+    "ShowCommand",
+    "apptocmd",
+    "pretocmd",
+    "patchcmd",
+    "xapptocmd",
+    "xpretocmd",
+    "xpatchcmd",
+    "DeclareTextFontCommand",
+    "DeclareMathSymbol",
+    "let",
+    "LetLtxMacro",
+    "ifx",
+    "NewCommandCopy",
+    "RenewCommandCopy",
+    "DeclareCommandCopy",
+];
+/// Of those, the ones that take two.
+const NAMING_TWO: &[&str] = &["let", "LetLtxMacro", "ifx", "NewCommandCopy", "RenewCommandCopy", "DeclareCommandCopy"];
+
+/// Whether only a name belongs behind a text, as in `\let\old\|`.
+fn wants_name(before: &str) -> bool {
+    fn last(text: &str) -> (&str, &str) {
+        let text = text.trim_end_matches([' ', '{', '}', '*', '=']);
+        let start = text.trim_end_matches(|letter: char| letter.is_ascii_alphabetic() || letter == '@').len();
+        match text[..start].strip_suffix('\\') {
+            Some(rest) => (rest, &text[start..]),
+            None => ("", ""),
+        }
+    }
+    let line = &before[before.rfind('\n').map_or(0, |at| at + 1)..];
+    let (rest, word) = last(line);
+    NAMING.contains(&word) && !line.trim_end().ends_with('}') || {
+        let within = line.trim_end().strip_suffix('{').unwrap_or(line).trim_end();
+        let first = last(rest).1;
+        NAMING_TWO.contains(&first) && (!line.trim_end().ends_with('{') || within.ends_with('}'))
+    }
+}
+
+/// The length of what is left of a name, if something closes it.
+fn rest_of_name(after: &str) -> usize {
+    let ends = |letter: char| letter.is_whitespace() || "},{\\][%$~\"#=".contains(letter);
+    let end = after.find(ends).unwrap_or(after.len());
+    let next = after[end..].trim_start_matches([' ', '\t']);
+    if next.starts_with(['}', ',', ']', '=']) { end } else { 0 }
+}
+
 const COUNTERS: &[&str] = &[
     "part",
     "chapter",
@@ -204,8 +311,8 @@ fn owner(text: &str, open: usize) -> Option<Place<'_>> {
 }
 
 /// Collects completions with what decides their order.
-/// Class, distance from the start, how often it is used, length.
-type Rank = (u8, u8, Reverse<u32>, usize);
+/// Distance from the start, class, how often this file and others use it, length.
+type Rank = (u8, u8, Reverse<u32>, u16, usize);
 
 struct List<'a> {
     typed: &'a str,
@@ -213,11 +320,18 @@ struct List<'a> {
     seen: HashSet<Cow<'a, str>>,
     /// How often this file uses a command.
     counts: HashMap<u32, u32>,
+    /// What people use most.
+    usage: Option<&'static HashedMap<u16>>,
 }
 
 impl<'a> List<'a> {
     fn new(typed: &'a str) -> Self {
-        Self { typed, items: Vec::new(), seen: HashSet::new(), counts: HashMap::new() }
+        Self { typed, items: Vec::new(), seen: HashSet::new(), counts: HashMap::new(), usage: None }
+    }
+
+    fn by_usage(mut self, usage: &'static HashedMap<u16>) -> Self {
+        self.usage = Some(usage);
+        self
     }
 
     /// How well a name fits, the best first.
@@ -249,8 +363,9 @@ impl<'a> List<'a> {
             true => 0,
             false => self.counts.get(&(hash(label.as_bytes()) as u32)).copied().unwrap_or(0),
         };
+        let place = self.usage.and_then(|usage| usage.get(&hash(label.as_bytes()))).copied().unwrap_or(u16::MAX);
         let item = Completion { label, sort, snippet: None, needs: None, package: "", source };
-        self.items.push(((rank, class, Reverse(count), item.label.len()), item));
+        self.items.push(((rank, class, Reverse(count), place, item.label.len()), item));
         self.items.last_mut().map(|(_, item)| item)
     }
 
@@ -296,7 +411,7 @@ fn comment(line: &str) -> Option<usize> {
 impl Project {
     /// Candidates for the cursor. `ending` is what ends a line in snippets.
     pub fn complete(&self, id: FileId, offset: usize, limit: usize) -> Answer<'_> {
-        let mut out = Answer { start: offset, end: offset, items: Vec::new(), files: None };
+        let mut out = Answer { start: offset, end: offset, last: offset, items: Vec::new(), files: None };
         let Some(file) = self.file(id) else {
             return out;
         };
@@ -306,12 +421,24 @@ impl Project {
         };
         if file.kind == FileKind::Bib {
             self.complete_entry(id, file, offset, limit, &mut out);
+            out.end = offset + rest_of_name(after);
+            out.last = out.end;
             return out;
         }
         // What TeX reads as it is has no commands.
         let raw = file.scan.raw.partition_point(|range| range.1 < offset as u32);
-        if file.scan.raw.get(raw).is_some_and(|range| (range.0 as usize) < offset && offset < range.1 as usize) {
-            return out;
+        if let Some(range) =
+            file.scan.raw.get(raw).filter(|range| (range.0 as usize) < offset && offset < range.1 as usize)
+        {
+            // Except for the settings of a listing: `\begin{lstlisting}[|`
+            let inside = &text[range.0 as usize..offset];
+            let owner = text[..range.0 as usize].rsplit_once("\\begin{").map_or("", |(_, name)| name);
+            let own = inside.rsplit_once(']').map_or(inside, |(_, rest)| rest);
+            let settings = (own.starts_with('[') || own.starts_with('{') && !own.contains('}'))
+                && !known().settings(owner.strip_suffix('}').unwrap_or_default()).is_empty();
+            if !settings {
+                return out;
+            }
         }
         let line = before.rfind('\n').map_or(0, |at| at + 1);
         if let Some(at) = comment(&before[line..]) {
@@ -328,7 +455,9 @@ impl Project {
         let slashes = before[..word].bytes().rev().take_while(|&byte| byte == b'\\').count();
         if slashes % 2 == 1 {
             out.start = word;
-            out.items = self.commands(id, file, offset, &before[word..], after, limit);
+            let letter = |letter: char| letter.is_ascii_alphabetic() || letter == '@';
+            out.last = offset + after.len() - after.trim_start_matches(letter).len();
+            out.items = self.commands(id, file, offset, (&before[..word - 1], &before[word..], after), limit);
             return out;
         }
         let from = offset.saturating_sub(6000);
@@ -337,6 +466,8 @@ impl Project {
             return out;
         };
         place.open += from;
+        out.end = offset + rest_of_name(after);
+        out.last = out.end;
         self.complete_argument(id, file, &place, offset, limit, &mut out);
         out
     }
@@ -358,6 +489,17 @@ impl Project {
         let whole = place.open + inside.len() - inside.trim_start().len();
         out.start = start;
         let role = table().role(hash(place.command.as_bytes())).filter(|_| !place.environment);
+        if place.optional && place.before.is_empty() && role == Some(Role::RefOption) {
+            out.items = self.names(id, Space::Label, typed, ("", ""), limit);
+            return;
+        }
+        // `\newtheorem{lemma}[theorem]{Lemma}[section]`
+        if place.optional && matches!(place.command, "newtheorem" | "newcounter") {
+            let mut list = List::new(typed);
+            self.counters(id, &mut list);
+            out.items = list.finish(limit);
+            return;
+        }
         if place.optional || self.takes_settings(place) {
             return self.settings(id, file, place, (start, offset), limit, out);
         }
@@ -391,6 +533,8 @@ impl Project {
             }
             Some(role @ (Role::Package | Role::Class)) if first => {
                 let ending = if role == Role::Package { ".sty" } else { ".cls" };
+                let usage = &known().usage;
+                list = list.by_usage(if role == Role::Package { &usage.packages } else { &usage.classes });
                 for (_, own) in self.files() {
                     let name = own.path.file_name().and_then(|name| name.to_str()).unwrap_or_default();
                     if let Some(name) = name.strip_suffix(ending) {
@@ -400,7 +544,8 @@ impl Project {
                 let described = &known().packages;
                 if let Some(installed) = self.installed() {
                     for name in installed.names(ending) {
-                        let class = if described.contains(&name) { 1 } else { 2 };
+                        let common = list.usage.is_some_and(|usage| usage.contains_key(&hash(name.as_bytes())));
+                        let class = if common || described.contains(&name) { 1 } else { 2 };
                         list.add(class, name, Sort::Package, Source::None);
                     }
                     // Those that are here are in the list already.
@@ -412,6 +557,8 @@ impl Project {
                 }
             }
             Some(Role::Library(number)) if first => {
+                let usage = &known().usage;
+                list = list.by_usage(if number == 4 { &usage.themes } else { &usage.libraries });
                 for (before, after) in NAMED[usize::from(number)] {
                     for name in self.installed().into_iter().flat_map(|installed| installed.names(after)) {
                         if let Some(name) = name.strip_prefix(before) {
@@ -426,11 +573,24 @@ impl Project {
             Some(Role::Import(_)) => (out.start, out.files) = (whole, files(&["tex"], true)),
             Some(Role::BibList) if first => out.files = files(&["bib"], true),
             Some(Role::BibResource) if first => (out.start, out.files) = (whole, files(&["bib"], false)),
-            Some(Role::Graphics) => (out.start, out.files) = (whole, files(IMAGES, true)),
-            Some(Role::Listing) => (out.start, out.files) = (whole, files(&[], false)),
+            Some(Role::Graphics) => {
+                let endings = match place.command {
+                    "includepdf" => &IMAGES[..1],
+                    "includesvg" => &["svg"],
+                    _ => IMAGES,
+                };
+                (out.start, out.files) = (whole, files(endings, true));
+            }
+            Some(Role::Listing(groups)) if place.groups == usize::from(groups) => {
+                let endings: &[&str] = if place.command == "includestandalone" { &["tex", "pdf"] } else { &[] };
+                (out.start, out.files) = (whole, files(endings, !endings.is_empty()));
+            }
+            Some(Role::Only) => out.files = files(&["tex"], true),
             _ => match place.command {
-                "includesvg" | "includepdf" | "includestandalone" => {
-                    (out.start, out.files) = (whole, files(IMAGES, false));
+                "minted" | "mint" | "mintinline" | "inputminted" | "newminted" | "newmintinline"
+                    if place.groups == 0 =>
+                {
+                    list.words(MINTED.split_whitespace(), Sort::Value);
                 }
                 "graphicspath" => (out.start, out.files) = (whole, files(&["/"], false)),
                 "pagestyle" | "thispagestyle" => {
@@ -438,6 +598,7 @@ impl Project {
                     if self.loads(id, "fancyhdr") {
                         list.words(["fancy"], Sort::Value);
                     }
+                    self.named_by(id, "\\fancypagestyle", &mut list);
                 }
                 "definecolor" | "providecolor" | "definecolorset" if place.groups == 1 => {
                     list.words(["HTML", "RGB", "rgb", "cmyk", "gray", "named", "wave", "hsb"], Sort::Value);
@@ -447,13 +608,14 @@ impl Project {
                 | "fcolorbox" | "colorlet"
                     if first || matches!(place.command, "fcolorbox" | "colorlet") =>
                 {
-                    self.colors(id, &mut list);
+                    out.start = self.colors(id, start, &mut list);
                 }
                 "setcounter" | "addtocounter" | "stepcounter" | "refstepcounter" | "value" | "arabic" | "roman"
-                | "Roman" | "alph" | "Alph" | "counterwithin" | "counterwithout" | "numberwithin"
-                    if first =>
+                | "Roman" | "alph" | "Alph" | "fnsymbol" | "usecounter" | "counterwithin" | "counterwithout"
+                | "numberwithin"
+                    if first || matches!(place.command, "counterwithin" | "counterwithout" | "numberwithin") =>
                 {
-                    list.words(COUNTERS.iter().copied(), Sort::Value);
+                    self.counters(id, &mut list);
                 }
                 "selectlanguage" | "foreignlanguage" | "setdefaultlanguage" | "setmainlanguage"
                 | "setotherlanguage"
@@ -478,6 +640,14 @@ impl Project {
         (prefix, suffix): (&str, &str),
         limit: usize,
     ) -> Vec<Completion<'_>> {
+        // What a label or a term is about, for those who do not know its name.
+        let about = |file: &File, fact: &Fact| {
+            typed.len() > 1
+                && match space {
+                    Space::Label | Space::Term => contains(&self.described(file, fact), typed),
+                    _ => contains(&file.text[fact.end as usize..fact.to as usize], typed),
+                }
+        };
         let mut found: Vec<(u8, FileId, &File, &Fact)> = Vec::new();
         for id in self.siblings(id) {
             let Some(file) = self.file(id) else { continue };
@@ -491,10 +661,10 @@ impl Project {
                 };
                 if name.starts_with(typed) {
                     found.push((0, id, file, fact));
-                } else if contains(name, typed)
-                    || (space != Space::Label && contains(&file.text[fact.end as usize..fact.to as usize], typed))
-                {
+                } else if contains(name, typed) {
                     found.push((1, id, file, fact));
+                } else if about(file, fact) {
+                    found.push((2, id, file, fact));
                 }
             }
         }
@@ -530,22 +700,27 @@ impl Project {
         items.collect()
     }
 
-    /// `after` is the text behind the cursor.
+    /// What is in front of the command, what is typed of it, and what is behind
+    /// the cursor.
     fn commands<'a>(
         &'a self,
         id: FileId,
         file: &'a File,
         offset: usize,
-        typed: &'a str,
-        after: &str,
+        (before, typed, after): (&str, &'a str, &str),
         limit: usize,
     ) -> Vec<Completion<'a>> {
-        let mut list = List::new(typed);
+        let mut list = List::new(typed).by_usage(&known().usage.commands);
         for &short in &file.scan.uses.hash {
             *list.counts.entry(short).or_default() += 1;
         }
+        // Without the one that is being typed.
+        if let Some(count) = list.counts.get_mut(&(hash(typed.as_bytes()) as u32)) {
+            *count = count.saturating_sub(1);
+        }
         // Somebody who changes a name keeps its arguments.
-        let bare = after.trim_start_matches(|letter: char| letter.is_ascii_alphabetic()).starts_with(['{', '[']);
+        let bare = after.trim_start_matches(|letter: char| letter.is_ascii_alphabetic()).starts_with(['{', '['])
+            || wants_name(before);
         let snippet = |name: &str, signature: &str| {
             let stops = if bare { String::new() } else { stops(signature, 1) };
             (!stops.is_empty()).then(|| format!("{name}{stops}"))
@@ -554,6 +729,17 @@ impl Project {
         for fact in &file.scan.facts {
             if fact.kind == Kind::Local && (fact.from as usize) < offset && offset <= fact.to as usize {
                 list.add(0, file.str(fact), Sort::Command, Source::Text("variable of a loop".into()));
+            }
+        }
+        let start = (before.len().saturating_sub(300)..).find(|&at| before.is_char_boundary(at)).unwrap_or_default();
+        if self.loads(id, "siunitx") && place(&before[start..]).is_some_and(|place| MEASURES.contains(&place.command)) {
+            for name in self.names_after(id, "\\DeclareSIUnit") {
+                list.add(0, name.trim_start_matches('\\'), Sort::Command, Source::Text("unit of this project".into()));
+            }
+            for unit in UNITS.split_whitespace() {
+                if let Some(item) = list.add(0, unit, Sort::Command, Source::Text("unit".into())) {
+                    item.package = "siunitx";
+                }
             }
         }
         for file in self.siblings(id).into_iter().filter_map(|id| self.file(id)) {
@@ -603,7 +789,7 @@ impl Project {
         limit: usize,
         out: &mut Answer<'a>,
     ) {
-        let mut list = List::new(typed);
+        let mut list = List::new(typed).by_usage(&known().usage.environments);
         if !begins {
             // Only one name closes what is open.
             let mut open: Vec<&Fact> = Vec::new();
@@ -684,13 +870,87 @@ impl Project {
         (None, found.map(|(file, item)| stops(file.signature(item), 1)).unwrap_or_default())
     }
 
-    fn colors<'a>(&'a self, id: FileId, list: &mut List<'a>) {
+    /// What a definition is about, from the last time if it has not changed.
+    pub(crate) fn described(&self, file: &File, fact: &Fact) -> String {
+        let mut known = file.described.lock().unwrap_or_else(PoisonError::into_inner);
+        let new = || {
+            let mut new = String::new();
+            self.describe(file, fact, &mut new);
+            new
+        };
+        known.entry(fact.start).or_insert_with(new).clone()
+    }
+
+    /// Names behind a command of the project's files, as in
+    /// `\lstdefinestyle{name}` or `\DeclareSIUnit\name`.
+    fn names_after<'a>(&'a self, id: FileId, command: &str) -> Vec<&'a str> {
+        let mut out = Vec::new();
+        for file in self.siblings(id).into_iter().filter_map(|id| self.file(id)) {
+            for at in memchr::memmem::find_iter(file.text.as_bytes(), command) {
+                let rest = file.text[at + command.len()..].trim_start_matches('*');
+                let rest = match rest.strip_prefix('[') {
+                    Some(rest) => rest.split_once(']').map_or("", |(_, rest)| rest),
+                    None => rest,
+                };
+                let name = match rest.strip_prefix('{') {
+                    Some(rest) => rest.split('}').next().unwrap_or_default(),
+                    None if rest.starts_with('\\') => {
+                        let end = rest[1..].find(|letter: char| !letter.is_ascii_alphabetic());
+                        &rest[..end.map_or(rest.len(), |end| end + 1)]
+                    }
+                    None => "",
+                };
+                if !name.is_empty() && name.len() < 60 && !name.contains('#') {
+                    out.push(name);
+                }
+            }
+        }
+        out
+    }
+
+    fn named_by<'a>(&'a self, id: FileId, command: &str, list: &mut List<'a>) {
+        for name in self.names_after(id, command) {
+            list.add(0, name, Sort::Value, Source::Text("in this project".into()));
+        }
+    }
+
+    fn counters<'a>(&'a self, id: FileId, list: &mut List<'a>) {
+        for file in self.siblings(id).into_iter().filter_map(|id| self.file(id)) {
+            for fact in &file.scan.facts {
+                let theorem = || {
+                    let source = &file.text[fact.from as usize..];
+                    source.starts_with("\\newtheorem") || source.starts_with("\\declaretheorem")
+                };
+                if fact.kind == Kind::Counter || fact.kind == Kind::EnvDef && theorem() {
+                    list.add(0, file.str(fact), Sort::Value, Source::Fact(file, fact));
+                }
+            }
+        }
+        for name in COUNTERS {
+            list.add(1, *name, Sort::Value, Source::None);
+        }
+    }
+
+    /// Colors at `start`, which has what is typed in the list. In `red!50!blue`
+    /// only the last part counts. Returns where that starts.
+    fn colors<'a>(&'a self, id: FileId, start: usize, list: &mut List<'a>) -> usize {
+        let mixed = list.typed.rfind('!').map_or(0, |at| at + 1);
+        list.typed = &list.typed[mixed..];
+        if mixed > 0 && list.typed.is_empty() {
+            return start + mixed;
+        }
         for file in self.siblings(id).into_iter().filter_map(|id| self.file(id)) {
             for color in crate::look::colors(&file.text) {
                 list.add(0, color.name, Sort::Color, Source::Text(color.shown().into()));
             }
         }
-        list.words(COLORS.iter().copied(), Sort::Color);
+        for name in self.names_after(id, "\\colorlet") {
+            list.add(0, name, Sort::Color, Source::None);
+        }
+        for name in COLORS {
+            list.add(1, *name, Sort::Color, Source::None);
+        }
+        start + mixed
     }
 
     fn takes_settings(&self, place: &Place) -> bool {
@@ -745,10 +1005,13 @@ impl Project {
             out.start = offset - value.len();
             let mut list = List::new(value);
             list.words(own.iter().filter_map(|keys| keys.get(key)).flatten().map(String::as_str), Sort::Value);
+            let start = out.start;
             for value in keys.iter().find(|found| found.name == key).into_iter().flat_map(|key| &key.values) {
                 match &**value {
                     "@bool" => list.words(["true", "false"], Sort::Value),
-                    "@color" => self.colors(id, &mut list),
+                    "@color" => out.start = self.colors(id, start, &mut list),
+                    "@languages" => self.named_by(id, "\\lstdefinelanguage", &mut list),
+                    "@styles" => self.named_by(id, "\\lstdefinestyle", &mut list),
                     "@length" => list.words(["\\textwidth", "\\linewidth", "\\columnwidth"], Sort::Value),
                     value => list.words([value], Sort::Value),
                 }
@@ -757,22 +1020,35 @@ impl Project {
             return;
         }
         let mut list = List::new(typed);
-        let mut add = |class: u8, name: &'a str, needs: bool| {
+        let followed = file.text[out.end..].trim_start().starts_with('=');
+        let mut add = |class: u8, name: Cow<'a, str>, needs: bool| {
+            let snippet = (needs && !followed).then(|| format!("{}=$0", escape(&name)));
             if let Some(item) = list.add(class, name, Sort::Key, Source::None) {
-                item.snippet = needs.then(|| format!("{}=$0", escape(name)));
+                item.snippet = snippet;
             }
         };
         for (key, values) in own.into_iter().flatten() {
-            add(0, key, !values.is_empty());
+            add(0, key.as_str().into(), !values.is_empty());
         }
-        for key in keys {
-            add(0, &key.name, key.needs);
+        for key in keys.iter().filter(|key| key.name != "@color") {
+            add(0, key.name.as_str().into(), key.needs);
         }
         if package {
+            let mut files = self.files();
+            let found = files.find(|(_, file)| file.path.file_name().is_some_and(|found| found == name.as_str()));
+            for name in found.map(|(_, file)| crate::library::options_of(&file.text)).into_iter().flatten() {
+                add(0, name.into(), false);
+            }
             let ask = name.as_str();
             for summary in self.reaches(id).flat_map(|reach| &reach.files).filter(|summary| summary.file_name() == ask)
             {
-                summary.options().for_each(|name| add(1, name, false));
+                summary.options().for_each(|name| add(1, name.into(), false));
+            }
+        }
+        if keys.iter().any(|key| key.name == "@color") {
+            let from = self.colors(id, start, &mut list);
+            if from > start {
+                out.start = from;
             }
         }
         out.items = list.finish(limit);
@@ -788,11 +1064,13 @@ impl Project {
         out.start = start;
         let mut list = List::new(typed);
         let before = text[..start].trim_end_matches([' ', '\t']);
+        let biblatex = self.uses_biblatex(id);
         if before.ends_with('@') {
             for kind in &known().entries {
-                let needed = kind.required.iter().map(|names| names[0]).enumerate();
+                let needed = kind.required.iter().map(|names| kind.fitting(names, biblatex)[0]).enumerate();
                 let fields: String = needed.map(|(at, name)| format!(",\n\t{name} = {{${}}}", at + 2)).collect();
-                if let Some(item) = list.add(0, kind.name, Sort::Environment, Source::None)
+                let class = u8::from(!biblatex && !kind.is_classic());
+                if let Some(item) = list.add(class, kind.name, Sort::Environment, Source::None)
                     && !text[offset..].trim_start().starts_with(['{', '('])
                 {
                     item.snippet = Some(format!("{}{{$1{fields},\n}}", kind.name));
@@ -825,11 +1103,17 @@ impl Project {
             }
         }
         let Some(equals) = value else {
-            let used: Vec<String> = entry.fields.iter().map(|field| part(field.name).to_ascii_lowercase()).collect();
+            let others = entry.fields.iter().filter(|field| field.name.0 != start);
+            let used: Vec<String> = others.map(|field| part(field.name).to_ascii_lowercase()).collect();
             let kind = known().entry(part(entry.kind));
-            let first = kind.into_iter().flat_map(|kind| kind.required.iter().flatten().map(|name| (0, *name)));
-            let common = kind.into_iter().flat_map(|kind| kind.common.iter().map(|name| (1, *name)));
-            let equals = text[offset..].trim_start().starts_with('=');
+            let fitting = |all: fn(&'static EntryType) -> &'static [Vec<&'static str>]| {
+                kind.into_iter()
+                    .flat_map(move |kind| all(kind).iter().flat_map(move |names| kind.fitting(names, biblatex)))
+            };
+            let first = fitting(|kind| &kind.required).map(|name| (0, name));
+            let common = fitting(|kind| &kind.common).map(|name| (1, name));
+            let rest = &text[offset..];
+            let equals = rest[rest_of_name(rest)..].trim_start().starts_with('=');
             for (class, name) in first.chain(common).chain(known().fields.iter().map(|name| (2, *name))) {
                 if (typed.eq_ignore_ascii_case(name) || !used.iter().any(|field| field == name))
                     && let Some(item) = list.add(class, name, Sort::Key, Source::None)
@@ -844,7 +1128,7 @@ impl Project {
         let name = text[entry.open..equals].trim_end();
         let name = &name[name.trim_end_matches(|letter: char| letter.is_ascii_alphanumeric()).len()..];
         let name = name.to_ascii_lowercase();
-        if matches!(name.as_str(), "crossref" | "xref" | "xdata" | "related" | "entryset") {
+        if crate::bib::LINKS.contains(&name.as_str()) {
             out.items = self.names(id, Space::Entry, typed, ("", ""), limit);
         } else if depth == 0 && !quoted {
             for file in

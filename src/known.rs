@@ -1,6 +1,6 @@
 //! What is known about LaTeX and BibTeX without looking at an installation:
 //! the tables in `data/`, written for this project.
-use crate::hash::{HashedMap, hash};
+use crate::hash::{HashedMap, ShortSet, hash};
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
@@ -21,10 +21,12 @@ pub enum Holds {
 impl Holds {
     fn of(argument: &str) -> Self {
         match argument {
-            "text" | "title" | "short" | "caption" | "tag" | "even" => Self::Prose,
+            "text" | "title" | "short" | "caption" | "tag" | "even" | "condition" => Self::Prose,
             "body" | "num" | "den" | "top" | "bottom" | "base" | "radicand" | "index" => Self::Same,
             "math" => Self::Math,
-            "definition" | "code" | "begin" | "end" | "expression" | "formula" => Self::Code,
+            "definition" | "code" | "block" | "then" | "else" | "begin" | "end" | "expression" | "formula" => {
+                Self::Code
+            }
             _ => Self::Name,
         }
     }
@@ -102,7 +104,48 @@ pub struct EntryType {
     pub name: &'static str,
     /// Each with its alternatives.
     pub required: Vec<Vec<&'static str>>,
-    pub common: Vec<&'static str>,
+    pub common: Vec<Vec<&'static str>>,
+}
+
+/// Fields that have another name in biblatex, which comes first.
+const RENAMED: [(&str, &str); 4] =
+    [("journaltitle", "journal"), ("date", "year"), ("location", "address"), ("institution", "school")];
+
+impl EntryType {
+    /// Alternatives without the names that people do not use for this type with
+    /// biblatex, or with BibTeX.
+    pub fn fitting(&self, names: &[&'static str], biblatex: bool) -> Vec<&'static str> {
+        let mut out = names.to_vec();
+        for (new, old) in RENAMED {
+            if names.contains(&new) && names.contains(&old) {
+                // BibTeX has both, each for its types.
+                let new_one = biblatex || old == "school" && !self.name.ends_with("thesis");
+                out.retain(|name| *name != if new_one { old } else { new });
+            }
+        }
+        out
+    }
+
+    /// Whether BibTeX has this type, too.
+    pub fn is_classic(&self) -> bool {
+        const CLASSIC: &[&str] = &[
+            "article",
+            "book",
+            "booklet",
+            "conference",
+            "inbook",
+            "incollection",
+            "inproceedings",
+            "manual",
+            "mastersthesis",
+            "misc",
+            "phdthesis",
+            "proceedings",
+            "techreport",
+            "unpublished",
+        ];
+        CLASSIC.contains(&self.name)
+    }
 }
 
 /// A setting between commas.
@@ -113,11 +156,28 @@ pub struct Key {
     pub values: Vec<String>,
 }
 
+/// What people use most, the most common first.
+#[derive(Default)]
+pub struct Usage {
+    pub packages: HashedMap<u16>,
+    pub classes: HashedMap<u16>,
+    pub themes: HashedMap<u16>,
+    pub libraries: HashedMap<u16>,
+    pub environments: HashedMap<u16>,
+    pub commands: HashedMap<u16>,
+}
+
 pub struct Known {
+    pub usage: Usage,
     settings: HashMap<&'static str, Vec<Key>>,
     pub items: Vec<Item>,
     pub packages: Vec<&'static str>,
+    /// Names of the items' packages that are classes.
+    pub classes: Vec<&'static str>,
     commands: HashedMap<Vec<u16>>,
+    /// The first half of the hashes of commands and environments that only
+    /// packages have.
+    pub foreign: ShortSet,
     environments: HashedMap<Vec<u16>>,
     pub entries: Vec<EntryType>,
     pub fields: Vec<&'static str>,
@@ -157,10 +217,13 @@ pub fn known() -> &'static Known {
     static KNOWN: OnceLock<Known> = OnceLock::new();
     KNOWN.get_or_init(|| {
         let mut out = Known {
+            usage: usage(include_str!("../data/usage.txt")),
             settings: HashMap::new(),
             items: Vec::new(),
             packages: Vec::new(),
+            classes: Vec::new(),
             commands: HashedMap::default(),
+            foreign: ShortSet::default(),
             environments: HashedMap::default(),
             entries: Vec::new(),
             fields: Vec::new(),
@@ -171,6 +234,23 @@ pub fn known() -> &'static Known {
         settings(include_str!("../data/options.txt"), &mut out);
         out
     })
+}
+
+fn usage(table: &str) -> Usage {
+    let mut out = Usage::default();
+    for (kind, names) in table.lines().filter_map(|line| line.split_once(": ")) {
+        let places = names.split(' ').map(|name| hash(name.as_bytes())).zip(0..).collect();
+        match kind {
+            "package" => out.packages = places,
+            "class" => out.classes = places,
+            "theme" => out.themes = places,
+            "library" => out.libraries = places,
+            "environment" => out.environments = places,
+            "command" => out.commands = places,
+            _ => {}
+        }
+    }
+    out
 }
 
 fn latex(table: &'static str, out: &mut Known) {
@@ -187,7 +267,13 @@ fn latex(table: &'static str, out: &mut Known) {
     for line in table.lines().filter(|line| !line.starts_with('#')) {
         if let Some(name) = line.strip_prefix('[') {
             package = name.trim_end_matches(']');
-            packages.push(package);
+            match package.strip_suffix(".cls") {
+                Some(class) => {
+                    package = class;
+                    out.classes.push(class);
+                }
+                None => packages.push(package),
+            }
         } else if let Some(symbols) = line.strip_prefix("= ") {
             let mut words = symbols.split(' ');
             while let (Some(name), Some(about)) = (words.next(), words.next()) {
@@ -227,6 +313,10 @@ fn latex(table: &'static str, out: &mut Known) {
     }
     packages.retain(|name| !name.is_empty());
     out.packages = packages;
+    // `align*` is as foreign as `align`, and every environment is a command.
+    let name = |item: &Item| hash(item.name.trim_end_matches('*').as_bytes()) as u32;
+    let own: ShortSet = out.items.iter().filter(|item| item.package.is_empty()).map(name).collect();
+    out.foreign = out.items.iter().map(name).filter(|name| !own.contains(name)).collect();
 }
 
 fn settings(table: &'static str, out: &mut Known) {
@@ -277,8 +367,9 @@ fn bibtex(table: &'static str, out: &mut Known) {
                 let (required, common) = rest.split_once(';').unwrap_or((rest, ""));
                 let required: Vec<Vec<&str>> =
                     required.split_whitespace().map(|field| field.split('|').collect()).collect();
-                let common: Vec<&str> = common.split_whitespace().collect();
-                out.fields.extend(required.iter().flatten().chain(&common));
+                let common: Vec<Vec<&str>> =
+                    common.split_whitespace().map(|field| field.split('|').collect()).collect();
+                out.fields.extend(required.iter().chain(&common).flatten());
                 out.entries.push(EntryType { name, required, common });
             }
         }

@@ -2,15 +2,22 @@
 //! and agents both read, and the same facts as JSON with `--json`.
 mod show;
 
+/// A line of the result.
+macro_rules! say {
+    ($($part:tt)*) => { say(&(format!($($part)*) + "\n")) };
+}
+
 use serde_json::{Value, json};
 use show::{Output, Paint};
+use std::collections::{BTreeMap, HashSet};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use texls::config;
-use texls::disk::{Disk, Settings};
+use texls::disk::{self, Disk, Settings};
 use texls::format::Part;
 use texls::installed::{Installed, Search};
+use texls::known::known;
 use texls::project::{FileId, FileKind, Project, Space, normal, scan_file};
 use texls::query::{Name, Site, Symbol};
 use texls::rules::{self, Severity};
@@ -38,7 +45,8 @@ tex-ls: LaTeX language server and project queries
 NAME is a label (sec:intro), a bibliography key (knuth84), an environment or a
 macro (\\norm). PATH `-` is standard input for `check` and `format`.
 
-  --root DIR                the project (default: the current directory)
+  --root DIR                the project (default: that of the current folder,
+                            see below)
   --output KIND             full: with the lines of the source, as in a terminal;
                             concise: a line for each; json; github: annotations
   --json                    the same as --output json
@@ -60,11 +68,37 @@ macro (\\norm). PATH `-` is standard input for `check` and `format`.
           --math-wrap auto|preserve|single-line|break,
           --line-ending auto|lf|crlf|native
 
+Without --root, the project is the closest folder at or above the current one that
+has a tex-ls.toml or else a main file, within the repository. Without a PATH,
+`check` and `format --check` are for the current folder and what is below it.
+
 Exit status: 0 nothing found wrong, 1 problems or no match, 2 wrong usage.";
+
+/// Writes to standard output. Whoever reads it can have seen enough, as `head`
+/// has, and that is no mistake.
+fn say(text: &str) {
+    if std::io::stdout().write_all(text.as_bytes()).is_err() {
+        std::process::exit(141);
+    }
+}
+
+/// A path as people would write it in the folder `here`.
+fn relative(path: &Path, here: &Path) -> String {
+    let same = path.components().zip(here.components()).take_while(|(a, b)| a == b).count();
+    let shared: PathBuf = here.components().take(same).collect();
+    // From the top of the disk, every path is short.
+    if shared.parent().is_none() && here.parent().is_some() {
+        return slashed(path);
+    }
+    let up = here.components().skip(same).map(|_| "..");
+    let down: PathBuf = up.map(PathBuf::from).chain([path.components().skip(same).collect()]).collect();
+    slashed(&down)
+}
 
 struct Cli {
     project: Project,
-    root: PathBuf,
+    /// The folder that paths start in.
+    here: PathBuf,
     json: bool,
     output: Output,
     paint: Paint,
@@ -176,14 +210,28 @@ fn fail(message: impl std::fmt::Display) -> ExitCode {
     ExitCode::from(2)
 }
 
+/// What was wrong with a command that is none, or that lacks its words.
+fn usage(command: Option<&str>) -> ExitCode {
+    let Some(command) = command else {
+        eprintln!("{HELP}");
+        return ExitCode::from(2);
+    };
+    let line =
+        HELP.lines().find(|line| line.strip_prefix("  ").and_then(|line| line.split(' ').next()) == Some(command));
+    match line.and_then(|line| line.trim_start().split("  ").next()) {
+        Some(line) => fail(format!("usage: tex-ls {line}")),
+        None => fail(format!("there is no command `{command}`; tex-ls --help lists them")),
+    }
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|arg| arg == "--help" || arg == "-h") || args == ["help"] {
-        println!("{HELP}");
+        say!("{HELP}");
         return ExitCode::SUCCESS;
     }
     if args == ["--version"] || args == ["-V"] {
-        println!("tex-ls {}", env!("CARGO_PKG_VERSION"));
+        say!("tex-ls {}", env!("CARGO_PKG_VERSION"));
         return ExitCode::SUCCESS;
     }
     let options = match Options::read(args.into_iter()) {
@@ -217,6 +265,9 @@ fn main() -> ExitCode {
             let made = how.open(here.join(config::FILE_NAME));
             return match made.and_then(|mut file| file.write_all(config::EXAMPLE.as_bytes())) {
                 Ok(()) => ExitCode::SUCCESS,
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                    fail(format!("there is a {}; --force replaces it", config::FILE_NAME))
+                }
                 Err(error) => fail(format!("{}: {error}", config::FILE_NAME)),
             };
         }
@@ -242,9 +293,18 @@ fn main() -> ExitCode {
                 }
             };
         }
+        ["explain", ..] if output == Output::Json && !words.get(1).is_some_and(|name| name.starts_with('\\')) => {
+            let rules = rules::RULES.iter().filter(|rule| words.get(1).is_none_or(|name| *name == rule.id));
+            let rules: Vec<Value> = rules.map(|rule| json!({"rule": rule.id, "severity": rule.severity.name(), "on": rule.on, "about": rule.about})).collect();
+            if rules.is_empty() {
+                return fail(format!("there is no rule `{}`", words[1]));
+            }
+            say!("{}", Value::from(rules));
+            return ExitCode::SUCCESS;
+        }
         ["explain"] => {
             for rule in rules::RULES {
-                println!(
+                say!(
                     "{:26} {:12} {}{}",
                     rule.id,
                     rule.severity.name(),
@@ -259,15 +319,25 @@ fn main() -> ExitCode {
                 return fail(format!("there is no rule `{name}`"));
             };
             let state = if rule.on { "on" } else { "off, unless `select` in tex-ls.toml names it" };
-            println!("{}: {}\n\nSeverity: {}. By default it is {state}.", rule.id, rule.about, rule.severity.name());
+            say!("{}: {}\n\nSeverity: {}. By default it is {state}.", rule.id, rule.about, rule.severity.name());
             if rule.id != "parse" {
-                println!("To ignore it once, write `% tex-ls skip {}: reason` above the line.", rule.id);
+                say!("To ignore it once, write `% tex-ls skip {}: reason` above the line.", rule.id);
             }
             return ExitCode::SUCCESS;
         }
-        _ => {}
+        ["check" | "format", ..] | ["outline" | "symbols" | "def" | "refs" | "explain", _] | ["rename", _, _] => {}
+        _ => return usage(words.first().copied()),
+    }
+    if flag("--unsafe-fixes") && !flag("--fix") {
+        return fail("--unsafe-fixes needs --fix");
     }
     let edits = flag("--fix") || !flag("--check") && !flag("--diff");
+    let given = options.value("--root").map(|root| normal(&here.join(root)));
+    // Paths are those of the current folder, or of the project that was named.
+    let locate = |path: &str| {
+        let within = given.as_ref().map(|root| normal(&root.join(path))).filter(|path| path.exists());
+        within.unwrap_or_else(|| normal(&here.join(path)))
+    };
     let mut input = None;
     let mut parts = Vec::new();
     match words[..] {
@@ -281,7 +351,7 @@ fn main() -> ExitCode {
             }
             // An entry starts with `@`, and no document does.
             let usual = if text.trim_start().starts_with('@') { "stdin.bib" } else { "stdin.tex" };
-            parts.push(normal(&here.join(options.value("--stdin-filepath").unwrap_or(usual))));
+            parts.push(locate(options.value("--stdin-filepath").unwrap_or(usual)));
             input = Some(text);
         }
         // Filters pipe a text into a formatter without telling it. That must
@@ -289,10 +359,13 @@ fn main() -> ExitCode {
         ["format"] if edits => {
             return fail("name what to format: files, folders, `.` for the project or `-` for standard input");
         }
-        ["check" | "format", ref paths @ ..] => {
-            parts.extend(paths.iter().map(|path| normal(&here.join(path))));
+        ["check" | "format", ref paths @ ..] | ["outline", ref paths @ ..] => {
+            parts.extend(paths.iter().map(|path| locate(path)));
             if let Some(missing) = parts.iter().find(|path| !path.exists()) {
                 return fail(format!("{} does not exist", missing.display()));
+            }
+            if paths.is_empty() && given.is_none() {
+                parts.push(here.clone());
             }
         }
         _ => {}
@@ -300,16 +373,28 @@ fn main() -> ExitCode {
     if let Some(other) = parts.iter().find(|path| !path.is_dir() && FileKind::of(path).is_none()) {
         return fail(format!("{} is not a LaTeX or BibTeX file", other.display()));
     }
-    let mut root = normal(&here.join(options.value("--root").unwrap_or_default()));
-    // What is outside of the project is a project of its own.
-    if let Some(outside) = parts.iter().find(|path| !path.starts_with(&root)) {
-        root = normal(&if outside.is_dir() { outside.clone() } else { outside.with_file_name("") });
-    }
+    let root = given.unwrap_or_else(|| disk::project_root(&here));
     if !root.exists() {
         return fail(format!("{} does not exist", root.display()));
     }
-    let mut project = Project::new(vec![root.clone()]);
+    // What is outside of the project belongs to one of its own.
+    let mut roots = Vec::new();
+    if parts.is_empty() || parts.iter().any(|path| path.starts_with(&root)) {
+        roots.push(root);
+    }
+    for path in &parts {
+        if !roots.iter().any(|root| path.starts_with(root)) {
+            let folder = if path.is_dir() { path } else { path.parent().unwrap_or(path) };
+            let root = disk::project_root(folder);
+            roots.retain(|inner| !inner.starts_with(&root));
+            roots.push(root);
+        }
+    }
+    let mut project = Project::new(roots);
+    project.exists = disk::exists();
     let mut disk = Disk::new(settings, Search::default());
+    disk.thorough =
+        parts.iter().any(|path| path.is_dir()) || matches!(words[..], ["refs" | "rename", ..] | ["check" | "format"]);
     disk.exclude = options.all("--exclude").map(str::to_owned).collect();
     // Asking for the installation takes longer than reading most projects.
     let asks = matches!(words[..], ["check" | "def" | "explain", ..]);
@@ -327,10 +412,9 @@ fn main() -> ExitCode {
         project.join();
         Disk::learn(&mut project);
     }
-    let base = if root.is_file() { root.parent().unwrap_or(&root).to_owned() } else { root };
     let mut cli = Cli {
         project,
-        root: base,
+        here: here.clone(),
         json: output == Output::Json,
         output,
         paint,
@@ -342,8 +426,15 @@ fn main() -> ExitCode {
         for (place, message) in &config.mistakes {
             let lines = line_starts(config.text.as_bytes());
             let (line, column) = position(&config.text, &lines, place.start, Encoding::Utf8);
-            eprintln!("{}:{}:{}: error: {message}", config.source.display(), line + 1, column + 1);
+            eprintln!("{}:{}:{}: error: {message}", cli.shown(&config.source), line + 1, column + 1);
             wrong = true;
+        }
+    }
+    let mut unread = false;
+    for (path, error) in &disk.unreadable {
+        if parts.is_empty() || parts.iter().any(|part| path.starts_with(part)) {
+            eprintln!("{}: cannot be read: {error}", cli.shown(path));
+            unread = true;
         }
     }
     let status = match words[..] {
@@ -364,12 +455,13 @@ fn main() -> ExitCode {
             if let Err(message) = cli.project.restyle(&options.style()) {
                 return fail(message);
             }
-            return match input {
+            let status = match input {
                 Some(_) if edits => cli.format_input(&parts[0]),
                 _ => cli.format(&parts, !edits, flag("--diff")),
             };
+            return if unread && status == ExitCode::SUCCESS { ExitCode::FAILURE } else { status };
         }
-        ["outline", file] => match cli.project.id(&normal(&here.join(file))) {
+        ["outline", file] => match cli.project.id(&parts[0]) {
             Some(id) => cli.symbols(&cli.project.outline(id)),
             None => return fail(format!("{file} is not part of the project")),
         },
@@ -378,21 +470,21 @@ fn main() -> ExitCode {
         ["explain", name] => cli.explain(&name[1..]),
         ["refs", name] => cli.sites(name, |name| cli.project.references(name)),
         ["rename", old, new] => cli.rename(old, new, flag("--write")),
-        _ => {
-            eprintln!("{HELP}");
-            return ExitCode::from(2);
-        }
+        _ => unreachable!("only commands get here"),
     };
-    if wrong && status == ExitCode::SUCCESS { ExitCode::from(2) } else { status }
+    match status == ExitCode::SUCCESS {
+        true if wrong => ExitCode::from(2),
+        true if unread && words[0] == "check" => ExitCode::FAILURE,
+        _ => status,
+    }
 }
 
 impl Cli {
     fn place(&self, id: FileId, start: u32, end: u32) -> (String, Value) {
         let file = self.project.file(id).expect("file of a result");
-        let path = file.path.strip_prefix(&self.root).unwrap_or(&file.path);
+        let path = self.shown(&file.path);
         let at = |offset: u32| position(&file.text, &file.scan.lines, offset as usize, Encoding::Utf8);
         let (a, b) = (at(start), at(end));
-        let path = slashed(path);
         let shown = format!("{path}:{}:{}", a.0 + 1, a.1 + 1);
         let value = json!({"path": path, "line": a.0 + 1, "column": a.1 + 1, "endLine": b.0 + 1, "endColumn": b.1 + 1});
         (shown, value)
@@ -407,7 +499,7 @@ impl Cli {
 
     fn print(&self, items: Vec<Value>) {
         if self.json {
-            println!("{}", Value::from(items));
+            say!("{}", Value::from(items));
         }
     }
 
@@ -436,15 +528,15 @@ impl Cli {
                 let severity = found.severity.name();
                 if self.output == Output::Github {
                     let at = |name: &str| value[name].as_u64().unwrap_or(1) as u32;
-                    println!(
+                    say!(
                         "{}",
                         show::github(value["path"].as_str().unwrap_or_default(), at("line"), at("column"), &found)
                     );
                 } else if !self.json {
-                    println!("{}", self.paint.head(&place, &found));
+                    say!("{}", self.paint.head(&place, &found));
                 }
                 if self.output == Output::Full {
-                    println!(
+                    say!(
                         "{}",
                         self.paint.body(&self.project, id, &found, |id, start, end| self.place(id, start, end).0)
                     );
@@ -460,9 +552,9 @@ impl Cli {
                     value["related"]["message"] = about.into();
                 }
                 if let Some(fix) = found.fix {
-                    let edits = fix.edits.iter().map(|(start, end, new)| {
-                        let mut edit = self.place(id, *start, *end).1;
-                        edit["newText"] = new.as_str().into();
+                    let edits = self.project.edits(id, &fix).into_iter().map(|(id, start, end, new)| {
+                        let mut edit = self.place(id, start, end).1;
+                        edit["newText"] = new.into();
                         edit
                     });
                     value["fix"] = json!({"title": fix.title, "safe": fix.safe, "edits": edits.collect::<Vec<_>>()});
@@ -490,7 +582,7 @@ impl Cli {
         let (mut changed, mut refused, mut items) = (0, 0, Vec::new());
         for id in self.chosen(parts) {
             let file = self.project.file(id).expect("just listed");
-            let path = slashed(file.path.strip_prefix(&self.root).unwrap_or(&file.path));
+            let path = self.shown(&file.path);
             let edits = match self.project.format(id, None, &Part::All) {
                 Ok(edits) => edits,
                 Err(reason) => {
@@ -509,15 +601,15 @@ impl Cli {
             }
             changed += 1;
             if self.json {
-                let mut item = json!({"path": path.to_string()});
+                let mut item = json!({"path": path});
                 if show {
-                    item["diff"] = diff(&path.to_string(), &file.text, &edits).into();
+                    item["diff"] = diff(&path, &file.text, &edits).into();
                 }
                 items.push(item);
             } else if show {
-                print!("{}", self.paint.diff(&diff(&path.to_string(), &file.text, &edits)));
+                say(&self.paint.diff(&diff(&path, &file.text, &edits)));
             } else {
-                println!("{path}");
+                say!("{path}");
             }
         }
         self.print(items);
@@ -538,11 +630,11 @@ impl Cli {
         let text = &self.project.file(id).expect("just added").text;
         match self.project.format(id, None, &Part::All) {
             Ok(edits) => {
-                print!("{}", apply(text, &edits));
+                say(&apply(text, &edits));
                 ExitCode::SUCCESS
             }
             Err(reason) => {
-                print!("{text}");
+                say(text);
                 fail(reason)
             }
         }
@@ -550,28 +642,50 @@ impl Cli {
 
     /// Makes fixes until none is left. One can make another one possible.
     fn fix(&mut self, parts: &[PathBuf], unsafe_too: bool) -> Result<(), String> {
+        // The text before, and how many edits were made.
+        let mut changed: BTreeMap<FileId, (String, usize)> = BTreeMap::new();
         for id in self.chosen(parts) {
-            let file = self.project.file(id).expect("just listed");
-            let (path, kind, old) = (file.path.clone(), file.kind, file.text.clone());
-            let mut count = 0;
+            let mut tried = HashSet::new();
             for _ in 0..10 {
-                let edits = self.project.fixes(id, unsafe_too);
+                let (mut edits, packages) = self.project.fixes(id, unsafe_too, &mut tried);
+                for package in packages {
+                    match self.project.load_site(id, package) {
+                        Some((file, at, new)) if file == id => edits.push((at, at, new)),
+                        Some((file, at, new)) => self.change(file, &[(at, at, new)], &mut changed),
+                        None => {}
+                    }
+                }
+                edits.sort_unstable();
+                self.change(id, &edits, &mut changed);
+                self.project.join();
+                Disk::learn(&mut self.project);
                 if edits.is_empty() {
                     break;
                 }
-                count += edits.len();
-                let text = apply(&self.project.file(id).expect("just listed").text, &edits);
-                let scan = scan_file(&text, kind, self.project.wrappers());
-                self.project.set(&path, text, scan, None);
-                self.project.join();
-            }
-            let new = &self.project.file(id).expect("just listed").text;
-            if *new != old {
-                replace(&path, &old, new).map_err(|error| format!("{}: {error}", path.display()))?;
-                eprintln!("{}: {count} edits", slashed(path.strip_prefix(&self.root).unwrap_or(&path)));
             }
         }
+        for (id, (old, count)) in changed {
+            let file = self.project.file(id).expect("just changed");
+            replace(&file.path, &old, &file.text)
+                .map_err(|error| format!("{}: {error}", relative(&file.path, &self.here)))?;
+            eprintln!("{}: {count} edits", self.shown(&file.path));
+        }
         Ok(())
+    }
+
+    fn change(&mut self, id: FileId, edits: &[(u32, u32, String)], changed: &mut BTreeMap<FileId, (String, usize)>) {
+        if edits.is_empty() {
+            return;
+        }
+        let file = self.project.file(id).expect("a file of the project");
+        let (path, kind, text) = (file.path.clone(), file.kind, apply(&file.text, edits));
+        changed.entry(id).or_insert_with(|| (file.text.clone(), 0)).1 += edits.len();
+        let scan = scan_file(&text, kind, self.project.wrappers());
+        self.project.set(&path, text, scan, None);
+    }
+
+    fn shown(&self, path: &Path) -> String {
+        relative(path, &self.here)
     }
 
     fn symbols(&self, symbols: &[Symbol]) -> ExitCode {
@@ -590,7 +704,7 @@ impl Cli {
         }
         fn show(cli: &Cli, symbol: &Symbol, depth: usize) {
             let detail = if symbol.detail.is_empty() { String::new() } else { format!(" ({})", symbol.detail) };
-            println!(
+            say!(
                 "{}{}: {}: {}{detail}",
                 "  ".repeat(depth),
                 cli.place(symbol.file, symbol.start, symbol.end).0,
@@ -619,7 +733,9 @@ impl Cli {
         let site = ids.find_map(|id| self.project.installed_site(id, word, word == spelling));
         let package = || {
             let installed = self.project.installed()?;
-            ["", ".sty", ".cls"].iter().find_map(|ending| installed.path(&format!("{word}{ending}")))
+            let is_class = !known().settings(&format!("{word}.cls")).is_empty();
+            let endings = if is_class { ["", ".cls", ".sty"] } else { ["", ".sty", ".cls"] };
+            endings.iter().find_map(|ending| installed.path(&format!("{word}{ending}")))
         };
         let Some((path, line)) = site.or_else(|| Some((package().filter(|_| word == spelling)?, 0))) else {
             return self.sites(spelling, own);
@@ -628,7 +744,7 @@ impl Cli {
         let text = String::from_utf8_lossy(&text);
         let text: String = text.lines().nth(line as usize).unwrap_or_default().trim().chars().take(160).collect();
         if !self.json {
-            println!("{}:{}: definition: {text}", slashed(&path), line + 1);
+            say!("{}:{}: definition: {text}", slashed(&path), line + 1);
         }
         self.print(vec![json!({"path": slashed(&path), "line": line + 1, "role": "definition", "text": text})]);
         ExitCode::SUCCESS
@@ -639,7 +755,11 @@ impl Cli {
         let mut ids = self.project.files().map(|(id, _)| id);
         match ids.find_map(|id| self.project.manual(id, word, Space::Macro)) {
             Some(text) => {
-                println!("{}", text.replace("```latex\n", "").replace("\n```", ""));
+                let text = text.replace("```latex\n", "").replace("\n```", "");
+                if !self.json {
+                    say!("{text}");
+                }
+                self.print(vec![json!({"name": format!("\\{word}"), "about": text})]);
                 ExitCode::SUCCESS
             }
             None => {
@@ -655,7 +775,7 @@ impl Cli {
             let (place, mut value) = self.place(site.file, site.start, site.end);
             let (role, text) = (if site.definition { "definition" } else { "use" }, self.line(site.file, site.start));
             if !self.json {
-                println!("{place}: {role}: {text}");
+                say!("{place}: {role}: {text}");
             }
             value["role"] = role.into();
             value["text"] = text.into();
@@ -686,16 +806,6 @@ impl Cli {
                 return ExitCode::from(1);
             }
         };
-        let mut items = Vec::new();
-        for (site, new) in &sites {
-            let (place, mut value) = self.place(site.file, site.start, site.end);
-            if !self.json {
-                println!("{place}: {}", if write { "renamed" } else { "would rename" });
-            }
-            value["newText"] = new.as_str().into();
-            items.push(value);
-        }
-        self.print(items);
         if write {
             for group in sites.chunk_by(|(a, _), (b, _)| a.file == b.file) {
                 let file = self.project.file(group[0].0.file).expect("file of a result");
@@ -704,11 +814,21 @@ impl Cli {
                     text.replace_range(site.start as usize..site.end as usize, new);
                 }
                 if let Err(error) = replace(&file.path, &file.text, &text) {
-                    eprintln!("tex-ls: {}: {error}", file.path.display());
+                    eprintln!("tex-ls: {}: {error}", self.shown(&file.path));
                     return ExitCode::from(2);
                 }
             }
         }
+        let mut items = Vec::new();
+        for (site, new) in &sites {
+            let (place, mut value) = self.place(site.file, site.start, site.end);
+            if !self.json {
+                say!("{place}: {}", if write { "renamed" } else { "would rename" });
+            }
+            value["newText"] = new.as_str().into();
+            items.push(value);
+        }
+        self.print(items);
         ExitCode::SUCCESS
     }
 }

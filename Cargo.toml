@@ -51,7 +51,6 @@ opt-level = 1
 [profile.release]
 lto = "fat"
 codegen-units = 1
-panic = "abort"
 strip = "symbols"
 
 [profile.browser]

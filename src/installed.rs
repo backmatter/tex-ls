@@ -49,8 +49,10 @@ pub struct Installed {
     owners: Vec<PathBuf>,
 }
 
-const ENDINGS: &[&str] =
-    &["tex", "ltx", "sty", "cls", "clo", "bib", "def", "cfg", "tikz", "bst", "bbx", "cbx", "lbx", "ldf", "fd"];
+const ENDINGS: &[&str] = &[
+    "tex", "ltx", "sty", "cls", "clo", "bib", "def", "cfg", "tikz", "bst", "bbx", "cbx", "lbx", "ldf", "fd", "pdf",
+    "png", "jpg", "eps",
+];
 
 /// The folders with lists of files, the one of the user, and those with settings.
 const QUESTIONS: [&str; 3] = ["--show-path=ls-R", "--var-value=TEXMFHOME", "--show-path=cnf"];

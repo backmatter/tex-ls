@@ -19,8 +19,10 @@ pub enum Role {
     Let,
     /// `\newif\ifx`, which also makes `\xtrue` and `\xfalse`.
     NewIf,
-    /// `\newcounter{x}`, which makes `\thex`.
+    /// `\newcounter{x}[y]`, which makes `\thex`.
     Counter,
+    /// Uses counters: `\setcounter{x}{1}`, or two of them.
+    Count(u8),
     /// Defines a command whose name is an argument, as `\csdef{x}` does.
     NamedDef,
     /// Uses one: `\csuse{x}`.
@@ -33,7 +35,11 @@ pub enum Role {
     DocumentEnvironment,
     Theorem,
     Box,
+    /// `\newtcbtheorem{x}{Title}{..}{thm}`, whose third argument is a label.
+    BoxTheorem,
     VerbatimEnvironment,
+    /// `\newminted{python}{..}` and its relatives, which make up a name.
+    Minted,
     Input,
     OptionalInput,
     IfFileExists,
@@ -43,8 +49,11 @@ pub enum Role {
     BibList,
     BibResource,
     BibItem,
+    /// `\includeonly{a,b}`
+    Only,
     Graphics,
-    Listing,
+    /// Prints a file as it is. The number is that of the groups before it.
+    Listing(u8),
     Verb,
     InlineCode(bool),
     RawArgument,
@@ -88,6 +97,8 @@ const ROLES: &[(Role, &str)] = &[
     (Let, "let futurelet newcount newdimen newskip newmuskip newtoks newbox newinsert newread newwrite newfam newlanguage newlength newsavebox newfont \
         chardef mathchardef countdef dimendef skipdef toksdef font NewCommandCopy RenewCommandCopy DeclareCommandCopy ProvideCommandCopy"),
     (NewIf, "newif"), (Counter, "newcounter"),
+    (Count(1), "setcounter addtocounter stepcounter refstepcounter value arabic roman Roman alph Alph fnsymbol usecounter"),
+    (Count(2), "counterwithin counterwithout numberwithin"),
     (NamedDef, "csdef csgdef csedef csxdef protected@csedef protected@csxdef cslet csletcs csgappto @namedef @xnamedef \
         SetKw SetKwData SetKwFunction SetKwInput SetKwInOut SetKwBlock SetKwFor SetKwRepeat SetKwProg SetKwComment SetKwIF SetKwSwitch"),
     (Loop, "foreach"), (NamedUse, "csname csuse nameuse @nameuse"),
@@ -98,18 +109,22 @@ const ROLES: &[(Role, &str)] = &[
     (NewEnvironment, "newenvironment renewenvironment newenvironmentx renewenvironmentx NewEnviron RenewEnviron"),
     (DocumentEnvironment, "NewDocumentEnvironment RenewDocumentEnvironment ProvideDocumentEnvironment DeclareDocumentEnvironment"),
     (Theorem, "newtheorem declaretheorem newmdenv newmdtheoremenv newfloat DeclareFloatingEnvironment"),
-    (Box, "newtcolorbox renewtcolorbox newtcbtheorem NewTColorBox DeclareTColorBox"),
-    (VerbatimEnvironment, "lstnewenvironment DefineVerbatimEnvironment newtcblisting NewTCBListing newminted"),
+    (Box, "newtcolorbox renewtcolorbox NewTColorBox RenewTColorBox ProvideTColorBox DeclareTColorBox"),
+    (BoxTheorem, "newtcbtheorem renewtcbtheorem NewTcbTheorem RenewTcbTheorem ProvideTcbTheorem DeclareTcbTheorem"),
+    (VerbatimEnvironment, "lstnewenvironment DefineVerbatimEnvironment RecustomVerbatimEnvironment CustomVerbatimEnvironment \
+        newtcblisting renewtcblisting NewTCBListing RenewTCBListing ProvideTCBListing DeclareTCBListing newverbatim"),
+    (Minted, "newminted newmintinline newmintedfile"),
     (Input, "input include subfile subfileinclude loadglsentries"), (OptionalInput, "InputIfFileExists"), (IfFileExists, "IfFileExists"),
     (Import(true), "import includefrom"), (Import(false), "subimport subincludefrom"),
     (Package, "usepackage RequirePackage"),
     (Class, "documentclass LoadClass"),
     (BibList, "bibliography"), (BibResource, "addbibresource addglobalbib addsectionbib"),
     (BibItem, "bibitem bib"),
-    (Graphics, "includegraphics"),
-    (Listing, "lstinputlisting"),
+    (Only, "includeonly"),
+    (Graphics, "includegraphics includepdf includesvg"),
+    (Listing(0), "lstinputlisting verbatiminput VerbatimInput BVerbatimInput LVerbatimInput includestandalone"), (Listing(1), "inputminted"),
     (Verb, "verb"),
-    (InlineCode(false), "lstinline Verb"), (InlineCode(true), "mintinline"),
+    (InlineCode(false), "lstinline Verb"), (InlineCode(true), "mintinline SaveVerb"),
     (RawArgument, "url path nolinkurl href detokenize"),
     (IfFalse, "iffalse"),
     (Conditional, "else fi or"),
@@ -129,9 +144,11 @@ const ROLES: &[(Role, &str)] = &[
         glsxtrshort glsxtrlong glsxtrfull ac Ac acp Acp acs Acs acsp acl Acl aclp acf Acf acfp aca acused iac Iac"),
 ];
 
-const VERBATIM: &str = "verbatim verbatim* Verbatim Verbatim* BVerbatim LVerbatim SaveVerbatim VerbatimOut lstlisting minted comment \
-    filecontents filecontents* tcblisting alltt luacode luacode* pycode pyconsole sagesilent sageblock asy asydef dot2tex \
-    spverbatim oldcomments";
+const VERBATIM: &str = "verbatim verbatim* Verbatim Verbatim* BVerbatim BVerbatim* LVerbatim LVerbatim* SaveVerbatim VerbatimOut \
+    VerbatimWrite verbatimwrite boxedverbatim verbatimtab verbatimtab* listingcont listingcont* lstlisting minted minted* comment \
+    filecontents filecontents* tcblisting tcblisting* tcboutputlisting tcbverbatimwrite alltt luacode luacode* pycode pyconsole \
+    pyblock pyverbatim sagesilent sageblock sageverbatim sagecommandline asy asydef dot2tex spverbatim oldcomments gnuplot \
+    plantuml scontents";
 
 const SLOTS: usize = 1024;
 

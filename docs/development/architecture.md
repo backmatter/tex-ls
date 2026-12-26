@@ -44,6 +44,8 @@ every command, environment and option with its arguments and its line. A command
 is unknown only if all of that was read and none of it mentions the word.
 `data/latex.txt` and its neighbours were written for this project. They add what a
 package cannot say: what a command is for, and what values a setting takes.
+`data/usage.txt` lists what real documents use most, so that a completion offers
+that first. `lab/usage.py` counts it.
 
 Without a TeX installation, `catalog.rs` takes its place: the names of all files in
 TeX Live, and what about 900 packages and classes define. `lab/catalog.rs` makes
@@ -87,6 +89,12 @@ Names are visible between files that share a document.
   known. Nothing in it is reported or formatted unless someone opens or names it.
 * Where the disk ignores capitals, `\input{intro}` loads `Intro.tex`. That stays
   one file with two names.
+
+## Text that changes with a file name
+
+`moves.rs` finds what has to change in the text when a file or folder gets another
+name. A name keeps the way it was written: from the same folder, and with or
+without its ending. Folders in `\graphicspath` and `\import` move too.
 
 ## A `.dtx` file is two files
 

@@ -67,7 +67,7 @@ fn standard_input_can_be_a_file_of_the_project() {
     assert_eq!(shown, (1, "a.tex:1:16: warning: label `nowhere` is not defined [undefined-ref]\n".into()));
     assert_eq!(run("format -", "\\begin{x}\ny\n\\end{x}"), (0, "\\begin{x}\n  y\n\\end{x}\n".into()));
     assert_eq!(run("format - --stdin-filepath new.bib", "@a{b,c=1}").0, 0);
-    // Older versions took this for a filter.
+    // Some filters are called like this. It must not format the folder.
     assert_eq!(run("format", "\\begin{x}"), (2, String::new()));
     assert_eq!(std::fs::read_to_string(folder.join("a.tex")).unwrap(), "\\begin{x}\ny\n\\end{x}\n");
     std::fs::remove_dir_all(folder).unwrap();
@@ -165,6 +165,109 @@ fn names_can_be_asked_for() {
     assert_eq!(run("init").0, 0);
     assert_eq!(run("check --no-config").0, 0);
     assert_eq!(run("check").0, 0, "every setting that `init` writes is one");
+    for words in ["explain", "explain ellipsis", "explain \\section", "def \\mark", "outline main.tex"] {
+        let shown = run(&format!("{words} --json")).1;
+        assert!(serde_json::from_str::<serde_json::Value>(&shown).is_ok_and(|shown| shown.is_array()), "{shown}");
+    }
+    let example = std::fs::read_to_string(folder.join("tex-ls.toml")).unwrap();
+    std::fs::write(folder.join("tex-ls.toml"), example.replace("# root", "root").replace("main.tex", "gone.tex"))
+        .unwrap();
+    assert_eq!(run("check").0, 2, "the main file does not exist");
     assert_ne!(run("init").0, 0, "it does not replace settings");
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn a_wrong_command_says_what_is_right() {
+    let told = |words: &[&str]| {
+        let done = Command::new(NEW).args(words).output().unwrap();
+        assert_eq!((done.status.code(), done.stdout.len()), (Some(2), 0));
+        String::from_utf8(done.stderr).unwrap()
+    };
+    assert_eq!(told(&["chek", "."]), "tex-ls: there is no command `chek`; tex-ls --help lists them\n");
+    assert_eq!(told(&["rename", "a"]), "tex-ls: usage: tex-ls rename OLD NEW [--write]\n");
+    assert!(told(&[]).contains("check [PATH..]"));
+}
+
+#[test]
+fn a_chapter_folder_belongs_to_the_project_above_it() {
+    let main =
+        "\\documentclass{article}\n\\begin{document}\n\\input{ch/a}\\ref{one}\\ref{elsewhere}\n\\end{document}\n";
+    let files = [("main.tex", main), ("ch/a.tex", "\\label{one}\\ref{lost}\n"), ("ch/main.txt", "")];
+    let folder = folder("above", &files);
+    let run = |at: &str, words: &str| run(NEW, &folder.join(at), words, "");
+    let lost = "warning: label `lost` is not defined [undefined-ref]\n";
+    let gone = "warning: label `elsewhere` is not defined [undefined-ref]\n";
+    assert_eq!(run("ch", "check"), (1, format!("a.tex:1:17: {lost}")));
+    assert_eq!(run("ch", "check .."), (1, format!("a.tex:1:17: {lost}../main.tex:3:27: {gone}")));
+    assert_eq!(run("ch", "check --root .."), (1, format!("a.tex:1:17: {lost}../main.tex:3:27: {gone}")));
+    assert_eq!(run("ch", "check --root .. main.tex"), (1, format!("../main.tex:3:27: {gone}")));
+    let renamed = "a.tex:1:8: renamed\n../main.tex:3:18: renamed\n";
+    assert_eq!(run("ch", "rename one two --write"), (0, renamed.to_owned()));
+    assert!(std::fs::read_to_string(folder.join("main.tex")).unwrap().contains("\\ref{two}"));
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn a_letter_next_to_a_folder_is_not_its_project() {
+    let letter = "\\documentclass{letter}\n\\begin{document}\n\\end{document}\n";
+    let files = [("letter.tex", letter), ("notes/a.tex", "\\label{one}\n"), ("other/b.tex", "\\ref{one}\n")];
+    let folder = folder("letter", &files);
+    let sites = |at: &str| run(NEW, &folder.join(at), "refs one", "").1;
+    assert_eq!(sites("notes"), "a.tex:1:8: definition: \\label{one}\n");
+    assert_eq!(sites("."), "notes/a.tex:1:8: definition: \\label{one}\nother/b.tex:1:6: use: \\ref{one}\n");
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn files_of_several_projects_are_all_checked() {
+    let bad = "\\documentclass{article}\n\\begin{document}\n\\ref{gone}\n\\end{document}\n";
+    let folder = folder(
+        "several",
+        &[("here/a/main.tex", bad), ("here/main.tex", bad), ("there/main.tex", bad), ("clean/x.tex", "")],
+    );
+    let files = |words: &str| {
+        let shown = run(NEW, &folder.join("here"), words, "").1;
+        shown.lines().map(|line| line.split(':').next().unwrap().to_owned()).collect::<Vec<_>>()
+    };
+    assert_eq!(files("check ../clean a"), ["a/main.tex"]);
+    assert_eq!(files("check ../there"), ["../there/main.tex"]);
+    assert_eq!(files("check ../there/main.tex a/main.tex"), ["a/main.tex", "../there/main.tex"]);
+    assert_eq!(files("check --root ../there main.tex"), ["../there/main.tex"]);
+    assert_eq!(files("check"), ["a/main.tex", "main.tex"]);
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_that_cannot_be_read_is_no_clean_file() {
+    use std::os::unix::fs::PermissionsExt;
+    let folder = folder("closed", &[("a.tex", "a\n"), ("b.tex", "b\n")]);
+    std::fs::set_permissions(folder.join("a.tex"), std::fs::Permissions::from_mode(0o0)).unwrap();
+    if std::fs::read(folder.join("a.tex")).is_err() {
+        for (words, status) in
+            [("check", 1), ("check a.tex", 1), ("check b.tex", 0), ("format .", 1), ("format --check", 1)]
+        {
+            assert_eq!(run(NEW, &folder, words, "").0, status, "{words}");
+        }
+    }
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+/// `tex-ls outline paper.tex | head -1`
+#[cfg(unix)]
+#[test]
+fn nobody_has_to_read_everything() {
+    let folder = folder("pipe", &[("a.tex", &"\\section{One}\n".repeat(20_000))]);
+    let mut command = Command::new(NEW);
+    let mut child = command
+        .current_dir(&folder)
+        .args(["outline", "a.tex"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(child.stdout.take());
+    assert_eq!(String::from_utf8(child.wait_with_output().unwrap().stderr).unwrap(), "");
     std::fs::remove_dir_all(folder).unwrap();
 }

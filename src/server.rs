@@ -4,11 +4,11 @@
 //! hand-off would take, so there are no snapshots, no cancellation and no
 //! result that can be stale. A second thread reports problems shortly after an
 //! edit, one file at a time, and lets every request go first.
-use crate::disk::{Disk, Settings, pdf};
+use crate::disk::{self, Disk, Settings, pdf};
 use crate::installed::{Installed, Search};
 use crate::json::Json;
 use crate::library;
-use crate::project::{FileId, Project};
+use crate::project::{FileId, FileKind, Project};
 use crate::session::{Host, Session, Wishes, folders, read_folders, write_range};
 use crate::text::{line_starts, position};
 use crate::uri::{from_uri, to_uri};
@@ -228,7 +228,16 @@ const HEAD: usize = 32;
 const WATCH: &str = r#"{"registrations":[{
 "id":"watch","method":"workspace/didChangeWatchedFiles","registerOptions":{"watchers":[
 {"globPattern":"**/*.{tex,ltx,tikz,pgf,sty,cls,clo,def,cfg,bbx,cbx,lbx,ldf,lco,bib,log,aux}"},
+{"globPattern":"**/*.{pdf,png,jpg,jpeg,eps,svg}","kind":5},
 {"globPattern":"**/{tex-ls.toml,.gitignore}"}]}}]}"#;
+
+const INTERNAL: i32 = -32603;
+
+/// One answer that fails must not end the session. Answers change nothing, so
+/// the next one is as good as ever. The reason is on standard error.
+fn survive<T>(answer: impl FnOnce() -> T) -> Option<T> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(answer)).ok()
+}
 
 /// An empty message that uses the memory of the last one.
 fn begin(spare: &mut Vec<u8>) -> Json {
@@ -299,6 +308,7 @@ impl<W: Write> Server<W> {
         match method {
             "initialize" => {
                 self.session.initialize(params);
+                self.session.project.exists = disk::exists();
                 self.disk = Disk::new(self.disk.settings.clone(), self.session.wishes.search.clone());
                 self.disk.load(&mut self.session.project);
                 out.raw("{\"capabilities\":");
@@ -316,7 +326,8 @@ impl<W: Write> Server<W> {
                 }
                 self.disk.look_for_builds(&self.session.project);
                 self.search |= self.disk.has_new_packages(&self.session.project);
-                self.session.request(method, params, out)
+                survive(|| self.session.request(method, params, out))
+                    .unwrap_or_else(|| Err((INTERNAL, format!("{method} failed, please report it"))))
             }
         }
     }
@@ -414,12 +425,18 @@ impl<W: Write> Server<W> {
                 let list = if method == "workspace/didRenameFiles" { "files" } else { "changes" };
                 let changes = params[list].as_array().into_iter().flatten();
                 let paths = changes.flat_map(|change| [&change["uri"], &change["oldUri"], &change["newUri"]]);
+                let mut other = false;
                 for path in paths.filter_map(|uri| from_uri(uri.as_str()?)) {
                     if is_artifact(&path) {
                         self.disk.builds_due = true;
+                    } else if FileKind::of(&path).is_none() && path.extension().is_some_and(|end| end != "toml") {
+                        other = true;
                     } else {
                         self.disk.reload(&mut self.session.project, &path);
                     }
+                }
+                if other {
+                    self.session.project.look_again();
                 }
                 self.disk.follow(&mut self.session.project);
                 return Ok(());
@@ -427,8 +444,6 @@ impl<W: Write> Server<W> {
             "textDocument/didOpen" => {
                 if let Some(path) = params["textDocument"]["uri"].as_str().and_then(from_uri) {
                     self.disk.open(&mut self.session.project, &path);
-                    let text = params["textDocument"]["text"].as_str().unwrap_or_default();
-                    self.disk.open_root(&mut self.session.project, &path, text);
                 }
                 self.disk.builds_due = true;
             }
@@ -476,7 +491,9 @@ impl<W: Write> Server<W> {
             return Ok(false);
         };
         let mut items = Json::default();
-        self.session.diagnostics(&mut items, id);
+        if survive(|| self.session.diagnostics(&mut items, id)).is_none() {
+            items.0 = b"[]".to_vec();
+        }
         let file = self.session.project.file(id);
         // Compared as sent, because positions also depend on the text. An open
         // file gets its first report even if there is nothing in it.
@@ -596,7 +613,15 @@ impl<W: Write> Server<W> {
 
     /// Lets the editor show a line that a PDF viewer asks for.
     fn show(&mut self, path: &Path, line: u32, column: u32) -> io::Result<()> {
-        let known = self.session.project.id(path).and_then(|id| self.session.project.file(id));
+        let project = &self.session.project;
+        let known = project.id(path).and_then(|id| project.file(id));
+        // The viewer can know the same folder by another name.
+        let real = |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
+        let inside = || project.roots.iter().any(|root| real(path).starts_with(real(root)));
+        if known.is_none() && !project.roots.is_empty() && !inside() {
+            // It belongs in another editor.
+            return Err(io::ErrorKind::NotFound.into());
+        }
         let mut params = Json::default();
         params.raw("{\"uri\":").text(&known.map_or_else(|| to_uri(path), |file| file.uri.clone()));
         params.raw(",\"takeFocus\":true,\"selection\":");
