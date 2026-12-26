@@ -5,6 +5,8 @@
 #   name[optional]{argument}  description
 #   @name{argument} type  description         an environment
 #   = name character name character           symbols
+#   $ name character  or  $name{argument}     the same, for those that TeX only
+#                                             allows in formulas
 #   [name] or [name.cls]                      a package, or a class
 #
 # The name of an argument says what is in it, see `Holds` in known.rs.
@@ -239,99 +241,99 @@ listfiles  Lists the used files in the log
 frontmatter  Pages before the main part of a book
 mainmatter  Main part of a book
 backmatter  Pages after the main part of a book
-frac{num}{den}  Fraction
-sqrt[index]{radicand}  Root
-stackrel{top}{base}  Puts something above a relation
-overline{body}  Line above
-overbrace{body}  Brace above
-underbrace{body}  Brace below
-overrightarrow{body}  Arrow above
-overleftarrow{body}  Arrow to the left above
-widehat{body}  Wide hat
-widetilde{body}  Wide tilde
-hat{body}  Hat
-bar{body}  Bar
-vec{body}  Vector arrow
-dot{body}  Dot
-ddot{body}  Two dots
-tilde{body}  Tilde
-acute{body}  Acute accent
-grave{body}  Grave accent
-breve{body}  Breve
-check{body}  Hacek
-mathring{body}  Ring
-mathbf{body}  Bold letters in math
-mathrm{body}  Upright letters in math
-mathit{body}  Italic letters in math
-mathsf{body}  Sans serif letters in math
-mathtt{body}  Typewriter letters in math
-mathcal{body}  Calligraphic letters
-mathnormal{body}  Normal letters in math
+$frac{num}{den}  Fraction
+$sqrt[index]{radicand}  Root
+$stackrel{top}{base}  Puts something above a relation
+$overline{body}  Line above
+$overbrace{body}  Brace above
+$underbrace{body}  Brace below
+$overrightarrow{body}  Arrow above
+$overleftarrow{body}  Arrow to the left above
+$widehat{body}  Wide hat
+$widetilde{body}  Wide tilde
+$hat{body}  Hat
+$bar{body}  Bar
+$vec{body}  Vector arrow
+$dot{body}  Dot
+$ddot{body}  Two dots
+$tilde{body}  Tilde
+$acute{body}  Acute accent
+$grave{body}  Grave accent
+$breve{body}  Breve
+$check{body}  Hacek
+$mathring{body}  Ring
+$mathbf{body}  Bold letters in math
+$mathrm{body}  Upright letters in math
+$mathit{body}  Italic letters in math
+$mathsf{body}  Sans serif letters in math
+$mathtt{body}  Typewriter letters in math
+$mathcal{body}  Calligraphic letters
+$mathnormal{body}  Normal letters in math
 boldmath  Bold math from here on
 unboldmath  Normal math from here on
-displaystyle  Size of display math
-textstyle  Size of math in text
-scriptstyle  Size of indices
-scriptscriptstyle  Size of indices of indices
+$displaystyle  Size of display math
+$textstyle  Size of math in text
+$scriptstyle  Size of indices
+$scriptscriptstyle  Size of indices of indices
 limits  Puts limits above and below
 nolimits  Puts limits beside
-left  Opening delimiter that grows
-right  Closing delimiter that grows
-middle  Middle delimiter that grows
-big  Slightly larger delimiter
-Big  Larger delimiter
-bigg  Very large delimiter
-Bigg  Largest delimiter
-bigl  Slightly larger opening delimiter
-bigr  Slightly larger closing delimiter
-Bigl  Larger opening delimiter
-Bigr  Larger closing delimiter
-biggl  Very large opening delimiter
-biggr  Very large closing delimiter
-Biggl  Largest opening delimiter
-Biggr  Largest closing delimiter
+$left  Opening delimiter that grows
+$right  Closing delimiter that grows
+$middle  Middle delimiter that grows
+$big  Slightly larger delimiter
+$Big  Larger delimiter
+$bigg  Very large delimiter
+$Bigg  Largest delimiter
+$bigl  Slightly larger opening delimiter
+$bigr  Slightly larger closing delimiter
+$Bigl  Larger opening delimiter
+$Bigr  Larger closing delimiter
+$biggl  Very large opening delimiter
+$biggr  Very large closing delimiter
+$Biggl  Largest opening delimiter
+$Biggr  Largest closing delimiter
 nonumber  No number for this line
-bmod  Modulo as an operator
-pmod{body}  Modulo in parentheses
-mathop{body}  Makes an operator
-mathbin{body}  Makes a binary operator
-mathrel{body}  Makes a relation
-mathord{body}  Makes an ordinary symbol
-mathopen{body}  Makes an opening delimiter
-mathclose{body}  Makes a closing delimiter
-mathpunct{body}  Makes a punctuation sign
-arccos  Function name
-arcsin  Function name
-arctan  Function name
-arg  Function name
-cos  Function name
-cosh  Function name
-cot  Function name
-coth  Function name
-csc  Function name
-deg  Function name
-det  Function name
-dim  Function name
-exp  Function name
-gcd  Function name
-hom  Function name
-inf  Function name
-ker  Function name
-lg  Function name
-lim  Function name
-liminf  Function name
-limsup  Function name
-ln  Function name
-log  Function name
-max  Function name
-min  Function name
-Pr  Function name
-sec  Function name
-sin  Function name
-sinh  Function name
-sup  Function name
-tan  Function name
-tanh  Function name
+$bmod  Modulo as an operator
+$pmod{body}  Modulo in parentheses
+$mathop{body}  Makes an operator
+$mathbin{body}  Makes a binary operator
+$mathrel{body}  Makes a relation
+$mathord{body}  Makes an ordinary symbol
+$mathopen{body}  Makes an opening delimiter
+$mathclose{body}  Makes a closing delimiter
+$mathpunct{body}  Makes a punctuation sign
+$arccos  Function name
+$arcsin  Function name
+$arctan  Function name
+$arg  Function name
+$cos  Function name
+$cosh  Function name
+$cot  Function name
+$coth  Function name
+$csc  Function name
+$deg  Function name
+$det  Function name
+$dim  Function name
+$exp  Function name
+$gcd  Function name
+$hom  Function name
+$inf  Function name
+$ker  Function name
+$lg  Function name
+$lim  Function name
+$liminf  Function name
+$limsup  Function name
+$ln  Function name
+$log  Function name
+$max  Function name
+$min  Function name
+$Pr  Function name
+$sec  Function name
+$sin  Function name
+$sinh  Function name
+$sup  Function name
+$tan  Function name
+$tanh  Function name
 LaTeX  The LaTeX logo
 LaTeXe  The LaTeX2e logo
 TeX  The TeX logo
@@ -496,16 +498,16 @@ fpeval{formula}  Calculates with decimal numbers
 inteval{formula}  Calculates with whole numbers
 dimeval{formula}  Calculates with lengths
 bordermatrix{body}  Matrix with labels at its sides
-joinrel  Joins two signs to one relation
+$joinrel  Joins two signs to one relation
 mathstrut  As high as a parenthesis
-mathchoice{math}{math}{math}{math}  Different formulas for the four sizes
-mathpalette{command}{math}  Runs a command with the current size
+$mathchoice{math}{math}{math}{math}  Different formulas for the four sizes
+$mathpalette{command}{math}  Runs a command with the current size
 buildrel  Puts something above a relation, as in \buildrel a \over b
-sb  Subscript, the same as _
-sp  Superscript, the same as ^
-choose  Binomial coefficient, as in {n \choose k}
-over  Fraction, as in {a \over b}
-atop  Two lines without a bar, as in {a \atop b}
+$sb  Subscript, the same as _
+$sp  Superscript, the same as ^
+$choose  Binomial coefficient, as in {n \choose k}
+$over  Fraction, as in {a \over b}
+$atop  Two lines without a bar, as in {a \atop b}
 above  Fraction with a bar of a given width
 eqno  Number of a formula at its right
 leqno  Number of a formula at its left
@@ -593,7 +595,7 @@ repeat  End of a \loop
 hbox{text}  Horizontal box
 vbox{text}  Vertical box that sits on its last line
 vtop{text}  Vertical box that hangs from its first line
-vcenter{text}  Vertical box centered in a formula
+$vcenter{text}  Vertical box centered in a formula
 setbox  Fills a box, as in \setbox0=\hbox{text}
 box  Prints a box and empties it
 copy  Prints a box and keeps it
@@ -766,14 +768,16 @@ XeTeXinterchartoks  Code between characters of two classes in XeTeX
 @picture code  Drawing with coordinates
 @lrbox{box} text  Saves a box
 @samepage text  Text without page breaks
-= alpha α beta β gamma γ delta δ epsilon ϵ varepsilon ε zeta ζ eta η theta θ vartheta ϑ iota ι kappa κ lambda λ mu μ nu ν xi ξ pi π varpi ϖ rho ρ varrho ϱ sigma σ varsigma ς tau τ upsilon υ phi ϕ varphi φ chi χ psi ψ omega ω
-= Gamma Γ Delta Δ Theta Θ Lambda Λ Xi Ξ Pi Π Sigma Σ Upsilon Υ Phi Φ Psi Ψ Omega Ω
-= pm ± mp ∓ times × div ÷ ast ∗ star ⋆ circ ∘ bullet ∙ cdot ⋅ cap ∩ cup ∪ uplus ⊎ sqcap ⊓ sqcup ⊔ vee ∨ wedge ∧ lor ∨ land ∧ setminus ∖ wr ≀ diamond ⋄ bigtriangleup △ bigtriangledown ▽ triangleleft ◁ triangleright ▷ oplus ⊕ ominus ⊖ otimes ⊗ oslash ⊘ odot ⊙ bigcirc ◯ dagger † ddagger ‡ amalg ⨿
-= leq ≤ le ≤ geq ≥ ge ≥ neq ≠ ne ≠ prec ≺ succ ≻ preceq ⪯ succeq ⪰ sim ∼ simeq ≃ ll ≪ gg ≫ asymp ≍ approx ≈ cong ≅ equiv ≡ doteq ≐ propto ∝ subset ⊂ supset ⊃ subseteq ⊆ supseteq ⊇ sqsubseteq ⊑ sqsupseteq ⊒ in ∈ ni ∋ owns ∋ notin ∉ vdash ⊢ dashv ⊣ models ⊨ perp ⊥ mid ∣ parallel ∥ bowtie ⋈ smile ⌣ frown ⌢ not ̸
-= leftarrow ← gets ← rightarrow → to → leftrightarrow ↔ Leftarrow ⇐ Rightarrow ⇒ Leftrightarrow ⇔ longleftarrow ⟵ longrightarrow ⟶ longleftrightarrow ⟷ Longleftarrow ⟸ Longrightarrow ⟹ Longleftrightarrow ⟺ iff ⟺ mapsto ↦ longmapsto ⟼ hookleftarrow ↩ hookrightarrow ↪ uparrow ↑ downarrow ↓ updownarrow ↕ Uparrow ⇑ Downarrow ⇓ Updownarrow ⇕ nearrow ↗ searrow ↘ swarrow ↙ nwarrow ↖ leftharpoonup ↼ leftharpoondown ↽ rightharpoonup ⇀ rightharpoondown ⇁ rightleftharpoons ⇌
-= sum ∑ prod ∏ coprod ∐ int ∫ oint ∮ bigcap ⋂ bigcup ⋃ bigsqcup ⨆ bigvee ⋁ bigwedge ⋀ bigodot ⨀ bigotimes ⨂ bigoplus ⨁ biguplus ⨄
-= infty ∞ nabla ∇ partial ∂ forall ∀ exists ∃ neg ¬ lnot ¬ emptyset ∅ aleph ℵ hbar ℏ ell ℓ wp ℘ Re ℜ Im ℑ prime ′ angle ∠ surd √ top ⊤ bot ⊥ triangle △ imath ı jmath ȷ clubsuit ♣ diamondsuit ♢ heartsuit ♡ spadesuit ♠ flat ♭ natural ♮ sharp ♯
-= ldots … cdots ⋯ vdots ⋮ ddots ⋱ dots … textellipsis … colon : cdotp ⋅ ldotp . langle ⟨ rangle ⟩ lceil ⌈ rceil ⌉ lfloor ⌊ rfloor ⌋ lbrace { rbrace } lbrack [ rbrack ] vert | Vert ‖ backslash ∖
+$ alpha α beta β gamma γ delta δ epsilon ϵ varepsilon ε zeta ζ eta η theta θ vartheta ϑ iota ι kappa κ lambda λ mu μ nu ν xi ξ pi π varpi ϖ rho ρ varrho ϱ sigma σ varsigma ς tau τ upsilon υ phi ϕ varphi φ chi χ psi ψ omega ω
+$ Gamma Γ Delta Δ Theta Θ Lambda Λ Xi Ξ Pi Π Sigma Σ Upsilon Υ Phi Φ Psi Ψ Omega Ω
+$ pm ± mp ∓ times × div ÷ ast ∗ star ⋆ circ ∘ bullet ∙ cdot ⋅ cap ∩ cup ∪ uplus ⊎ sqcap ⊓ sqcup ⊔ vee ∨ wedge ∧ lor ∨ land ∧ setminus ∖ wr ≀ diamond ⋄ bigtriangleup △ bigtriangledown ▽ triangleleft ◁ triangleright ▷ oplus ⊕ ominus ⊖ otimes ⊗ oslash ⊘ odot ⊙ bigcirc ◯ dagger † ddagger ‡ amalg ⨿
+$ leq ≤ le ≤ geq ≥ ge ≥ neq ≠ ne ≠ prec ≺ succ ≻ preceq ⪯ succeq ⪰ sim ∼ simeq ≃ ll ≪ gg ≫ asymp ≍ approx ≈ cong ≅ equiv ≡ doteq ≐ propto ∝ subset ⊂ supset ⊃ subseteq ⊆ supseteq ⊇ sqsubseteq ⊑ sqsupseteq ⊒ in ∈ ni ∋ owns ∋ notin ∉ vdash ⊢ dashv ⊣ models ⊨ perp ⊥ mid ∣ parallel ∥ bowtie ⋈ smile ⌣ frown ⌢ not ̸
+$ leftarrow ← gets ← rightarrow → to → leftrightarrow ↔ Leftarrow ⇐ Rightarrow ⇒ Leftrightarrow ⇔ longleftarrow ⟵ longrightarrow ⟶ longleftrightarrow ⟷ Longleftarrow ⟸ Longrightarrow ⟹ Longleftrightarrow ⟺ mapsto ↦ longmapsto ⟼ hookleftarrow ↩ hookrightarrow ↪ uparrow ↑ downarrow ↓ updownarrow ↕ Uparrow ⇑ Downarrow ⇓ Updownarrow ⇕ nearrow ↗ searrow ↘ swarrow ↙ nwarrow ↖ leftharpoonup ↼ leftharpoondown ↽ rightharpoonup ⇀ rightharpoondown ⇁ rightleftharpoons ⇌
+$ iff ⟺
+$ sum ∑ prod ∏ coprod ∐ int ∫ oint ∮ bigcap ⋂ bigcup ⋃ bigsqcup ⨆ bigvee ⋁ bigwedge ⋀ bigodot ⨀ bigotimes ⨂ bigoplus ⨁ biguplus ⨄
+$ infty ∞ nabla ∇ partial ∂ forall ∀ exists ∃ neg ¬ lnot ¬ emptyset ∅ aleph ℵ hbar ℏ ell ℓ wp ℘ Re ℜ Im ℑ prime ′ angle ∠ surd √ top ⊤ bot ⊥ triangle △ imath ı jmath ȷ clubsuit ♣ diamondsuit ♢ heartsuit ♡ spadesuit ♠ flat ♭ natural ♮ sharp ♯
+$ cdots ⋯ ddots ⋱ colon : cdotp ⋅ ldotp . langle ⟨ rangle ⟩ lceil ⌈ rceil ⌉ lfloor ⌊ rfloor ⌋ lbrace { rbrace } vert | Vert ‖ backslash ∖
+= ldots … vdots ⋮ dots … textellipsis … lbrack [ rbrack ]
 = textbackslash \ textasciitilde ~ textasciicircum ^ textbar | textless < textgreater > textendash – textemdash — textquoteleft ‘ textquoteright ’ textquotedblleft “ textquotedblright ” textbullet • textdegree ° texteuro € textregistered ® texttrademark ™ textcopyright © copyright © pounds £ S § P ¶ dag † ddag ‡ textunderscore _ textdollar $ textbraceleft { textbraceright } textmu µ textpm ± texttimes × textonehalf ½ ss ß ae æ AE Æ oe œ OE Œ aa å AA Å o ø O Ø l ł L Ł i ı j ȷ slash /
 
 [amsmath]
@@ -783,46 +787,47 @@ eqref{label}  Number of a formula in parentheses
 tag*{text}  Own number of a formula
 notag  No number for this line
 numberwithin{counter}{within}  Numbers formulas by section
-dfrac{num}{den}  Fraction in display size
-tfrac{num}{den}  Fraction in text size
-cfrac[position]{num}{den}  Continued fraction
-binom{top}{bottom}  Binomial coefficient
-dbinom{top}{bottom}  Binomial coefficient in display size
-tbinom{top}{bottom}  Binomial coefficient in text size
+$dfrac{num}{den}  Fraction in display size
+$tfrac{num}{den}  Fraction in text size
+$cfrac[position]{num}{den}  Continued fraction
+$binom{top}{bottom}  Binomial coefficient
+$dbinom{top}{bottom}  Binomial coefficient in display size
+$tbinom{top}{bottom}  Binomial coefficient in text size
 genfrac{left}{right}{thickness}{style}{num}{den}  General fraction
-overset{top}{base}  Puts something above a symbol
-underset{bottom}{base}  Puts something below a symbol
+$overset{top}{base}  Puts something above a symbol
+$underset{bottom}{base}  Puts something below a symbol
 sideset{left}{right}  Indices around an operator
-substack{body}  Several lines below an operator
-operatorname*{body}  Function name
+$substack{body}  Several lines below an operator
+$operatorname*{body}  Function name
+$boldsymbol{formula}  Bold letters and symbols in a formula
 DeclareMathOperator*{command}{body}  Defines a function name
-xrightarrow[bottom]{top}  Arrow as long as its text
-xleftarrow[bottom]{top}  Arrow to the left as long as its text
-overleftrightarrow{body}  Double arrow above
-underrightarrow{body}  Arrow below
+$xrightarrow[bottom]{top}  Arrow as long as its text
+$xleftarrow[bottom]{top}  Arrow to the left as long as its text
+$overleftrightarrow{body}  Double arrow above
+$underrightarrow{body}  Arrow below
 boxed{body}  Framed formula
 allowdisplaybreaks[level]  Allows page breaks in formulas
 displaybreak[priority]  Page break in a formula
-mod{body}  Modulo
-pod{body}  Modulo without its name
-dddot{body}  Three dots
+$mod{body}  Modulo
+$pod{body}  Modulo without its name
+$dddot{body}  Three dots
 hdotsfor[factor]{count}  Dots across matrix columns
 raisetag{length}  Moves the number of a formula
 smash[position]{body}  Its argument without height
 shoveleft{body}  Moves a line to the left
 shoveright{body}  Moves a line to the right
-lvert  Opening bar
-rvert  Closing bar
-lVert  Opening double bar
-rVert  Closing double bar
-iint  Double integral
-iiint  Triple integral
-varliminf  Limit inferior with a line
-varlimsup  Limit superior with a line
-varinjlim  Direct limit
-varprojlim  Inverse limit
-injlim  Direct limit
-projlim  Inverse limit
+$lvert  Opening bar
+$rvert  Closing bar
+$lVert  Opening double bar
+$rVert  Closing double bar
+$iint  Double integral
+$iiint  Triple integral
+$varliminf  Limit inferior with a line
+$varlimsup  Limit superior with a line
+$varinjlim  Direct limit
+$varprojlim  Inverse limit
+$injlim  Direct limit
+$projlim  Inverse limit
 @equation* math  Formula without a number
 @align align  Formulas aligned at &
 @align* align  Aligned formulas without numbers
@@ -853,14 +858,14 @@ projlim  Inverse limit
 [mathtools]
 DeclarePairedDelimiter{command}{left}{right}  Defines a command for a pair of delimiters
 DeclarePairedDelimiterX{command}[count]{left}{right}{body}  Defines a command for delimiters and their content
-mathclap{body}  Formula without width, centered
-mathllap{body}  Formula without width, to the left
-mathrlap{body}  Formula without width, to the right
-prescript{top}{bottom}{base}  Indices before a symbol
+$mathclap{body}  Formula without width, centered
+$mathllap{body}  Formula without width, to the left
+$mathrlap{body}  Formula without width, to the right
+$prescript{top}{bottom}{base}  Indices before a symbol
 shortintertext{text}  Text between lines, with less space
-coloneqq  Definition sign
-eqqcolon  Definition sign, reversed
-xRightarrow[bottom]{top}  Double arrow as long as its text
+$coloneqq  Definition sign
+$eqqcolon  Definition sign, reversed
+$xRightarrow[bottom]{top}  Double arrow as long as its text
 @dcases align  Cases in display size
 @dcases* align  Cases in display size, conditions as text
 @rcases align  Cases with a brace on the right
@@ -868,12 +873,13 @@ xRightarrow[bottom]{top}  Double arrow as long as its text
 @bmatrix*[columns] align  Matrix in brackets with column alignment
 
 [amssymb]
-mathbb{body}  Letters with double lines
-mathfrak{body}  Fraktur letters
-= leqslant ⩽ geqslant ⩾ lesssim ≲ gtrsim ≳ lessgtr ≶ gtrless ≷ nless ≮ ngtr ≯ nleq ≰ ngeq ≱ preccurlyeq ≼ succcurlyeq ≽ precsim ≾ succsim ≿ nprec ⊀ nsucc ⊁ ncong ≇ nsim ≁ thicksim ∼ thickapprox ≈ approxeq ≊ triangleq ≜ bumpeq ≏ Bumpeq ≎ circeq ≗ eqcirc ≖ backsim ∽ backsimeq ⋍ subseteqq ⫅ supseteqq ⫆ Subset ⋐ Supset ⋑ subsetneq ⊊ supsetneq ⊋ nsubseteq ⊈ nsupseteq ⊉ sqsubset ⊏ sqsupset ⊐ vDash ⊨ Vdash ⊩ Vvdash ⊪ nvdash ⊬ nvDash ⊭ nmid ∤ nparallel ∦ shortmid ∣ shortparallel ∥ trianglelefteq ⊴ trianglerighteq ⊵ vartriangleleft ⊲ vartriangleright ⊳ between ≬ pitchfork ⋔ varpropto ∝ therefore ∴ because ∵
-= twoheadrightarrow ↠ twoheadleftarrow ↞ rightarrowtail ↣ leftarrowtail ↢ leadsto ⇝ rightsquigarrow ⇝ leftrightsquigarrow ↭ upharpoonright ↾ restriction ↾ upharpoonleft ↿ downharpoonright ⇂ downharpoonleft ⇃ leftrightharpoons ⇋ leftrightarrows ⇆ rightleftarrows ⇄ rightrightarrows ⇉ leftleftarrows ⇇ upuparrows ⇈ downdownarrows ⇊ nrightarrow ↛ nleftarrow ↚ nRightarrow ⇏ nLeftarrow ⇍ nleftrightarrow ↮ nLeftrightarrow ⇎ curvearrowright ↷ curvearrowleft ↶ circlearrowright ↻ circlearrowleft ↺ looparrowright ↬ looparrowleft ↫ Lsh ↰ Rsh ↱ multimap ⊸ Rrightarrow ⇛ Lleftarrow ⇚
-= varnothing ∅ nexists ∄ complement ∁ mho ℧ eth ð Finv Ⅎ Game ⅁ beth ℶ gimel ℷ daleth ℸ digamma ϝ varkappa ϰ hslash ℏ square □ Box □ blacksquare ■ lozenge ◊ Diamond ◇ blacklozenge ⧫ bigstar ★ blacktriangle ▲ blacktriangledown ▼ measuredangle ∡ sphericalangle ∢ backprime ‵ checkmark ✓ maltese ✠ circledR ® circledS Ⓢ yen ¥ ulcorner ⌜ urcorner ⌝ llcorner ⌞ lrcorner ⌟
-= boxplus ⊞ boxminus ⊟ boxtimes ⊠ boxdot ⊡ ltimes ⋉ rtimes ⋊ leftthreetimes ⋋ rightthreetimes ⋌ circledast ⊛ circledcirc ⊚ circleddash ⊝ curlywedge ⋏ curlyvee ⋎ Cap ⋒ Cup ⋓ intercal ⊺ dotplus ∔ divideontimes ⋇ smallsetminus ∖ barwedge ⊼ veebar ⊻ doublebarwedge ⩞
+$mathbb{body}  Letters with double lines
+$mathfrak{body}  Fraktur letters
+$ leqslant ⩽ geqslant ⩾ lesssim ≲ gtrsim ≳ lessgtr ≶ gtrless ≷ nless ≮ ngtr ≯ nleq ≰ ngeq ≱ preccurlyeq ≼ succcurlyeq ≽ precsim ≾ succsim ≿ nprec ⊀ nsucc ⊁ ncong ≇ nsim ≁ thicksim ∼ thickapprox ≈ approxeq ≊ triangleq ≜ bumpeq ≏ Bumpeq ≎ circeq ≗ eqcirc ≖ backsim ∽ backsimeq ⋍ subseteqq ⫅ supseteqq ⫆ Subset ⋐ Supset ⋑ subsetneq ⊊ supsetneq ⊋ nsubseteq ⊈ nsupseteq ⊉ sqsubset ⊏ sqsupset ⊐ vDash ⊨ Vdash ⊩ Vvdash ⊪ nvdash ⊬ nvDash ⊭ nmid ∤ nparallel ∦ shortmid ∣ shortparallel ∥ trianglelefteq ⊴ trianglerighteq ⊵ vartriangleleft ⊲ vartriangleright ⊳ between ≬ pitchfork ⋔ varpropto ∝ therefore ∴ because ∵
+$ twoheadrightarrow ↠ twoheadleftarrow ↞ rightarrowtail ↣ leftarrowtail ↢ leadsto ⇝ rightsquigarrow ⇝ leftrightsquigarrow ↭ upharpoonright ↾ restriction ↾ upharpoonleft ↿ downharpoonright ⇂ downharpoonleft ⇃ leftrightharpoons ⇋ leftrightarrows ⇆ rightleftarrows ⇄ rightrightarrows ⇉ leftleftarrows ⇇ upuparrows ⇈ downdownarrows ⇊ nrightarrow ↛ nleftarrow ↚ nRightarrow ⇏ nLeftarrow ⇍ nleftrightarrow ↮ nLeftrightarrow ⇎ curvearrowright ↷ curvearrowleft ↶ circlearrowright ↻ circlearrowleft ↺ looparrowright ↬ looparrowleft ↫ Lsh ↰ Rsh ↱ multimap ⊸ Rrightarrow ⇛ Lleftarrow ⇚
+$ varnothing ∅ nexists ∄ complement ∁ mho ℧ eth ð Finv Ⅎ Game ⅁ beth ℶ gimel ℷ daleth ℸ digamma ϝ varkappa ϰ hslash ℏ square □ Box □ blacksquare ■ lozenge ◊ Diamond ◇ blacklozenge ⧫ bigstar ★ blacktriangle ▲ blacktriangledown ▼ measuredangle ∡ sphericalangle ∢ backprime ‵ circledS Ⓢ ulcorner ⌜ urcorner ⌝ llcorner ⌞ lrcorner ⌟
+= checkmark ✓ maltese ✠ circledR ® yen ¥
+$ boxplus ⊞ boxminus ⊟ boxtimes ⊠ boxdot ⊡ ltimes ⋉ rtimes ⋊ leftthreetimes ⋋ rightthreetimes ⋌ circledast ⊛ circledcirc ⊚ circleddash ⊝ curlywedge ⋏ curlyvee ⋎ Cap ⋒ Cup ⋓ intercal ⊺ dotplus ∔ divideontimes ⋇ smallsetminus ∖ barwedge ⊼ veebar ⊻ doublebarwedge ⩞
 
 [amsthm]
 theoremstyle{style}  Style of the following theorem environments
@@ -883,7 +889,7 @@ qedsymbol  End mark of a proof
 @proof[title] text  Proof
 
 [bm]
-bm{body}  Bold math
+$bm{body}  Bold math
 
 [graphicx]
 includegraphics*[options]{image}  Image
@@ -919,7 +925,7 @@ autopageref*{label}  Page of a label with its name
 hyperlink{target}{text}  Link to a \hypertarget
 hypertarget{target}{text}  Target of links
 phantomsection  Target for the next \label
-texorpdfstring{text}{text}  One text for print and one for bookmarks
+texorpdfstring{text}{bookmark}  One text for print and one for bookmarks
 pdfbookmark[level]{title}{target}  Bookmark of the PDF
 
 [url]
@@ -946,7 +952,7 @@ addlinespace[width]  Space between rows
 specialrule{width}{above}{below}  Line with a given width
 
 [array]
-newcolumntype{letter}[count]{definition}  Defines a column type
+newcolumntype{letter}[count]{columns}  Defines a column type
 arraybackslash  Lets \\ end the row after \centering
 extrarowheight  Additional height of rows
 
@@ -989,6 +995,10 @@ floatplacement{environment}{placement}  Default placement of a float
 [wrapfig]
 @wrapfigure[lines]{side}[overhang]{width} float  Figure with text around it
 @wraptable[lines]{side}[overhang]{width} float  Table with text around it
+
+[adjustbox]
+adjustbox{options}{body}  Box that is scaled, cut or turned
+@adjustbox{options} text  Box that is scaled, cut or turned
 
 [rotating]
 @sidewaysfigure[placement] float  Figure on its side

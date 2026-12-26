@@ -153,20 +153,33 @@ impl Browser {
         }
     }
 
-    /// Takes over logs and `.aux` files, or forgets those without a text.
+    /// Takes over logs, `.blg`, `.aux` and `.diagnostics.json` files, or forgets
+    /// those without a text.
     fn built<'a>(&mut self, files: impl Iterator<Item = (&'a str, Option<&'a str>)>) {
-        let mut roots = BTreeSet::new();
+        let mut roots = BTreeMap::new();
         for (path, text) in files {
             let path = normal(Path::new(path));
-            roots.insert(path.with_extension("tex"));
-            match text {
-                Some(text) => drop(self.outputs.insert(path, text.to_owned())),
-                None => drop(self.outputs.remove(&path)),
+            let old = match text {
+                Some(text) => self.outputs.insert(path.clone(), text.to_owned()),
+                None => self.outputs.remove(&path),
+            };
+            match path.to_str().and_then(|path| path.strip_suffix(".diagnostics.json")) {
+                // It says itself where its project is.
+                Some(stem) => {
+                    let stem = Path::new(stem);
+                    let project = text.or(old.as_deref()).zip(path.parent());
+                    let project = project.and_then(|(text, folder)| build::project_of(text, folder));
+                    if let Some((project, name)) = project.zip(stem.file_name()) {
+                        let name = format!("{}.tex", name.to_string_lossy());
+                        roots.insert(project.join(name), PathBuf::from(format!("{}.log", stem.display())));
+                    }
+                }
+                None => drop(roots.entry(path.with_extension("tex")).or_insert(path.with_extension("log"))),
             }
         }
-        for root in roots {
-            let log = root.with_extension("log");
-            let known = self.outputs.contains_key(&log) || self.outputs.contains_key(&root.with_extension("aux"));
+        for (root, log) in roots {
+            let known = ["log", "aux", "blg", "diagnostics.json"];
+            let known = known.iter().any(|ending| self.outputs.contains_key(&log.with_extension(ending)));
             let build = known.then(|| build::read(&log, &root, |path| self.outputs.get(path).cloned()));
             self.session.project.built(&root, build);
         }
@@ -174,8 +187,7 @@ impl Browser {
 
     fn announce(&mut self) {
         let files = self.session.host.0.iter().filter(|(_, is_folder)| !**is_folder);
-        let sources = files.filter(|(path, _)| FileKind::of(path).is_some());
-        let present: BTreeSet<PathBuf> = sources.map(|(path, _)| path.clone()).collect();
+        let present: BTreeSet<PathBuf> = files.map(|(path, _)| path.clone()).collect();
         self.session.project.announce(present);
     }
 }

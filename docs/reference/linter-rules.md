@@ -11,27 +11,47 @@ applies the others as well.
 
 | Rule | Severity | Default | Fix |
 | --- | --- | --- | --- |
-| [`parse`](#parse) | error | on | unsafe |
-| [`missing-file`](#missing-file) | error | on |  |
-| [`unknown-package`](#unknown-package) | warning | on | unsafe |
+| [`unclosed-brace`](#unclosed-brace) | error | on |  |
+| [`unmatched-brace`](#unmatched-brace) | error | on |  |
+| [`mismatched-environment`](#mismatched-environment) | error | on | unsafe |
+| [`unclosed-environment`](#unclosed-environment) | error | on | unsafe |
+| [`unclosed-verb`](#unclosed-verb) | error | on |  |
+| [`unclosed-conditional`](#unclosed-conditional) | error | on |  |
+| [`only-in-preamble`](#only-in-preamble) | error | on |  |
+| [`file-not-found`](#file-not-found) | error | on |  |
+| [`package-not-found`](#package-not-found) | warning | on | unsafe |
+| [`class-not-found`](#class-not-found) | warning | on | unsafe |
 | [`duplicate-label`](#duplicate-label) | warning | on |  |
-| [`undefined-ref`](#undefined-ref) | warning | on | unsafe |
+| [`undefined-reference`](#undefined-reference) | warning | on | unsafe |
 | [`unreferenced-label`](#unreferenced-label) | hint | off |  |
 | [`undefined-citation`](#undefined-citation) | warning | on |  |
 | [`undefined-term`](#undefined-term) | warning | on |  |
-| [`unknown-command`](#unknown-command) | warning | on | unsafe |
-| [`unknown-environment`](#unknown-environment) | warning | on | unsafe |
+| [`undefined-command`](#undefined-command) | warning | on | unsafe |
+| [`undefined-environment`](#undefined-environment) | warning | on | unsafe |
 | [`duplicate-package`](#duplicate-package) | warning | on |  |
 | [`unknown-option`](#unknown-option) | warning | on |  |
 | [`sectioning-level-jump`](#sectioning-level-jump) | information | on |  |
-| [`unclosed-math-delimiter`](#unclosed-math-delimiter) | error | on |  |
+| [`unclosed-math`](#unclosed-math) | error | on |  |
+| [`unmatched-delimiter`](#unmatched-delimiter) | error | on |  |
 | [`dollar-display-math`](#dollar-display-math) | information | on | safe |
 | [`obsolete-environment`](#obsolete-environment) | information | on | unsafe |
 | [`math-operator-name`](#math-operator-name) | warning | on | unsafe |
 | [`primitive-command`](#primitive-command) | information | on | safe |
 | [`redundant-script-braces`](#redundant-script-braces) | hint | off | safe |
 | [`missing-required-argument`](#missing-required-argument) | warning | on |  |
-| [`extra-alignment-tab`](#extra-alignment-tab) | error | on |  |
+| [`too-many-columns`](#too-many-columns) | error | on |  |
+| [`math-outside-math-mode`](#math-outside-math-mode) | error | on | unsafe |
+| [`misplaced-ampersand`](#misplaced-ampersand) | error | on | unsafe |
+| [`misplaced-parameter`](#misplaced-parameter) | error | on | unsafe |
+| [`missing-left-brace`](#missing-left-brace) | error | on | safe |
+| [`double-script`](#double-script) | error | on |  |
+| [`math-mode-mismatch`](#math-mode-mismatch) | error | on |  |
+| [`missing-item`](#missing-item) | error | on |  |
+| [`caption-outside-float`](#caption-outside-float) | error | on |  |
+| [`verb-in-argument`](#verb-in-argument) | error | on |  |
+| [`unknown-column-type`](#unknown-column-type) | error | on |  |
+| [`misplaced-table-command`](#misplaced-table-command) | error | on | safe |
+| [`no-line-to-end`](#no-line-to-end) | error | on |  |
 | [`label-before-caption`](#label-before-caption) | warning | on | unsafe |
 | [`verbatim-trailing-text`](#verbatim-trailing-text) | warning | on |  |
 | [`blank-line-in-keyval`](#blank-line-in-keyval) | error | on | safe |
@@ -51,17 +71,62 @@ applies the others as well.
 | [`abbreviation-spacing`](#abbreviation-spacing) | hint | on | unsafe |
 | [`times-variable`](#times-variable) | hint | on | unsafe |
 | [`dash-length`](#dash-length) | hint | off | unsafe |
+| [`unbraced-script`](#unbraced-script) | warning | on | unsafe |
+| [`quote-direction`](#quote-direction) | information | on | unsafe |
+| [`unmatched-bracket`](#unmatched-bracket) | information | on |  |
+| [`space-before-punctuation`](#space-before-punctuation) | information | on | unsafe |
+| [`space-beside-tie`](#space-beside-tie) | hint | on | unsafe |
+| [`punctuation-in-formula`](#punctuation-in-formula) | hint | on | unsafe |
+| [`punctuation-after-display`](#punctuation-after-display) | warning | on | unsafe |
+| [`dotted-letter`](#dotted-letter) | hint | off | unsafe |
 | [`inert-suppression`](#inert-suppression) | warning | on |  |
 
-## `parse`
+## `unclosed-brace`
 
-Braces and environments that do not fit together.
+A `{` without its `}`.
+
+```tex
+\begin{center}\textbf{a\end{center}
+```
+
+> error: a `{` has no matching `}`\
+> help: add the missing `}`
+
+Nothing is reported for:
+
+```tex
+\begin{center}\textbf{a}\end{center}
+```
+
+## `unmatched-brace`
+
+A `}` that closes nothing.
+
+```tex
+a} b
+```
+
+> error: this `}` closes nothing\
+> help: remove the `}`, or add the missing `{`
+
+Nothing is reported for:
+
+```tex
+{a} b
+
+a\} b
+```
+
+## `mismatched-environment`
+
+An `\end` that does not belong to what is open.
 
 ```tex
 \begin{a}\end{b}
 ```
 
-> error: `\end{b}` closes `\begin{a}`
+> error: the environment `a` ends with `\end{b}`\
+> help: write `\end{a}` here, or add the missing `\begin` or `\end` between them
 
 The fix, which is not safe, makes this of it:
 
@@ -69,7 +134,82 @@ The fix, which is not safe, makes this of it:
 \begin{a}\end{a}
 ```
 
-## `missing-file`
+## `unclosed-environment`
+
+A `\begin` without its `\end`.
+
+```tex
+\begin{center}a
+```
+
+> error: the environment `center` is never closed\
+> help: add `\end{center}`
+
+The fix, which is not safe, makes this of it:
+
+```tex
+\begin{center}a
+\end{center}
+```
+
+Nothing is reported for:
+
+```tex
+\begin{center}a\end{center}
+```
+
+## `unclosed-verb`
+
+`\verb` that does not end on its line.
+
+```tex
+\verb|a
+```
+
+> error: `\verb` does not end on its line\
+> help: write a second `|` behind the text
+
+Nothing is reported for:
+
+```tex
+\verb|a|
+```
+
+## `unclosed-conditional`
+
+`\iffalse` without `\fi`.
+
+```tex
+\iffalse a
+```
+
+> error: `\iffalse` has no matching `\fi`, so TeX skips the rest of the file\
+> help: add the missing `\fi`
+
+Nothing is reported for:
+
+```tex
+\iffalse a\fi
+```
+
+## `only-in-preamble`
+
+A second `\begin{document}`.
+
+```tex
+\begin{document}
+```
+
+> error: the document has begun already\
+> help: remove this `\begin{document}`
+
+Nothing is reported for:
+
+```tex
+\verb|\begin{document}|
+```
+
+## `file-not-found`
 
 A file, such as a chapter or a picture, that does not exist or that is not where TeX looks for it.
 
@@ -77,7 +217,7 @@ A file, such as a chapter or a picture, that does not exist or that is not where
 \input{gone}
 ```
 
-> error: file `gone` was not found
+> error: there is no file `gone`
 
 Nothing is reported for:
 
@@ -85,15 +225,16 @@ Nothing is reported for:
 \IfFileExists{gone}{\input{gone}}{}
 ```
 
-## `unknown-package`
+## `package-not-found`
 
-A package or class that is neither in the project nor installed.
+A package that is neither in the project nor installed.
 
 ```tex
 \usepackage{amsmth}
 ```
 
-> warning: `amsmth` is not in TeX Live, and there is no `amsmth.sty` here; did you mean `amsmath`?
+> warning: there is no package `amsmth`\
+> help: did you mean `amsmath`?
 
 The fix, which is not safe, makes this of it:
 
@@ -107,6 +248,23 @@ Nothing is reported for:
 \usepackage{amsmath,own}
 ```
 
+## `class-not-found`
+
+A document class that is neither in the project nor installed.
+
+```tex
+\documentclass{artcle}\begin{document}\end{document}
+```
+
+> warning: there is no document class `artcle`\
+> help: did you mean `article`?
+
+The fix, which is not safe, makes this of it:
+
+```tex
+\documentclass{article}\begin{document}\end{document}
+```
+
 ## `duplicate-label`
 
 A label that is defined more than once in a document.
@@ -115,7 +273,8 @@ A label that is defined more than once in a document.
 \label{a}\label{a}
 ```
 
-> warning: label `a` is defined more than once
+> warning: two labels have the name `a`\
+> help: give one of them another name; references lead to the last one
 
 Nothing is reported for:
 
@@ -123,7 +282,7 @@ Nothing is reported for:
 \label{a}\label{b}
 ```
 
-## `undefined-ref`
+## `undefined-reference`
 
 A reference to a label that no document with this file defines.
 
@@ -131,7 +290,8 @@ A reference to a label that no document with this file defines.
 \label{chapter}\ref{chaptre}
 ```
 
-> warning: label `chaptre` is not defined; did you mean `chapter`?
+> warning: there is no label `chaptre`\
+> help: did you mean `chapter`?
 
 The fix, which is not safe, makes this of it:
 
@@ -171,7 +331,7 @@ A citation of a key that no bibliography of the document has.
 \cite{a}
 ```
 
-> warning: bibliography key `a` is not defined
+> warning: the bibliography has no entry `a`
 
 Nothing is reported for:
 
@@ -189,7 +349,7 @@ A term or acronym that is used and not defined.
 \newacronym{ab}{A}{b}\gls{ac}
 ```
 
-> warning: term `ac` is not defined
+> warning: there is no term `ac`
 
 Nothing is reported for:
 
@@ -199,7 +359,7 @@ Nothing is reported for:
 \gls{x}
 ```
 
-## `unknown-command`
+## `undefined-command`
 
 A command that neither the project, LaTeX nor a loaded package has. Silent if one of the packages cannot be read.
 
@@ -207,7 +367,8 @@ A command that neither the project, LaTeX nor a loaded package has. Silent if on
 \usepackage{amsmath}\dfarc
 ```
 
-> warning: `\dfarc` is not defined; did you mean `\dfrac`?
+> warning: `\dfarc` is not defined\
+> help: did you mean `\dfrac`?
 
 The fix, which is not safe, makes this of it:
 
@@ -219,6 +380,10 @@ Nothing is reported for:
 
 ```tex
 \usepackage{amsmath}\dfrac12
+
+\makeatletter\@ifundefined{own}{}{\mine}
+
+\string\mine
 
 \usepackage{own}\mine
 
@@ -233,7 +398,7 @@ Nothing is reported for:
 \usepackage{gone}\whatever
 ```
 
-## `unknown-environment`
+## `undefined-environment`
 
 An environment that neither the project, LaTeX nor a loaded package has. Silent if one of the packages cannot be read.
 
@@ -241,7 +406,8 @@ An environment that neither the project, LaTeX nor a loaded package has. Silent 
 \begin{itemze}\item a\end{itemze}
 ```
 
-> warning: the environment `itemze` is not defined; did you mean `itemize`?
+> warning: there is no environment `itemze`\
+> help: did you mean `itemize`?
 
 The fix, which is not safe, makes this of it:
 
@@ -274,6 +440,8 @@ A package that one file loads twice.
 Nothing is reported for:
 
 ```tex
+\usepackage{own}\typeout{write \protect\usepackage{own}}
+
 \ifx\a\b\usepackage{own}\else\usepackage{own}\fi
 ```
 
@@ -285,7 +453,7 @@ An option that a package of this project does not declare.
 \usepackage[b]{own}
 ```
 
-> warning: `own` has no option `b`
+> warning: the package `own` has no option `b`
 
 Nothing is reported for:
 
@@ -311,20 +479,48 @@ Nothing is reported for:
 \section{a}\subsection{b}\subsubsection{c}\section{d}
 ```
 
-## `unclosed-math-delimiter`
+## `unclosed-math`
 
-`$`, `\[`, `\(` or `\left` without its other half.
+`$`, `\[` or `\(` without its other half.
+
+```tex
+a $x
+
+b
+```
+
+> error: a formula begins, but does not end\
+> help: close the formula in the same paragraph, or write `\$` for a dollar sign
+
+Nothing is reported for:
+
+```tex
+a $x$
+
+b
+
+a \$x
+
+b
+```
+
+## `unmatched-delimiter`
+
+`\left` without `\right`, or the other way round.
 
 ```tex
 \[ \left( a \]
 ```
 
-> error: `\left` without a `\right`
+> error: this `\left` has no `\right`\
+> help: use `\right.` if nothing should show
 
 Nothing is reported for:
 
 ```tex
 \[ \left( a \right) \]
+
+\newcommand{\one}{1}$\one[a, b)$
 
 $\left<\bar{a}\right>$
 ```
@@ -396,6 +592,8 @@ $x_{max}$
 
 $\text{min}$
 
+\newcommand{\n}[1]{\mathrm{#1}}$\n{max}$
+
 sin
 ```
 
@@ -462,6 +660,8 @@ Nothing is reported for:
 
 \textbf a
 
+\usepackage{physics}$\dv{x}$
+
 \let\a\textbf
 
 \newcommand{\a}{\textbf}
@@ -469,20 +669,299 @@ Nothing is reported for:
 \usepackage[font={\textbf}]{own}
 ```
 
-## `extra-alignment-tab`
+## `too-many-columns`
 
-A table row with more cells than the table has columns.
+A row of a table, `cases` or a matrix with more cells than there are columns.
 
 ```tex
 \begin{tabular}{ll}a&\multicolumn{2}{c}{b}\end{tabular}
 ```
 
-> error: this row has more than 2 cells
+> error: this row has more cells than the table has columns, which are 2\
+> help: remove an `&`, add a column where the table begins, or end the row before with `\\`
 
 Nothing is reported for:
 
 ```tex
 \begin{tabular}{ll}\multicolumn{2}{c}{b}\\a&b\end{tabular}
+```
+
+## `math-outside-math-mode`
+
+`_`, `^` or a command such as `\alpha` outside of a formula, which stops TeX.
+
+```tex
+my_file
+```
+
+> error: `_` only works in a formula\
+> help: write `\_` for the character itself
+
+The fix, which is not safe, makes this of it:
+
+```tex
+my\_file
+```
+
+Nothing is reported for:
+
+```tex
+\label{a_b}
+
+\begin{equation}a_b\end{equation}
+
+\foo a_b
+
+\newcommand{\f}[1]{$#1$}\f{a_b}
+
+\texttt{\url{a_b}}
+```
+
+## `misplaced-ampersand`
+
+`&` outside of a table, which stops TeX.
+
+```tex
+Q&A
+```
+
+> error: `&` only works in a table or a matrix\
+> help: write `\&` for the character itself
+
+The fix, which is not safe, makes this of it:
+
+```tex
+Q\&A
+```
+
+Nothing is reported for:
+
+```tex
+\begin{tabular}{ll}a&b\end{tabular}
+```
+
+## `misplaced-parameter`
+
+`#` outside of a definition, which stops TeX.
+
+```tex
+No. #1
+```
+
+> error: `#` only works in the definition of a command\
+> help: write `\#` for the character itself
+
+The fix, which is not safe, makes this of it:
+
+```tex
+No. \#1
+```
+
+Nothing is reported for:
+
+```tex
+\newcommand{\f}[1]{#1}\f{a}
+```
+
+## `missing-left-brace`
+
+A script such as `e^\sqrt{x}` without braces, which stops TeX because it takes only the first part of `\sqrt`.
+
+```tex
+$e^\sqrt[3]{x}$
+```
+
+> error: the script behind `^` starts with `\sqrt` and has no braces\
+> help: write `^{\sqrt[3]{x}}`
+
+The fix makes this of it:
+
+```tex
+$e^{\sqrt[3]{x}}$
+```
+
+Nothing is reported for:
+
+```tex
+$e^{\sqrt{x}}$
+
+$e^\mathbf{x}$
+
+$e^\frac12$
+
+$e^\alpha$
+
+\renewcommand{\hat}[1]{{#1}}$e^\hat{x}$
+```
+
+## `double-script`
+
+`a^b^c` or `a_b_c`, which stops TeX because it can mean two things.
+
+```tex
+$a^b^c$
+```
+
+> error: two superscripts follow the same symbol\
+> help: use braces to say what belongs together: `x^{a^b}` or `{x^a}^b`
+
+Nothing is reported for:
+
+```tex
+$a^{b^c}$
+
+${a^b}^c$
+
+$a^b_c$
+
+$a'^b$
+
+$a^b{}^c$
+```
+
+## `math-mode-mismatch`
+
+A formula that starts inside of another one, such as `$` in `equation`.
+
+```tex
+\begin{equation}$a$\end{equation}
+```
+
+> error: `$` stands in `equation`, which is a formula already\
+> help: remove it, or end `equation` before it
+
+Nothing is reported for:
+
+```tex
+\begin{equation}\mbox{$a$}\end{equation}
+```
+
+## `missing-item`
+
+A list without `\item`, text before the first one, or an `\item` outside of a list.
+
+```tex
+\begin{itemize}a\item b\end{itemize}
+```
+
+> error: the `itemize` has something before its first `\item`\
+> help: begin each entry with `\item`
+
+Nothing is reported for:
+
+```tex
+\begin{itemize}\setlength{\itemsep}{0pt}\item b\end{itemize}
+
+\begin{itemize}\own\end{itemize}
+```
+
+## `caption-outside-float`
+
+A `\caption` outside of `figure`, `table` and their relatives.
+
+```tex
+\begin{center}\caption{a}\end{center}
+```
+
+> error: `\caption` needs a figure or a table\
+> help: put it into `\begin{figure}...\end{figure}`, or use `\captionof{figure}{...}` of the package `caption`
+
+Nothing is reported for:
+
+```tex
+\begin{figure}\caption{a}\end{figure}
+
+\captionsetup{type=figure}\caption{a}
+
+\usepackage{caption}\captionof{table}{a}
+```
+
+## `verb-in-argument`
+
+`\verb` or a listing in a footnote, a heading or a frame that is not `fragile`.
+
+```tex
+\footnote{\verb|a|}
+```
+
+> error: `\verb` cannot stand in the argument of `\footnote`
+
+Nothing is reported for:
+
+```tex
+{\bfseries\verb|a|}
+
+\begin{minipage}{1cm}\verb|a|\end{minipage}
+```
+
+## `unknown-column-type`
+
+A letter in the columns of a table that is no type of column, or needs the package `array`.
+
+```tex
+\begin{tabular}{lz}a&b\end{tabular}
+```
+
+> error: there is no column type `z`\
+> help: the usual types are `l`, `c`, `r` and `p{3cm}`
+
+Nothing is reported for:
+
+```tex
+\newcolumntype{z}{l}\begin{tabular}{lz}a&b\end{tabular}
+
+\begin{tabular}{l@{ z }l}a&b\end{tabular}
+
+\begin{tabular}{\own}a&b\end{tabular}
+```
+
+## `misplaced-table-command`
+
+`\hline` or `\midrule` inside of a row, because `\\` is missing before it.
+
+```tex
+\begin{tabular}{l}a\hline b\end{tabular}
+```
+
+> error: `\hline` must come directly after the end of a row\
+> help: end the row before with `\\`
+
+The fix makes this of it:
+
+```tex
+\begin{tabular}{l}a \\\hline b\end{tabular}
+```
+
+Nothing is reported for:
+
+```tex
+\begin{tabular}{l}\hline a\\[2pt] \hline b\end{tabular}
+
+\begin{tabular}{l}a\own\hline b\end{tabular}
+```
+
+## `no-line-to-end`
+
+`\\` where no line has started, such as after an empty line.
+
+```tex
+a
+
+\\ b
+```
+
+> error: `\\` has no line to end\
+> help: leave an empty line for a new paragraph, or use `\vspace` for space
+
+Nothing is reported for:
+
+```tex
+a \\
+ b
+
+a \\ \\ b
+
+\begin{tabular}{l}a\\ \\ b\end{tabular}
 ```
 
 ## `label-before-caption`
@@ -503,10 +982,10 @@ The fix, which is not safe, makes this of it:
 
 ## `verbatim-trailing-text`
 
-Text behind `\end{verbatim}`, which TeX drops.
+Text behind `\end{verbatim}`, which the package `verbatim` drops.
 
 ```tex
-\begin{verbatim}
+\usepackage{verbatim}\begin{verbatim}
 a
 \end{verbatim} b
 ```
@@ -516,10 +995,14 @@ a
 Nothing is reported for:
 
 ```tex
-\begin{verbatim}
+\usepackage{verbatim}\begin{verbatim}
 a
 \end{verbatim}
 b
+
+\begin{verbatim}
+a
+\end{verbatim} b
 ```
 
 ## `blank-line-in-keyval`
@@ -735,11 +1218,17 @@ Nothing is reported for:
 ```tex
 \verb|...|
 
+\texttt{f(x, ...)}
+
 \foreach \x in {1,...,5} {\x}
 
 \strange 1,...,5
 
 Name: .....
+
+extra(where=...)
+
+Interrupted(...)
 ```
 
 ## `straight-quotes`
@@ -920,6 +1409,202 @@ Nothing is reported for:
 
 ```tex
 2020-10-11
+```
+
+## `unbraced-script`
+
+`x^10`, which prints a 1 above the line and a 0 on it.
+
+```tex
+$x^10$
+```
+
+> warning: only `1` is a script here; use `^{10}`
+
+The fix, which is not safe, makes this of it:
+
+```tex
+$x^{10}$
+```
+
+Nothing is reported for:
+
+```tex
+$x^1$
+
+$x_1^2$
+
+$\log_23$
+
+\newcommand{\f}[1]{#1}$\f{x^10}$
+```
+
+## `quote-direction`
+
+Quotation marks the wrong way round, as in `''word``.
+
+```tex
+''word''
+```
+
+> information: `''` ends a quotation; it starts with ``
+
+The fix, which is not safe, makes this of it:
+
+```tex
+``word''
+```
+
+Nothing is reported for:
+
+```tex
+`a'
+
+$f''$
+
+the students' books and the '90s
+```
+
+## `unmatched-bracket`
+
+A parenthesis without its other half in the paragraph.
+
+```tex
+one (two
+```
+
+> information: `(` is not closed in this paragraph
+
+Nothing is reported for:
+
+```tex
+one (two)
+
+a) one
+
+(one $a)$
+
+\newcommand{\f}{)}(a\f
+
+\begin{itemize}\item 1) a\end{itemize}
+```
+
+## `space-before-punctuation`
+
+`word ,` or `( word )`: the space is printed.
+
+```tex
+one , two
+```
+
+> information: the space before `,` is printed
+
+The fix, which is not safe, makes this of it:
+
+```tex
+one, two
+```
+
+Nothing is reported for:
+
+```tex
+the \verb|a| .tex file
+
+a ... b
+
+\usepackage[french]{babel}\frenchspacing oui !
+```
+
+## `space-beside-tie`
+
+A space next to `~`, which makes two of them.
+
+```tex
+in Section ~\ref{a}\label{a}
+```
+
+> hint: the space next to `~` is printed as well
+
+The fix, which is not safe, makes this of it:
+
+```tex
+in Section~\ref{a}\label{a}
+```
+
+Nothing is reported for:
+
+```tex
+\\ ~ \\
+```
+
+## `punctuation-in-formula`
+
+`$x,$` instead of `$x$,`: the space behind it is wrong, and no line can end there.
+
+```tex
+for $a,$ we
+```
+
+> hint: `,` belongs to the sentence and not to the formula
+
+The fix, which is not safe, makes this of it:
+
+```tex
+for $a$, we
+```
+
+Nothing is reported for:
+
+```tex
+$a, b$ we
+
+\[a,\]
+```
+
+## `punctuation-after-display`
+
+A full stop or a comma behind `\]`, which starts the next line.
+
+```tex
+\[a\].
+```
+
+> warning: `.` behind a displayed formula starts the next line; it belongs into the formula
+
+The fix, which is not safe, makes this of it:
+
+```tex
+\[a.\]
+```
+
+Nothing is reported for:
+
+```tex
+\[a\] b.
+
+$a$.
+```
+
+## `dotted-letter`
+
+`\bar{i}` instead of `\bar{\imath}`, which has no dot below the bar.
+
+```tex
+$\bar{i}$
+```
+
+> hint: the dot stays below the accent; use `\imath`
+
+The fix, which is not safe, makes this of it:
+
+```tex
+$\bar{\imath}$
+```
+
+Nothing is reported for:
+
+```tex
+$\bar{k}$
 ```
 
 ## `inert-suppression`

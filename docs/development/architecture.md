@@ -67,6 +67,31 @@ A rule in `rules.rs` sees one file and its tokens. What needs other files is in
 repair and a text that looks alike and is right. The pages in `docs/reference` are
 made from the same cases, so an example there is one that works.
 
+`style.rs` has the rules about spaces, punctuation and brackets. `mistakes.rs` finds
+what stops TeX before TeX runs: `_` in a sentence, an `&` too many, a list that
+starts without `\item`. All of that depends on what TeX is doing at the place, so one
+pass keeps track of it, and `effects.rs` says for each command whether it can
+change that. Behind a command that nobody can explain, the pass is quiet up to the
+end of the paragraph or of the environment, or for the rest of the file.
+
+A mistake has the same name and the same sentence as in texe, which finds it when it
+runs. What to do about it is in `help`, so a program can show it in its own way.
+`RENAMED` in `rules.rs` has the names of before, for settings and comments.
+
+## TeX has the last word on a build
+
+`build.rs` reads what the last run left: numbers from `.aux`, messages from the
+log, and those of BibTeX and Biber from `.blg`. texe writes
+`<name>.diagnostics.json` next to the log. It has exact places, related ones and
+repairs, so it is read instead of the log unless something newer has written
+that.
+
+A message is only worth something for the text that TeX has read. If a file changes,
+its messages, places and repairs go. What the reports of the server say as well is
+not said twice: it is the same mistake if the name is the same and one of the
+places is. A label that the last run did not find may be defined by now, so such a
+message goes with the first change of any file.
+
 ## One session, several hosts
 
 `session.rs` and `answers.rs` hold what a client opened and all answers. They
@@ -82,7 +107,13 @@ Names are visible between files that share a document.
 
 * A name is undefined if it is missing from every document that contains the
   file and that has a class.
-* An incomplete document reports the missing file and no undefined names.
+* An incomplete document reports the missing file and no undefined names. A
+  missing bibliography only leaves citations open. If all are missing, the `.bbl`
+  file of the document is read instead.
+* The ending of a file does not matter if `\input` loads it. A file with a foreign
+  ending gives its names, but it is not reported or formatted.
+* A file that a document prints, with `\verbatiminput` or `\lstinputlisting`, is a
+  picture of code: no rule applies, and the formatter leaves it alone.
 * A rename follows shared files until everything that must keep the same name is
   included.
 * What the settings leave out still counts if a document loads it: its names are
@@ -121,6 +152,24 @@ A definition such as `\newcommand{\figref}[1]{Figure~\ref{fig:#1}}` teaches the
 scanner that `\figref{x}` uses `fig:x`. If the set of wrappers changes, only
 files that use one of them are scanned again. A name built from two arguments
 is not predictable, so its document gets no undefined-label reports.
+
+A macro can also stand for one half of an environment, as `\be` does for
+`\begin{equation}`. The scanner opens and closes with it. If the macro does more
+than that, or depends on a condition, only the nesting knows about it, and what it
+leaves open or closes too often is not a mistake. Tokens and the formatter use a
+half only if the macro is nothing else.
+
+Macros that load a file count too: with
+`\newcommand{\chapterfile}[1]{\input{chapters/#1}}`, a file is found, completed and
+renamed as if `\input` were there. Such a wrapper has the text in front of the name
+and behind it. A name that TeX has to make up leaves the document incomplete.
+
+## Order of completions
+
+What fits comes first, then what is close or usual. Labels are sorted by their
+distance in the document, and those above go before those below. Citations start with
+the ones that the text has used last. Commands follow
+`data/usage.txt`, and those of the project come after the common ones.
 
 ## Doubt means silence
 

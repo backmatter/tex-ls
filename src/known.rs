@@ -95,6 +95,8 @@ pub struct Item {
     /// Empty for LaTeX itself.
     pub package: &'static str,
     pub symbol: bool,
+    /// TeX stops if it is outside of a formula.
+    pub math: bool,
     /// `None` for commands.
     pub nature: Option<Nature>,
     pub arguments: Vec<Argument<'static>>,
@@ -163,6 +165,8 @@ pub struct Usage {
     pub classes: HashedMap<u16>,
     pub themes: HashedMap<u16>,
     pub libraries: HashedMap<u16>,
+    /// Of BibTeX.
+    pub styles: HashedMap<u16>,
     pub environments: HashedMap<u16>,
     pub commands: HashedMap<u16>,
 }
@@ -181,6 +185,8 @@ pub struct Known {
     environments: HashedMap<Vec<u16>>,
     pub entries: Vec<EntryType>,
     pub fields: Vec<&'static str>,
+    /// What people write into them.
+    about: HashMap<&'static str, &'static str>,
     pub strings: Vec<&'static str>,
 }
 
@@ -201,6 +207,11 @@ impl Known {
 
     pub fn nature(&self, environment: u64) -> Option<Nature> {
         self.environments(environment).next()?.nature
+    }
+
+    /// What people write into a field of a bibliography.
+    pub fn about_field(&self, name: &str) -> Option<&'static str> {
+        self.about.get(name.to_ascii_lowercase().as_str()).copied()
     }
 
     /// The settings of a command, an environment, or a file such as `babel.sty`.
@@ -227,6 +238,7 @@ pub fn known() -> &'static Known {
             environments: HashedMap::default(),
             entries: Vec::new(),
             fields: Vec::new(),
+            about: HashMap::new(),
             strings: Vec::new(),
         };
         latex(include_str!("../data/latex.txt"), &mut out);
@@ -245,6 +257,7 @@ fn usage(table: &str) -> Usage {
             "class" => out.classes = places,
             "theme" => out.themes = places,
             "library" => out.libraries = places,
+            "bibstyle" => out.styles = places,
             "environment" => out.environments = places,
             "command" => out.commands = places,
             _ => {}
@@ -274,12 +287,15 @@ fn latex(table: &'static str, out: &mut Known) {
                 }
                 None => packages.push(package),
             }
-        } else if let Some(symbols) = line.strip_prefix("= ") {
+        } else if let Some(symbols) = line.strip_prefix("= ").or(line.strip_prefix("$ ")) {
+            let math = line.starts_with('$');
             let mut words = symbols.split(' ');
             while let (Some(name), Some(about)) = (words.next(), words.next()) {
-                add(Item { name, signature: "", about, package, symbol: true, nature: None, arguments: Vec::new() });
+                let arguments = Vec::new();
+                add(Item { name, signature: "", about, package, symbol: true, math, nature: None, arguments });
             }
         } else if let Some((head, about)) = line.split_once("  ") {
+            let (head, math) = head.strip_prefix('$').map_or((head, false), |head| (head, true));
             let (head, nature) = match head.strip_prefix('@') {
                 Some(head) => {
                     let (head, nature) = head.rsplit_once(' ').expect("an environment has a kind");
@@ -306,6 +322,7 @@ fn latex(table: &'static str, out: &mut Known) {
                 about,
                 package,
                 symbol: false,
+                math,
                 nature,
                 arguments: arguments(signature).collect(),
             });
@@ -357,6 +374,10 @@ fn settings(table: &'static str, out: &mut Known) {
 
 fn bibtex(table: &'static str, out: &mut Known) {
     for line in table.lines().filter(|line| !line.starts_with('#')) {
+        if let Some((name, about)) = line.strip_prefix("? ").and_then(|line| line.split_once("  ")) {
+            out.about.insert(name, about);
+            continue;
+        }
         let Some((name, rest)) = line.split_once(':') else {
             continue;
         };

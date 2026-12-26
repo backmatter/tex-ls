@@ -3,18 +3,23 @@
 use crate::bib::{self, Entry};
 use crate::config::Config;
 use crate::dtx;
+use crate::effects::Effects;
 use crate::hash::{Identity, hash};
 use crate::known::known;
 use crate::library::{Depth, Reach};
+use crate::mistakes;
 use crate::project::{File, FileId, FileKind, Project, Space, load_key, normal};
 use crate::rules::{self, Diagnostic, Fix, Page, RULES, Rule, find, report};
 use crate::scan::{Fact, Fault, Kind};
 use crate::silence::Silence;
+use crate::style;
 use crate::tokens::{Tokens, tokens};
 use memchr::memmem;
+use std::cell::OnceCell;
 use std::collections::hash_map::Entry as Slot;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::hash::BuildHasherDefault;
+use std::ops::Range;
 use std::path::Path;
 use std::sync::PoisonError;
 
@@ -65,6 +70,9 @@ impl Project {
         let Some(file) = self.file(id).filter(|file| !file.guest || file.open.is_some()) else {
             return Vec::new();
         };
+        if self.is_shown(id) {
+            return Vec::new();
+        }
         let config = self.config(&file.path);
         let mut out = Vec::new();
         self.structure(id, file, &mut out);
@@ -80,7 +88,7 @@ impl Project {
                 out.extend(rules::headings(&file.scan));
                 out.extend(rules::packages(&file.text, &file.scan));
             }
-            let unknown = ["unknown-command", "unknown-environment"];
+            let unknown = ["undefined-command", "undefined-environment"];
             if file.kind != FileKind::Source
                 && unknown.iter().any(|name| find(name).is_some_and(|rule| config.runs(rule)))
             {
@@ -90,6 +98,14 @@ impl Project {
                 let own = |name: &str| self.is_own(name, id);
                 let habits = self.habits(id);
                 let loads = |package: &str| self.loads(id, package);
+                let effects = Effects::new(self, id);
+                let effect = |name: &str| effects.command(name);
+                let nature = |name: &str| effects.environment(name);
+                let prints = |name: &str| effects.prints(name);
+                let has_bracket = |name: &str| effects.has_bracket(name);
+                let remade = |name: &str| effects.is_remade(name);
+                let column = |letter: char| effects.has_column(letter);
+                let mentions = |word: &str| effects.mentions(word);
                 let extension = file.path.extension().and_then(|end| end.to_str());
                 let page = Page {
                     tokens: &self.tokens(file),
@@ -97,10 +113,23 @@ impl Project {
                     package: extension.filter(|end| matches!(*end, "sty" | "cls")).unwrap_or_default(),
                     own: &own,
                     loads: &loads,
+                    effect: &effect,
+                    nature: &nature,
+                    remade: &remade,
+                    prints: &prints,
+                    has_bracket: &has_bracket,
+                    column: &column,
+                    mentions: &mentions,
+                    catcodes: effects.changes_characters(),
+                    whole: effects.sees_all(),
                     quotes: habits.quotes,
                     wide: !habits.narrow,
                 };
                 out.extend(rules::check(&page));
+                if file.kind == FileKind::Document && !file.printed {
+                    out.extend(style::check(&page));
+                    out.extend(mistakes::check(&page));
+                }
                 for found in &mut out {
                     let package = found.fix.as_ref().map_or("", |fix| fix.package);
                     if !self.loads(id, package) && self.load_site(id, package).is_none() {
@@ -112,7 +141,13 @@ impl Project {
         let silence = Silence::read(&file.text, &file.scan, file.kind == FileKind::Bib);
         if let Some(silence) = silence {
             // Of these rules it depends on the computer what they find.
-            let elsewhere = ["missing-file", "unknown-command", "unknown-environment", "unknown-package"];
+            let elsewhere = [
+                "file-not-found",
+                "undefined-command",
+                "undefined-environment",
+                "package-not-found",
+                "class-not-found",
+            ];
             let whole = !self.is_reading()
                 && !self.documents(id).is_empty()
                 && self.documents(id).iter().all(|&document| self.documents[document as usize].has_class);
@@ -124,7 +159,7 @@ impl Project {
         }
         // Documentation shows names of a package as they are.
         out.retain(|found| found.code != "makeat-macro" || file.kind != FileKind::Source);
-        out.retain(|found| found.code == "parse" || find(found.code).is_some_and(|rule| config.runs(rule)));
+        out.retain(|found| rules::is_fixed(found.code) || find(found.code).is_some_and(|rule| config.runs(rule)));
         out.sort_by_key(|found| (found.start, found.end));
         out
     }
@@ -138,7 +173,8 @@ impl Project {
         unsafe_too: bool,
         tried: &mut HashSet<(u32, String)>,
     ) -> (Vec<(u32, u32, String)>, BTreeSet<&'static str>) {
-        let found = self.diagnostics(id);
+        // Readers see the text of a file that a document prints.
+        let found = if self.file(id).is_some_and(|file| file.printed) { Vec::new() } else { self.diagnostics(id) };
         let mut out: Vec<(u32, u32, String)> = Vec::new();
         let mut packages = BTreeSet::new();
         for found in &found {
@@ -183,26 +219,69 @@ impl Project {
             let part = |(start, end): (u32, u32)| file.text.get(start as usize..end as usize).unwrap_or_default();
             let name = part((problem.start, problem.end));
             let other = problem.other.map(part).unwrap_or_default();
-            let (message, related) = match problem.fault {
-                Fault::ExtraBrace => ("`}` without an opening `{`".to_owned(), ""),
-                Fault::OpenBrace => ("`{` is never closed".to_owned(), "the enclosing environment ends here"),
-                Fault::ExtraEnd => (format!("`\\end{{{name}}}` without a `\\begin{{{name}}}`"), ""),
+            let (code, message, related, help) = match problem.fault {
+                Fault::ExtraBrace => (
+                    "unmatched-brace",
+                    "this `}` closes nothing".to_owned(),
+                    "",
+                    "remove the `}`, or add the missing `{`".to_owned(),
+                ),
+                Fault::OpenBrace => (
+                    "unclosed-brace",
+                    "a `{` has no matching `}`".to_owned(),
+                    "the enclosing environment ends here",
+                    "add the missing `}`".to_owned(),
+                ),
+                Fault::ExtraEnd => (
+                    "mismatched-environment",
+                    format!("`\\end{{{name}}}` ends an environment that has not begun"),
+                    "",
+                    format!("remove it, or add `\\begin{{{name}}}` before it"),
+                ),
                 Fault::OpenEnvironment => {
                     let around = if other == "}" {
                         "the enclosing group ends here"
                     } else {
                         "the enclosing environment ends here"
                     };
-                    (format!("`\\begin{{{name}}}` is never closed"), around)
+                    let message = format!("the environment `{name}` is never closed");
+                    ("unclosed-environment", message, around, format!("add `\\end{{{name}}}`"))
                 }
-                Fault::WrongEnd => (format!("`\\end{{{name}}}` closes `\\begin{{{other}}}`"), "opened here"),
-                Fault::OpenVerbatim => (format!("`\\begin{{{name}}}` has no `\\end{{{name}}}`"), ""),
-                Fault::OpenVerb => (format!("this `\\verb` needs a second `{name}` in the same line"), ""),
-                Fault::Again => (format!("the {name} has begun already"), "with this"),
+                Fault::WrongEnd => (
+                    "mismatched-environment",
+                    format!("the environment `{other}` ends with `\\end{{{name}}}`"),
+                    "it begins here",
+                    format!("write `\\end{{{other}}}` here, or add the missing `\\begin` or `\\end` between them"),
+                ),
+                Fault::OpenVerbatim => (
+                    "unclosed-environment",
+                    format!("the environment `{name}` is never closed"),
+                    "",
+                    format!("add `\\end{{{name}}}`"),
+                ),
+                Fault::OpenVerb => (
+                    "unclosed-verb",
+                    "`\\verb` does not end on its line".to_owned(),
+                    "",
+                    format!("write a second `{name}` behind the text"),
+                ),
+                Fault::Again => (
+                    "only-in-preamble",
+                    format!("the {name} has begun already"),
+                    "it begins here",
+                    format!("remove this `\\begin{{{name}}}`"),
+                ),
                 // The halves of a documented package are not all of it.
                 Fault::OpenFalse if file.kind == FileKind::Source => continue,
-                Fault::OpenFalse => ("`\\iffalse` has no `\\fi`, so TeX skips the rest of the file".to_owned(), ""),
-                Fault::OpenEntry => (format!("`{name}` entry is never closed"), ""),
+                Fault::OpenFalse => (
+                    "unclosed-conditional",
+                    "`\\iffalse` has no matching `\\fi`, so TeX skips the rest of the file".to_owned(),
+                    "",
+                    "add the missing `\\fi`".to_owned(),
+                ),
+                Fault::OpenEntry => {
+                    ("broken-entry", format!("this `{name}` is never closed"), "", "add the missing `}`".to_owned())
+                }
             };
             let mut place = (problem.start, problem.end);
             if matches!(problem.fault, Fault::ExtraEnd | Fault::OpenEnvironment | Fault::Again) {
@@ -210,7 +289,7 @@ impl Project {
                 place.0 = file.text[..place.0 as usize].rfind('\\').map_or(place.0, |at| at as u32);
                 place.1 += u32::from(file.text[place.1 as usize..].starts_with('}'));
             }
-            let mut found = report("parse", place, message);
+            let mut found = report(code, place, message).help(help);
             found.related = problem.other.map(|(start, end)| (id, start, end, related));
             if problem.fault == Fault::WrongEnd {
                 let is_known = |name: &str| {
@@ -265,10 +344,14 @@ impl Project {
         let missing = self.missing.range((id, 0)..=(id, u64::MAX)).next().is_some();
         let places = self.exists.zip(self.places(id, file));
         for (index, fact) in file.scan.facts.iter().enumerate() {
-            let name = file.str(fact);
+            let name = &*file.name(fact);
+            if crate::scan::loads(fact.kind) && !self.is_clear(id, file, fact) {
+                continue;
+            }
             match fact.kind {
                 Kind::Input | Kind::Bib if missing && self.missing.contains(&(id, load_key(file, index))) => {
-                    out.push(report("missing-file", range(fact), format!("file `{name}` was not found")));
+                    let bib = if fact.kind == Kind::Bib { "bibliography" } else { "file" };
+                    out.push(report("file-not-found", range(fact), format!("there is no {bib} `{name}`")));
                 }
                 Kind::Input | Kind::Bib | Kind::Graphics | Kind::Listing if fact.level == 0 => {
                     if let Some((exists, places)) = &places {
@@ -276,22 +359,29 @@ impl Project {
                     }
                 }
                 Kind::Package | Kind::Class if missing && self.missing.contains(&(id, load_key(file, index))) => {
-                    let place = if installed.is_catalog() { "in TeX Live" } else { "installed" };
-                    let ending = if fact.kind == Kind::Class { "cls" } else { "sty" };
-                    let message = format!("`{name}` is not {place}, and there is no `{name}.{ending}` here");
-                    let mut found = report("unknown-package", range(fact), message);
+                    let (code, what) = match fact.kind {
+                        Kind::Class => ("class-not-found", "document class"),
+                        _ => ("package-not-found", "package"),
+                    };
+                    let mut found = report(code, range(fact), format!("there is no {what} `{name}`"));
                     if self.in_tex_live(fact.kind, name) {
-                        found.message = format!("`{name}` is part of TeX Live, but it is not installed here");
+                        found.message = format!("the {what} `{name}` is not installed here");
+                        found.help = "it is part of TeX Live".to_owned();
                         out.push(found);
                         continue;
                     }
-                    let packages = &known().packages;
                     // Among all packages, there is one close to anything.
-                    if !packages.contains(&name)
-                        && let Some(near) = closest(name, packages.iter().copied())
+                    let common: Vec<&str> = match fact.kind {
+                        Kind::Class => crate::catalog::classes().collect(),
+                        _ => known().packages.clone(),
+                    };
+                    if !common.contains(&name)
+                        && let Some(near) = closest(name, common.into_iter())
                     {
-                        found.message.push_str(&format!("; did you mean `{near}`?"));
-                        found = found.replace(near, false);
+                        found = found.help(format!("did you mean `{near}`?")).replace(near, false);
+                    } else {
+                        let place = if installed.is_catalog() { "in TeX Live" } else { "in the TeX installation" };
+                        found.help = format!("it is neither here nor {place}");
                     }
                     out.push(found);
                 }
@@ -299,6 +389,27 @@ impl Project {
                 _ => {}
             }
         }
+    }
+
+    /// Whether what loads a file is a command of LaTeX, or one of the project
+    /// that has a single definition here.
+    fn is_clear(&self, id: FileId, file: &File, fact: &Fact) -> bool {
+        let start = &file.text[fact.from as usize..];
+        let Some(name) = start.strip_prefix('\\') else {
+            return true;
+        };
+        let end = name.find(|letter: char| !letter.is_ascii_alphabetic() && letter != '@').unwrap_or(name.len());
+        let key = hash(&name.as_bytes()[..end]);
+        if crate::commands::table().role(key).is_some() {
+            return true;
+        }
+        let mut files: Vec<FileId> = self.defining(Space::Macro, key, id).collect();
+        files.sort_unstable();
+        files.dedup();
+        let scans = || files.iter().filter_map(|&id| self.file(id)).map(|file| &file.scan);
+        let found = scans().flat_map(|scan| &scan.facts).filter(|fact| fact.kind == Kind::Macro && fact.hash == key);
+        let mut wrappers = scans().flat_map(|scan| &scan.wrappers);
+        found.count() == 1 && wrappers.any(|wrapper| wrapper.macro_hash == key && wrapper.kind == fact.kind)
     }
 
     /// The folders where TeX can look for what a chapter names, or `None` if
@@ -338,7 +449,8 @@ impl Project {
         exists: fn(&Path) -> bool,
     ) -> Option<Diagnostic> {
         let fact = &file.scan.facts[index];
-        let name = file.str(fact).trim_matches('"');
+        let name = file.name(fact);
+        let name = name.trim_matches('"');
         let loaded = matches!(fact.kind, Kind::Input | Kind::Bib);
         // `|cmd` runs a program, and the pictures of `mwe` are for examples.
         if name.is_empty() || name.contains(['|', '\'', '$', '~', '*']) || name.starts_with("example-") {
@@ -367,14 +479,19 @@ impl Project {
             false => self.paths_from(vec![own], id, name, fact.kind).find(|path| there(path)),
         };
         let Some(beside) = beside else {
-            return (!loaded).then(|| report("missing-file", range(fact), format!("file `{name}` was not found")));
+            return (!loaded).then(|| report("file-not-found", range(fact), format!("there is no file `{name}`")));
         };
         let base = *self.bases(id).first()?;
         let new = crate::moves::spelled(base, &beside, name);
         let main = self.roots_of(id).next()?.file_name()?.to_string_lossy();
-        let message =
-            format!("TeX looks for `{name}` in the folder of `{main}`, and it is only in the folder of this file");
-        Some(report("missing-file", range(fact), message).replace(new, false))
+        let message = format!("there is no file `{name}` in the folder of `{main}`");
+        let help = "TeX looks in the folder of the main file, and this one is in the folder of the chapter";
+        let found = report("file-not-found", range(fact), message).help(help);
+        let (prefix, suffix) = file.affixes(fact.start).unwrap_or_default();
+        Some(match new.strip_prefix(prefix).and_then(|new| new.strip_suffix(suffix)) {
+            Some(new) => found.replace(new.to_owned(), false),
+            None => found,
+        })
     }
 
     /// Options that a package of this project does not know.
@@ -415,7 +532,7 @@ impl Project {
             let known = source.contains(&format!("\\DeclareOption{{{name}}}"));
             if !name.is_empty() && !known && !name.contains(['=', '\\', '%', '{']) {
                 let place = (start as u32, (start + name.len()) as u32);
-                let message = format!("`{}` has no option `{name}`", file.str(fact));
+                let message = format!("the package `{}` has no option `{name}`", file.str(fact));
                 out.push(report("unknown-option", place, message));
             }
         }
@@ -447,13 +564,16 @@ impl Project {
         let mut terms_exist = None;
         let mut guesses = 0;
         for fact in &file.scan.facts {
-            let (space, code, what) = match fact.kind {
-                Kind::Label => (Space::Label, "duplicate-label", "label"),
-                Kind::Entry => (Space::Entry, "duplicate-key", "bibliography key"),
-                Kind::Ref if labels && !PROVIDED.contains(&file.str(fact)) => (Space::Label, "undefined-ref", "label"),
+            let (space, code) = match fact.kind {
+                Kind::Label => (Space::Label, "duplicate-label"),
+                Kind::Entry => (Space::Entry, "duplicate-entry"),
+                // The labels of a class can be in a file that TeX or BibTeX makes.
+                Kind::Ref if labels && file.kind != FileKind::Package && !PROVIDED.contains(&file.str(fact)) => {
+                    (Space::Label, "undefined-reference")
+                }
                 // Those in a bibliography are checked with their entries.
-                Kind::Cite if cites && file.kind != FileKind::Bib => {
-                    (Space::Entry, "undefined-citation", "bibliography key")
+                Kind::Cite if cites && !matches!(file.kind, FileKind::Bib | FileKind::Package) => {
+                    (Space::Entry, "undefined-citation")
                 }
                 Kind::Gloss if terms => {
                     let exist = *terms_exist.get_or_insert_with(|| {
@@ -463,7 +583,7 @@ impl Project {
                     if !exist {
                         continue;
                     }
-                    (Space::Term, "undefined-term", "term")
+                    (Space::Term, "undefined-term")
                 }
                 _ => continue,
             };
@@ -473,8 +593,13 @@ impl Project {
                     && let Some((other, first)) = self.definitions(space, fact.hash, id).next()
                     && (other, first.start) != (id, fact.start)
                 {
-                    let mut found = report(code, range(fact), format!("{what} `{name}` is defined more than once"));
-                    found.related = Some((other, first.start, first.end, "first defined here"));
+                    let (what, help) = match fact.kind {
+                        Kind::Label => ("labels", "give one of them another name; references lead to the last one"),
+                        _ => ("entries", "remove one of them, or give it another key"),
+                    };
+                    let message = format!("two {what} have the name `{name}`");
+                    let mut found = report(code, range(fact), message).help(help);
+                    found.related = Some((other, first.start, first.end, "the first one"));
                     out.push(found);
                 } else if fact.kind == Kind::Label
                     && unreferenced
@@ -501,12 +626,27 @@ impl Project {
             if self.defining(space, fact.hash, id).next().is_some() || externals.iter().any(elsewhere) {
                 continue;
             }
+            // A class can write a label to the file that TeX reads next time.
+            let written = || {
+                let label = format!("\\newlabel{{{name}}}");
+                let mut files = self.siblings(id).into_iter().filter_map(|id| self.file(id));
+                files.any(|file| file.kind == FileKind::Package && file.text.contains(&label))
+            };
+            if space == Space::Label && written() {
+                continue;
+            }
             // Comparing with every name is only affordable for some.
             guesses += 1;
             let near = if guesses <= 20 { self.nearest(space, name, id) } else { None };
-            let hint = near.as_ref().map(|near| format!("; did you mean `{near}`?"));
-            let message = format!("{what} `{name}` is not defined{}", hint.unwrap_or_default());
+            let message = match space {
+                Space::Label => format!("there is no label `{name}`"),
+                Space::Entry => format!("the bibliography has no entry `{name}`"),
+                _ => format!("there is no term `{name}`"),
+            };
             let mut found = report(code, range(fact), message);
+            if let Some(near) = &near {
+                found.help = format!("did you mean `{near}`?");
+            }
             let (prefix, suffix) = file.affixes(fact.start).unwrap_or_default();
             if let Some(new) = near.and_then(|near| Some(near.strip_prefix(prefix)?.strip_suffix(suffix)?.to_owned())) {
                 found = found.replace(new, false);
@@ -563,6 +703,7 @@ impl Project {
             out.push(found);
         }
         let uses = &file.scan.uses;
+        let guarded = OnceCell::new();
         let mut reports: HashMap<&str, Option<Diagnostic>> = HashMap::new();
         for (index, &short) in uses.hash.iter().enumerate() {
             if judges.iter().any(|document| document.reach.may_define(short)) {
@@ -573,6 +714,7 @@ impl Project {
             let word = &file.text[start..end];
             // `\csname x\endcsname` may be about a name that does not exist.
             if !file.text[..start].ends_with('\\')
+                || file.text[..start - 1].ends_with("\\string")
                 || !(2..60).contains(&word.len())
                 || !word.bytes().all(|byte| byte.is_ascii_alphabetic())
             {
@@ -581,6 +723,10 @@ impl Project {
             let guess = reports.len() < 20;
             let found = reports.entry(word).or_insert_with(|| self.unknown_command(id, word, guess));
             if let Some(mut found) = found.clone() {
+                let ranges: &Vec<Range<usize>> = guarded.get_or_init(|| guarded_parts(file));
+                if ranges.iter().any(|range| range.contains(&start)) {
+                    continue;
+                }
                 (found.start, found.end) = (start as u32 - 1, end as u32);
                 // A replacement is for the place of the first one.
                 if let Some(edit) = found.fix.as_mut().and_then(|fix| fix.edits.first_mut())
@@ -636,28 +782,24 @@ impl Project {
         if let Some(package) = package {
             return Some(self.needs(
                 id,
-                report("unknown-environment", place, String::new()),
-                &format!("`{name}`"),
+                report("undefined-environment", place, format!("there is no environment `{name}`")),
                 package,
             ));
         }
         let near = if guess { self.nearest_environment(name, id) } else { None };
+        let found = report("undefined-environment", place, format!("there is no environment `{name}`"));
         Some(match near {
-            Some(near) => {
-                let message = format!("the environment `{name}` is not defined; did you mean `{near}`?");
-                report("unknown-environment", place, message).replace(near, false)
-            }
-            None => report("unknown-environment", place, format!("the environment `{name}` is not defined")),
+            Some(near) => found.help(format!("did you mean `{near}`?")).replace(near, false),
+            None => found,
         })
     }
 
     /// Says which package or class has a name.
-    fn needs(&self, id: FileId, mut found: Diagnostic, what: &str, package: &'static str) -> Diagnostic {
+    fn needs(&self, id: FileId, mut found: Diagnostic, package: &'static str) -> Diagnostic {
         if known().classes.contains(&package) {
-            found.message = format!("{what} needs the class `{package}`");
-            return found;
+            return found.help(format!("the class `{package}` defines it"));
         }
-        found.message = format!("{what} needs the package `{package}`");
+        found.help = format!("the package `{package}` defines it: add `\\usepackage{{{package}}}`");
         if self.load_site(id, package).is_some() {
             found = found.edit(&format!("Load {package}"), Vec::new(), false);
             found.fix.as_mut().expect("just made").package = package;
@@ -676,18 +818,32 @@ impl Project {
             return None;
         }
         // The caller knows the place.
-        let place = (0, 1);
+        let found = report("undefined-command", (0, 1), format!("`\\{word}` is not defined"));
         let Some(package) = packages.next() else {
             let near = if guess { self.nearest_command(word, id) } else { None };
-            return Some(match near {
-                Some(near) => {
-                    let message = format!("`\\{word}` is not defined; did you mean `\\{near}`?");
-                    report("unknown-command", place, message).replace(format!("\\{near}"), false)
-                }
-                None => report("unknown-command", place, format!("`\\{word}` is not defined")),
-            });
+            if let Some(near) = near {
+                return Some(found.help(format!("did you mean `\\{near}`?")).replace(format!("\\{near}"), false));
+            }
+            // It can be a name of a package that is not loaded either.
+            let others = || {
+                let items = known().items.iter().filter(|item| item.nature.is_none() && !item.package.is_empty());
+                items.filter(|item| !known().classes.contains(&item.package))
+            };
+            let near = closest(word, others().map(|item| item.name).filter(|_| guess));
+            let near = near.and_then(|near| others().find(|item| item.name == near));
+            let Some(near) = near.filter(|item| self.load_site(id, item.package).is_some()) else {
+                return Some(found);
+            };
+            let (name, package) = (near.name, near.package);
+            let mut found = found.help(format!("did you mean `\\{name}`? It needs the package `{package}`")).edit(
+                &format!("Replace with \\{name} and load {package}"),
+                vec![(0, 1, format!("\\{name}"))],
+                false,
+            );
+            found.fix.as_mut().expect("just made").package = package;
+            return Some(found);
         };
-        Some(self.needs(id, report("unknown-command", place, String::new()), &format!("`\\{word}`"), package))
+        Some(self.needs(id, found, package))
     }
 
     /// Where the document of a file loads one more package. For a chapter, that
@@ -731,9 +887,21 @@ impl Project {
         );
         stems.retain(|stem| stem.len() > 1);
         let short = |stem: &String| hash(stem.as_bytes()) as u32;
+        // `\DeclareNewFootnote{A}`
+        if word.starts_with("footnote") && self.is_own("DeclareNewFootnote", id) {
+            return true;
+        }
         // Packages that put names together from parts nobody can guess.
         const MADE: &[(&str, &str)] = &[("xy", "twocell")];
         if MADE.iter().any(|(package, end)| word.ends_with(end) && self.loads(id, package)) {
+            return true;
+        }
+        // Of the languages, only the ones that are loaded have these.
+        if ["captions", "date", "extras", "noextras"]
+            .iter()
+            .any(|start| word.strip_prefix(start).is_some_and(|language| !language.is_empty()))
+            && (self.loads(id, "babel") || self.loads(id, "polyglossia"))
+        {
             return true;
         }
         // Nobody has to guess about a command whose package is known.
@@ -831,7 +999,7 @@ impl Project {
             // One that is never closed is reported already.
             if !special && entry.close < entry.to {
                 for mistake in bib::mistakes(text, entry).into_iter().filter(|mistake| bibtex || !mistake.old) {
-                    let mut found = report("parse", place(mistake.place), mistake.message);
+                    let mut found = report("broken-entry", place(mistake.place), mistake.message);
                     if let Some((title, (start, end), new)) = mistake.fix {
                         found = found.edit(title, vec![(start as u32, end as u32, new.to_owned())], true);
                     }
@@ -842,8 +1010,9 @@ impl Project {
                 && known().entry(kind).is_none()
                 && let Some(near) = closest(kind, known().entries.iter().map(|entry| entry.name))
             {
-                let message = format!("`@{kind}` is not a type of entry; did you mean `@{near}`?");
-                out.push(report("unknown-entry-type", place(entry.kind), message).replace(near, false));
+                let found =
+                    report("unknown-entry-type", place(entry.kind), format!("there is no type of entry `@{kind}`"));
+                out.push(found.help(format!("did you mean `@{near}`?")).replace(near, false));
             }
             if bibtex && !special && entry.key.0 < entry.key.1 {
                 let key = part(entry.key);
@@ -852,8 +1021,8 @@ impl Project {
                     Slot::Occupied(slot) if part(*slot.get()) != key => {
                         let (start, end) = place(*slot.get());
                         let message = format!("BibTeX does not tell the key `{key}` from `{}`", part(*slot.get()));
-                        let mut found = report("duplicate-key", place(entry.key), message);
-                        found.related = Some((id, start, end, "first defined here"));
+                        let mut found = report("duplicate-entry", place(entry.key), message);
+                        found.related = Some((id, start, end, "the first one"));
                         out.push(found);
                     }
                     Slot::Occupied(_) => {}
@@ -873,11 +1042,7 @@ impl Project {
                         })
                     };
                     if !known_strings.contains(&lower) && !siblings(&elsewhere) {
-                        out.push(report(
-                            "undefined-string",
-                            place(word),
-                            format!("the string `{name}` is not defined"),
-                        ));
+                        out.push(report("undefined-string", place(word), format!("there is no string `{name}`")));
                         // Once is enough for a name.
                         known_strings.insert(lower);
                     }
@@ -944,8 +1109,8 @@ impl Project {
                 && !lower.contains(near)
                 && !has(near)
             {
-                let message = format!("`{name}` is not a field; did you mean `{near}`?");
-                out.push(report("unknown-field", place(field.name), message).replace(near, false));
+                let found = report("unknown-field", place(field.name), format!("there is no field `{name}`"));
+                out.push(found.help(format!("did you mean `{near}`?")).replace(near, false));
             }
             if bib::LINKS.contains(&lower.as_str()) {
                 let value = bib::bare(part(field.value));
@@ -964,12 +1129,58 @@ impl Project {
                         || self.nearest(Space::Entry, key, id).is_some_and(|near| near.eq_ignore_ascii_case(key));
                     if judged && !key.is_empty() && !known {
                         let range = (start as u32, (start + key.len()) as u32);
-                        out.push(report("undefined-entry", range, format!("there is no entry `{key}`")));
+                        out.push(report("undefined-entry", range, format!("the bibliography has no entry `{key}`")));
                     }
                 }
             }
         }
     }
+}
+
+/// The arguments of commands that ask what is loaded, where a name can be one
+/// of something that is not, and those of `\regex_match:nn`, which have no
+/// commands in them.
+fn guarded_parts(file: &File) -> Vec<Range<usize>> {
+    let uses = &file.scan.uses;
+    let mut out = Vec::new();
+    for (index, &at) in uses.at.iter().enumerate() {
+        let end = at as usize + 1 + usize::from(uses.len[index]);
+        let word = &file.text[at as usize + 1..end];
+        let small = word.to_ascii_lowercase();
+        let asks = small.trim_start_matches('@').starts_with("if")
+            && ["undef", "loaded", "later", "def", "exist"].iter().any(|part| small.contains(part));
+        if !asks && !word.starts_with("regex_") {
+            continue;
+        }
+        let bytes = file.text.as_bytes();
+        let (mut at, mut depth, mut groups) = (end, 0usize, 0);
+        while let Some(&byte) = bytes.get(at) {
+            match byte {
+                b'\\' if depth == 0 && groups > 0 => break,
+                // `\ifdef\x{..}{..}`
+                b'\\' if depth == 0 => {
+                    at +=
+                        bytes[at + 1..].iter().take_while(|byte| byte.is_ascii_alphabetic() || **byte == b'@').count();
+                }
+                b'\\' => at += 1,
+                b'%' => at += file.text[at..].find('\n').unwrap_or(bytes.len() - at),
+                b'{' => depth += 1,
+                b'}' if depth == 0 => break,
+                b'}' => {
+                    depth -= 1;
+                    groups += usize::from(depth == 0);
+                    if groups == 3 {
+                        break;
+                    }
+                }
+                _ if depth == 0 && !byte.is_ascii_whitespace() => break,
+                _ => {}
+            }
+            at += 1;
+        }
+        out.push(end..at);
+    }
+    out
 }
 
 /// Whether a text has a word where a command can get its name from. `whole` is

@@ -25,19 +25,29 @@ loads something from there. `--root` names another one.
 A wrong report costs more trust than a missing one, so tex-ls only reports what it
 can be sure of.
 
-- `undefined-ref` and `undefined-citation` need a complete document. If a file is
-  missing, that is reported instead, and the names are not.
+- `undefined-reference` and `undefined-citation` need a complete document. If a file is
+  missing, that is reported instead, and the names are not. A missing bibliography
+  only affects citations. If none of them is there, the `.bbl` file next to the
+  document takes their place.
+- A file that a document only prints, with `\verbatiminput` or `\lstinputlisting`,
+  is not checked.
 - A name that is built while TeX runs cannot be judged. Commands of your own that
   put a fixed text in front of a label are understood:
   `\newcommand{\figref}[1]{Figure~\ref{fig:#1}}`. For others there is
   [`[commands]`](../reference/configuration.md#commands).
-- `unknown-command` looks at everything that the class and the packages load. If
+- `undefined-command` looks at everything that the class and the packages load. If
   one of them cannot be read, it reports nothing. Without a TeX installation, that
   is so if the names of a package are not in the list that tex-ls brings along.
-- `unknown-package` and `missing-file` know the files of the project, those of the
+- `package-not-found`, `class-not-found` and `file-not-found` know the files of the project, those of the
   TeX installation, and the names of everything in TeX Live.
 - Braces and environments are not counted in packages, or where the branches of a
-  condition nest differently.
+  condition nest differently. A macro that stands for `\begin{equation}` or for its
+  end counts as what it stands for.
+
+- What only works in a formula, in a table or in a list is reported where it is
+  certain what TeX is doing. Behind a command of your own that may start a formula or
+  change the meaning of characters, tex-ls says nothing until the paragraph, the
+  environment or the file ends.
 
 ## Repairs
 
@@ -68,8 +78,12 @@ they are for all of them and for the
 reason. In a bibliography, use `@comment{tex-ls skip RULE}`.
 
 `inert-suppression` reports a comment that does nothing, for example because its
-rule finds nothing there any more. What `parse` reports is
-always shown, because everything behind an open brace is in doubt.
+rule finds nothing there any more. Open braces, environments, conditions and entries
+are always reported, because everything behind them is in doubt.
+
+Some rules had other names in earlier versions, such as `undefined-ref` for
+`undefined-reference`. Comments and settings may keep them. `tex-ls explain` says
+what the name is now.
 
 To choose rules for a project, see
 [the configuration](../reference/configuration.md#lint). `--select RULE,..` and
@@ -104,5 +118,6 @@ To choose rules for a project, see
 ```
 
 Lines and columns count from one, and columns are bytes. `fix` is absent if there
-is no repair. `related` is another place that the message is about. The status is
+is no repair, and `help` if there is nothing to add: it says what to do. `code` and
+`message` are those of texe where it finds the same mistake. `related` is another place that the message is about. The status is
 0 if nothing is shown, 1 if something is, and 2 if the command was wrong.

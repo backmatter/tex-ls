@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use texls::config::Wrap;
 use texls::format::Part;
 use texls::library::{KERNEL, PROGRAMMING, Summary};
-use texls::project::{FileKind, Project, scan_file};
+use texls::project::{File, FileKind, Project, scan_file};
 use texls::scan::{Fault, Kind, Wrappers, scan};
 use texls::text::{Encoding, line_starts, offset, position};
 
@@ -41,9 +41,8 @@ fn project(files: &[(&str, &str)]) -> Project {
 fn messages(project: &Project) -> Vec<String> {
     let found =
         project.files().flat_map(|(id, file)| project.diagnostics(id).into_iter().map(move |item| (file, item)));
-    found
-        .map(|(file, item)| format!("{}:{} {}", file.path.file_name().unwrap().display(), item.start, item.message))
-        .collect()
+    let name = |file: &File| file.path.file_name().unwrap().display().to_string();
+    found.map(|(file, item)| format!("{}:{} {}", name(file), item.start, item.text().replace('\n', "; "))).collect()
 }
 
 #[test]
@@ -82,7 +81,8 @@ fn definitions_are_found_and_their_bodies_are_inert() {
     assert_eq!(names(text, Kind::EnvDef), ["e"]);
     assert_eq!(faults(text), []);
     let found = scan(text, false, &Wrappers::default());
-    assert!(found.wrappers.len() == 1 && !found.open_labels);
+    let labels = found.wrappers.iter().filter(|wrapper| wrapper.kind == Kind::Label);
+    assert!(labels.count() == 1 && !found.open_labels);
     assert!(scan("\\newcommand{\\a}[2]{\\label{#1#2}}", false, &Wrappers::default()).open_labels);
     // A command that is defined is not used.
     let text = "\\NewDocumentCommand\\autoref{s}{x}\\renewcommand\\label[1]{y}\\def\\cite{z}\\ref{a}";
@@ -114,6 +114,37 @@ fn a_condition_hides_problems_only_if_its_branches_nest_differently() {
         [(Fault::OpenEnvironment, "a")]
     );
     assert_eq!(faults("\\newcommand{\\a}{\\ifb\\begin{x}\\fi}\\begin{a}"), [(Fault::OpenEnvironment, "a")]);
+}
+
+#[test]
+fn a_macro_can_stand_for_one_half_of_an_environment() {
+    let found = |definitions: &str, text: &str| {
+        let main = format!("\\documentclass{{article}}{definitions}\\begin{{document}}\n{text}\n\\end{{document}}");
+        let project = project(&[("/p/main.tex", &main)]);
+        messages(&project)
+    };
+    let none = [""; 0];
+    let short = "\\newcommand{\\be}{\\begin{equation}}\\newcommand{\\ee}{\\end{equation}}";
+    for text in ["\\be a\\ee", "\\begin{equation}a\\ee", "\\be a\\end{equation}"] {
+        assert_eq!(found(short, text), none, "{text}");
+    }
+    let proof = "\\newcommand{\\prf}[1]{\\begin{quote}[Proof of #1]}\\def\\next{\\end{quote}\\begin{quote}}";
+    assert_eq!(found(proof, "\\prf{A}a\\next b\\end{quote}"), none);
+    // What the macros do not explain is still a mistake.
+    assert_eq!(found(short, "\\be a\\ee\\end{equation}").len(), 1);
+    assert_eq!(found(short, "\\be\\begin{array}{c}a\\ee").len(), 1);
+    assert_eq!(found(proof, "\\prf{A}a\\end{quote}\\begin{quote}").len(), 1);
+    // In another file, the name can have another meaning.
+    let other = "\\newcommand{\\ee}{e}\\begin{document}\\begin{equation}\\ee\\end{equation}\\end{document}";
+    let files = [("/p/a.tex", short), ("/p/b.tex", other)];
+    assert_eq!(messages(&project(&files)), none);
+}
+
+#[test]
+fn a_new_length_does_not_take_the_next_command() {
+    for start in ["\\newlength{\\a}", "\\newlength\\a", "\\newsavebox\\a", "\\newcount\\a"] {
+        assert_eq!(faults(&format!("{start}\n\\begin{{b}}\\end{{b}}")), [], "{start}");
+    }
 }
 
 fn fields<'a>(text: &'a str, entry: &texls::scan::Fact) -> Vec<(&'a str, &'a str)> {
@@ -182,11 +213,36 @@ fn documents_are_judged_apart_and_only_when_complete() {
         ("/p/b/main.tex", &format!("{class}\\label{{x}}\\label{{y}}\\ref{{x}}")),
         ("/p/notes.tex", "\\ref{nowhere}"),
     ]);
-    assert_eq!(messages(&one), ["main.tex:47 label `y` is not defined"]);
+    assert_eq!(messages(&one), ["main.tex:47 there is no label `y`"]);
     let gap = project(&[("/p/main.tex", &format!("{class}\\input{{gone}}\\ref{{x}}"))]);
-    assert_eq!(messages(&gap), ["main.tex:30 file `gone` was not found"]);
+    assert_eq!(messages(&gap), ["main.tex:30 there is no file `gone`"]);
     let twice = project(&[("/p/main.tex", &format!("{class}\\label{{x}}\\label{{x}}"))]);
-    assert_eq!(messages(&twice), ["main.tex:39 label `x` is defined more than once"]);
+    assert_eq!(
+        messages(&twice),
+        ["main.tex:39 two labels have the name `x`; give one of them another name; references lead to the last one"]
+    );
+}
+
+#[test]
+fn a_comment_in_a_list_of_names_is_none_of_them() {
+    let text = "\\cite{a,b%, c\n  ,d%\n}\\label{e%\n}";
+    assert_eq!((names(text, Kind::Cite), names(text, Kind::Label)), (vec!["a", "b", "d"], vec!["e"]));
+}
+
+#[test]
+fn a_paper_without_its_bibliography_has_the_one_that_was_made() {
+    let main = "\\documentclass{article}\\begin{document}\\cite{a}\\cite{b}\\ref{c}\\bibliography{gone}\\end{document}";
+    let mut project = project(&[("/p/main.tex", main)]);
+    // Without a bibliography, nobody knows about citations.
+    let label = "main.tex:60 there is no label `c`";
+    let gone = "main.tex:76 there is no bibliography `gone`";
+    assert_eq!(messages(&project), [label, gone]);
+    let path = Path::new("/p/main.bbl");
+    let text = "\\begin{thebibliography}{1}\\bibitem[A(1)]{a}\\end{thebibliography}";
+    let scan = scan_file(text, project.kind(path).unwrap(), project.wrappers());
+    project.set(path, text.to_owned(), scan, None);
+    project.join();
+    assert_eq!(messages(&project), ["main.tex:53 the bibliography has no entry `b`", label, gone]);
 }
 
 #[test]
@@ -201,6 +257,11 @@ fn a_rename_reaches_every_use_and_refuses_collisions() {
     assert!(made.rename(&label[0], "a b}").is_err());
     let word = made.name_of("\\n");
     assert_eq!(made.references(&word[0]).len(), 2, "`\\nn` is another macro");
+    // A bibliography can use it as well, and nobody can rename what LaTeX uses.
+    let text = "\\documentclass{article}\\newcommand{\\jrnl}{J}\\renewcommand{\\arraystretch}{2}\\bibliography{b}";
+    let made = project(&[("/p/main.tex", text), ("/p/b.bib", "@article{a, journal = {\\jrnl}, note = {\\jrnls}}")]);
+    assert_eq!(made.rename(&made.name_of("\\jrnl")[0], "\\new").unwrap().len(), 2);
+    assert!(made.rename(&made.name_of("\\arraystretch")[0], "\\new").is_err());
 }
 
 #[test]
@@ -213,7 +274,7 @@ fn files_shared_by_documents_do_not_join_them() {
     ]);
     assert_eq!(
         messages(&made),
-        ["shared.tex:64 label `none` is not defined", "a.tex:60 label `only-b` is not defined; did you mean `only-a`?"]
+        ["shared.tex:64 there is no label `none`", "a.tex:60 there is no label `only-b`; did you mean `only-a`?"]
     );
     let label = made.name_of("x");
     assert_eq!(label.len(), 1, "the shared use sees both");
@@ -232,7 +293,7 @@ fn a_part_with_its_own_document_still_belongs_to_the_whole() {
         ("/p/two.tex", "\\documentclass[main.tex]{subfiles}\\begin{document}\\label{b}\\ref{a}\\ref{c}\\end{document}"),
         ("/p/pic.tex", "\\documentclass{standalone}\\begin{document}\\ref{a}\\end{document}"),
     ]);
-    assert_eq!(messages(&made), ["two.tex:71 label `c` is not defined", "pic.tex:47 label `a` is not defined"]);
+    assert_eq!(messages(&made), ["two.tex:71 there is no label `c`", "pic.tex:47 there is no label `a`"]);
 }
 
 #[test]
@@ -247,7 +308,7 @@ fn names_of_other_documents_are_found_behind_their_prefix() {
         ),
         ("/p/b.tex", &format!("{class}\\label{{x}}\\ref{{x}}\\end{{document}}")),
     ]);
-    assert_eq!(messages(&made), ["a.tex:119 label `b-y` is not defined", "a.tex:137 label `x` is not defined"]);
+    assert_eq!(messages(&made), ["a.tex:119 there is no label `b-y`", "a.tex:137 there is no label `x`"]);
     let uses = made.name_of("b-x");
     assert_eq!(made.definition(&uses[0])[0].file, 1);
     let sites = made.references(&uses[0]);
@@ -259,7 +320,7 @@ fn names_of_other_documents_are_found_behind_their_prefix() {
     made.take_dirty();
     put(&mut made, "/p/b.tex", &format!("{class}\\label{{y}}\\end{{document}}"));
     assert!(made.take_dirty().contains(&0));
-    assert_eq!(messages(&made)[0], "a.tex:110 label `b-x` is not defined");
+    assert_eq!(messages(&made)[0], "a.tex:110 there is no label `b-x`");
 }
 
 #[test]
@@ -276,10 +337,7 @@ fn macros_that_wrap_names_are_learned_from_their_definition() {
     ]);
     assert_eq!(
         messages(&made),
-        [
-            "main.tex:80 label `x` is not defined",
-            "main.tex:102 label `sec:oen` is not defined; did you mean `sec:one`?"
-        ]
+        ["main.tex:80 there is no label `x`", "main.tex:102 there is no label `sec:oen`; did you mean `sec:one`?"]
     );
     let label = made.name_of("sec:one");
     let text = |edits: Vec<(texls::query::Site, String)>| edits.into_iter().map(|(_, new)| new).collect::<Vec<_>>();
@@ -618,7 +676,7 @@ fn a_package_that_is_installed_later_is_noticed() {
         texls::disk::Disk::learn(project);
     };
     learn(&mut project);
-    let wrong = "a.tex:39 `two` is not installed";
+    let wrong = "a.tex:39 there is no package `two`";
     assert!(messages(&project).iter().any(|message| message.starts_with(wrong)), "{:?}", messages(&project));
     assert!(!project.installed().unwrap().is_old());
     std::thread::sleep(std::time::Duration::from_millis(20));
@@ -656,8 +714,8 @@ fn a_package_says_what_it_is_and_whether_it_is_here() {
     assert!(about("booktabs").unwrap().contains("not installed here"));
     assert_eq!(about("own-thing"), None);
     let found = messages(&project);
-    assert!(found.iter().any(|message| message.contains("`booktabs` is part of TeX Live")), "{found:?}");
-    assert!(found.iter().any(|message| message.contains("`own-thing` is not installed")), "{found:?}");
+    assert!(found.iter().any(|message| message.contains("`booktabs` is not installed here")), "{found:?}");
+    assert!(found.iter().any(|message| message.contains("there is no package `own-thing`")), "{found:?}");
     let names = |typed: &str| {
         let at = text.find(typed).unwrap() + typed.len();
         project.complete(0, at, 5).items.iter().map(|item| item.label.to_string()).collect::<Vec<_>>()
@@ -720,6 +778,12 @@ fn packages_are_known_without_tex() {
     assert!(found.iter().any(|text| text.contains("did you mean `\\citeauthor`?")), "{found:?}");
     assert!(found.iter().any(|text| text.contains("`\\frobnicate` is not defined")), "{found:?}");
     assert!(!found.iter().any(|text| text.contains("hskip")), "{found:?}");
+    let made = project(&[("/p/a.tex", "\\documentclass{article}\n\\begin{document}$\\mathbbb{R}$\\end{document}")]);
+    let found = made.diagnostics(0);
+    assert_eq!(found[0].help, "did you mean `\\mathbb`? It needs the package `amssymb`");
+    let edits = made.edits(0, found[0].fix.as_ref().unwrap());
+    let new: Vec<_> = edits.iter().map(|(_, _, _, new)| new.as_str()).collect();
+    assert_eq!(new, ["\n\\usepackage{amssymb}", "\\mathbb"]);
 }
 
 /// What the name at `|` of the first file is defined as, and its uses.
@@ -837,13 +901,29 @@ fn files_are_looked_for_where_tex_looks() {
     made.exists = Some(|path| ["/p/img/plot.pdf", "/p/ch/near.png"].iter().any(|there| path == Path::new(there)));
     let found = messages(&made);
     assert_eq!(found.len(), 3, "{found:?}");
-    assert!(found.iter().any(|text| text.contains("file `gone` was not found")), "{found:?}");
+    assert!(found.iter().any(|text| text.contains("there is no file `gone`")), "{found:?}");
     for name in ["b", "near"] {
         assert!(
-            found.iter().any(|text| text.contains(&format!("TeX looks for `{name}` in the folder of"))),
+            found.iter().any(|text| text.contains(&format!("there is no file `{name}` in the folder of"))),
             "{found:?}"
         );
     }
+}
+
+#[test]
+fn files_of_own_macros_are_looked_for_as_well() {
+    let head = "\\documentclass{article}\\usepackage{graphicx}\\newcommand{\\pic}[1]{\\includegraphics{img/#1}}";
+    let said = |more: &str| {
+        let text = format!("{head}{more}\\begin{{document}}\\pic{{plot}}\\pic{{gone}}\\end{{document}}");
+        let mut made = project(&[("/p/main.tex", &text)]);
+        made.exists = Some(|path| path == Path::new("/p/img/plot.pdf"));
+        messages(&made)
+    };
+    let found = said("");
+    assert!(found.len() == 1 && found[0].contains("`img/gone`"), "{found:?}");
+    // Nobody knows which definition holds.
+    assert_eq!(said("\\renewcommand{\\pic}[1]{\\fbox{#1}}"), [""; 0]);
+    assert_eq!(said("\\renewcommand{\\pic}[1]{\\includegraphics{old/#1}}"), [""; 0]);
 }
 
 #[test]
@@ -974,7 +1054,7 @@ fn answers_fit_any_document() {
         "\\iffalse",
         "\\fi",
         "\\verb|{|",
-        "% tex-ls: ignore undefined-ref",
+        "% tex-ls: ignore undefined-reference",
         "...",
         "\"a\"",
         "e.g. ",

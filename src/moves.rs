@@ -79,7 +79,7 @@ impl Project {
     }
 
     fn moved_load(&self, id: FileId, file: &File, fact: &Fact, target: &Path, moves: &Moves, out: &mut Vec<Edit>) {
-        let name = file.str(fact);
+        let name = &*file.name(fact);
         let fits = |base: &&Path| {
             let path = normal(&base.join(name));
             path == target || path == target.with_extension("")
@@ -88,7 +88,8 @@ impl Project {
         let new_base = Self::new_base(file, base, moves);
         let new_target = moves.renamed(target);
         if new_target.is_some() || new_base != base {
-            replace(id, fact, name, spelled(&new_base, new_target.as_deref().unwrap_or(target), name), out);
+            let new = spelled(&new_base, new_target.as_deref().unwrap_or(target), name);
+            replace(id, file, fact, name, new, out);
         }
     }
 
@@ -117,7 +118,7 @@ impl Project {
         if normal(Path::new(place)) != normal(Path::new(&new_place)) {
             out.push((id, folder.start, folder.end, new_place));
         }
-        replace(id, fact, name, spelled(new, &new_target, name), out);
+        replace(id, file, fact, name, spelled(new, &new_target, name), out);
     }
 
     fn moved_picture(
@@ -129,7 +130,7 @@ impl Project {
         is_file: impl Fn(&Path) -> bool,
         out: &mut Vec<Edit>,
     ) {
-        let name = file.str(fact);
+        let name = &*file.name(fact);
         let picture = fact.kind == Kind::Graphics;
         let endings = if picture { PICTURES } else { &PICTURES[..1] };
         let folders = || self.graphics_folders(id).filter(|_| picture).map(|(.., folder)| folder);
@@ -150,7 +151,7 @@ impl Project {
                 let new_place =
                     if folder.is_empty() { new_base.clone() } else { moves.renamed(&place).unwrap_or(place) };
                 let from = if new_target.starts_with(&new_place) { &new_place } else { &new_base };
-                return replace(id, fact, name, spelled(from, &new_target, name), out);
+                return replace(id, file, fact, name, spelled(from, &new_target, name), out);
             }
         }
     }
@@ -173,8 +174,13 @@ impl Project {
 
 type Edit = (FileId, u32, u32, String);
 
-fn replace(id: FileId, fact: &Fact, old: &str, new: String, out: &mut Vec<Edit>) {
-    if normal(Path::new(old)) != Path::new(&new) {
-        out.push((id, fact.start, fact.end, new));
+fn replace(id: FileId, file: &File, fact: &Fact, old: &str, new: String, out: &mut Vec<Edit>) {
+    if normal(Path::new(old)) == Path::new(&new) {
+        return;
+    }
+    // A macro that adds its folder cannot name a file in another one.
+    let (prefix, suffix) = file.affixes(fact.start).unwrap_or_default();
+    if let Some(inner) = new.strip_prefix(prefix).and_then(|new| new.strip_suffix(suffix)) {
+        out.push((id, fact.start, fact.end, inner.to_owned()));
     }
 }

@@ -59,12 +59,53 @@ fn files_that_are_left_out_are_neither_reported_nor_changed() {
 }
 
 #[test]
+fn a_file_that_a_document_prints_stays_as_it_is() {
+    let code = "\\begin{a}\n   \\foo   ... \\ref{b}\n";
+    let main = "\\documentclass{article}\n\\usepackage{listings}\n\\begin{document}\n\\lstinputlisting{code/a}\n\\end{document}\n";
+    let folder = folder("printed", &[("main.tex", main), ("code/a.tex", code)]);
+    let run = |words: &str| run(NEW, &folder, words, "");
+    assert_eq!(run("check --all"), (0, String::new()));
+    assert_eq!(run("check --all --fix"), (0, String::new()));
+    assert_eq!(run("format --check ."), (0, String::new()));
+    assert_eq!(run("format code/a.tex"), (1, String::new()));
+    assert_eq!(std::fs::read_to_string(folder.join("code/a.tex")).unwrap(), code);
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn a_text_can_have_any_ending() {
+    let main = "\\documentclass{article}\n\\begin{document}\n\\input{a.pdf_tex}\\input{b.txt}\\input{c.txt}\n\\ref{a}\n\\end{document}\n";
+    let other = "\\label{a}\n  \\begin{x}\n";
+    let folder = folder("endings", &[("main.tex", main), ("a.pdf_tex", other), ("b.txt", "b")]);
+    let shown = "main.tex:3:38: error: there is no file `c.txt` [file-not-found]\n";
+    assert_eq!(run(NEW, &folder, "check", ""), (1, shown.into()));
+    std::fs::write(folder.join("c.txt"), "c").unwrap();
+    std::fs::write(folder.join("main.tex"), main.replace("ref{a}", "ref{a}\\ref{b}")).unwrap();
+    let shown = "main.tex:4:13: warning: there is no label `b` [undefined-reference]\n";
+    assert_eq!(run(NEW, &folder, "check", ""), (1, shown.into()));
+    // Programs make such files, so they are left to them.
+    assert_eq!(run(NEW, &folder, "format .", ""), (0, String::new()));
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn a_file_in_another_encoding_is_left_alone() {
+    let folder = folder("latin", &[]);
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("a.tex"), b"\\begin{x}\n\xe9\n\\end{x}\n").unwrap();
+    for words in ["format .", "format --check ."] {
+        assert_eq!(run(NEW, &folder, words, ""), (1, String::new()), "{words}");
+    }
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
 fn standard_input_can_be_a_file_of_the_project() {
     let main = "\\documentclass{article}\n\\begin{document}\n\\input{a}\\label{here}\n\\end{document}\n";
     let folder = folder("input", &[("main.tex", main), ("a.tex", "\\begin{x}\ny\n\\end{x}\n")]);
     let run = |words: &str, input: &str| run(NEW, &folder, words, input);
     let shown = run("check - --stdin-filepath a.tex", "\\ref{here}\\ref{nowhere}\n");
-    assert_eq!(shown, (1, "a.tex:1:16: warning: label `nowhere` is not defined [undefined-ref]\n".into()));
+    assert_eq!(shown, (1, "a.tex:1:16: warning: there is no label `nowhere` [undefined-reference]\n".into()));
     assert_eq!(run("format -", "\\begin{x}\ny\n\\end{x}"), (0, "\\begin{x}\n  y\n\\end{x}\n".into()));
     assert_eq!(run("format - --stdin-filepath new.bib", "@a{b,c=1}").0, 0);
     // Some filters are called like this. It must not format the folder.
@@ -82,7 +123,7 @@ fn a_file_with_two_names_is_one_file() {
     #[cfg(unix)]
     let _ = std::os::unix::fs::symlink("Intro.tex", folder.join("intro.tex"));
     let run = |words: &str| run(NEW, &folder, words, "");
-    assert_eq!(run("check"), (1, "Intro.tex:1:15: warning: label `b` is not defined [undefined-ref]\n".into()));
+    assert_eq!(run("check"), (1, "Intro.tex:1:15: warning: there is no label `b` [undefined-reference]\n".into()));
     let (_, uses) = run("refs a");
     let places: Vec<&str> = uses.lines().filter_map(|line| line.split(':').next()).collect();
     assert_eq!(places, ["Intro.tex", "main.tex"], "{uses}");
@@ -127,21 +168,22 @@ fn answers_have_a_form_for_people_and_one_for_programs() {
     let main = "\\documentclass{article}\n\\begin{document}\n\\section{One}\\label{first}\nSee\t\\ref{frist}.\n\\end{document}\n";
     let folder = folder("output", &[("main.tex", main), ("latin.tex", "")]);
     let run = |words: &str| run(NEW, &folder, words, "");
-    let message = "label `frist` is not defined; did you mean `first`?";
-    assert_eq!(run("check"), (1, format!("main.tex:4:10: warning: {message} [undefined-ref]\n")));
-    let github = format!("::warning file=main.tex,line=4,col=10,title=undefined-ref::{message}\n");
+    let (message, help) = ("there is no label `frist`", "did you mean `first`?");
+    assert_eq!(run("check"), (1, format!("main.tex:4:10: warning: {message}; {help} [undefined-reference]\n")));
+    let github = format!("::warning file=main.tex,line=4,col=10,title=undefined-reference::{message}%0A{help}\n");
     assert_eq!(run("check --output github"), (1, github));
     let (_, full) = run("check --output full --color always");
     assert!(full.contains("\u{1b}["), "{full}");
     let (_, full) = run("check --output full --color never");
     let lines: Vec<&str> = full.lines().collect();
-    assert!(lines[0].starts_with("main.tex:4:10: warning: label `frist`"), "{full}");
+    assert!(lines[0].starts_with("main.tex:4:10: warning: there is no label `frist` ["), "{full}");
+    assert!(full.contains("= help: did you mean `first`?"), "{full}");
     let marks = lines.iter().position(|line| line.contains("^^")).expect("the place is marked");
     let column = |line: &str, part: &str| line.find(part).unwrap();
     assert_eq!(column(lines[marks], "^^"), column(lines[marks - 1], "frist}"), "{full}");
     let (_, json) = run("check --json");
     let json: serde_json::Value = serde_json::from_str(&json).unwrap();
-    assert!(json.to_string().contains("undefined-ref"));
+    assert!(json.to_string().contains("undefined-reference"));
     // Lines and commands that are not UTF-8 are not a reason to stop.
     std::fs::write(folder.join("latin.tex"), b"\\begin{a}\n\xe4\n\\end{a}\n").unwrap();
     std::fs::write(folder.join("more.tex"), "\\begin{a}\nb\n\\end{a}\n").unwrap();
@@ -196,8 +238,8 @@ fn a_chapter_folder_belongs_to_the_project_above_it() {
     let files = [("main.tex", main), ("ch/a.tex", "\\label{one}\\ref{lost}\n"), ("ch/main.txt", "")];
     let folder = folder("above", &files);
     let run = |at: &str, words: &str| run(NEW, &folder.join(at), words, "");
-    let lost = "warning: label `lost` is not defined [undefined-ref]\n";
-    let gone = "warning: label `elsewhere` is not defined [undefined-ref]\n";
+    let lost = "warning: there is no label `lost` [undefined-reference]\n";
+    let gone = "warning: there is no label `elsewhere` [undefined-reference]\n";
     assert_eq!(run("ch", "check"), (1, format!("a.tex:1:17: {lost}")));
     assert_eq!(run("ch", "check .."), (1, format!("a.tex:1:17: {lost}../main.tex:3:27: {gone}")));
     assert_eq!(run("ch", "check --root .."), (1, format!("a.tex:1:17: {lost}../main.tex:3:27: {gone}")));

@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use texls::config::Config;
-use texls::rules::RULES;
+use texls::rules::{RENAMED, RULES};
 
 const LATEX: &str = "\
 # Rules for LaTeX
@@ -55,8 +55,9 @@ fn page(intro: &str, bibliography: bool) -> String {
         writeln!(table, "| [`{id}`](#{id}) | {severity} | {state} | {fix} |").unwrap();
         let language = if bibliography { "bibtex" } else { "tex" };
         let block = |text: &str| format!("```{language}\n{}\n```\n", text.trim_end());
-        write!(rules, "\n## `{id}`\n\n{}\n\n{}\n> {severity}: {}\n", rule.about, block(wrong), found[0].message)
-            .unwrap();
+        let help = if found[0].help.is_empty() { "" } else { "\\\n> help: " };
+        let message = format!("{}{help}{}", found[0].message, found[0].help);
+        write!(rules, "\n## `{id}`\n\n{}\n\n{}\n> {severity}: {message}\n", rule.about, block(wrong)).unwrap();
         if !fixed.is_empty() {
             let title =
                 if fix == "safe" { "The fix makes this of it" } else { "The fix, which is not safe, makes this of it" };
@@ -81,7 +82,7 @@ fn example(schema: &Value) -> String {
     let first = |values: &Value| values[0].as_str().unwrap().to_owned();
     let quoted = |text: String| format!("'{text}'");
     match schema["type"].as_str() {
-        _ if schema.get("$ref").is_some() => quoted("parse".to_owned()),
+        _ if schema.get("$ref").is_some() => quoted("ellipsis".to_owned()),
         Some("integer") => "7".to_owned(),
         Some("array") => format!("[{}]", example(&schema["items"])),
         Some("string") if schema.get("enum").is_some() => quoted(first(&schema["enum"])),
@@ -106,7 +107,10 @@ fn the_schema_knows_what_the_settings_know() {
     let text = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(name)).unwrap();
     let mut schema: Value = serde_json::from_str(&text).unwrap();
     let rules = RULES.iter().map(|rule| json!({"const": rule.id, "description": rule.about}));
-    schema["definitions"]["rule"] = json!({"description": "A rule.", "oneOf": rules.collect::<Vec<_>>()});
+    let old: Vec<&str> = RENAMED.iter().map(|(old, _)| *old).collect();
+    let old = json!({"enum": old, "description": "The old name of a rule.", "deprecated": true});
+    let rules: Vec<Value> = rules.chain([old]).collect();
+    schema["definitions"]["rule"] = json!({"description": "A rule.", "oneOf": rules});
     compare(name, &format!("{}\n", serde_json::to_string_pretty(&schema).unwrap()));
     // A setting for every key, all of which must be accepted.
     let parts = schema["properties"].as_object().unwrap().iter();

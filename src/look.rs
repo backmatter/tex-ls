@@ -292,22 +292,9 @@ impl Project {
     /// Both names of the environment whose name is under the cursor.
     pub fn twins(&self, id: FileId, offset: usize) -> Option<[(u32, u32); 2]> {
         let file = self.file(id)?;
-        let mut open: Vec<&Fact> = Vec::new();
         let here = |fact: &Fact| fact.start as usize <= offset && offset <= fact.end as usize;
-        for fact in &file.scan.facts {
-            match fact.kind {
-                Kind::Begin => open.push(fact),
-                Kind::End => {
-                    let begin = open.pop()?;
-                    if here(begin) || here(fact) {
-                        let same = begin.hash == fact.hash;
-                        return same.then_some([(begin.start, begin.end), (fact.start, fact.end)]);
-                    }
-                }
-                _ => {}
-            }
-        }
-        None
+        let found = file.pairs().into_iter().find(|(begin, end)| here(begin) || here(end));
+        found.map(|(begin, end)| [(begin.start, begin.end), (end.start, end.end)])
     }
 }
 

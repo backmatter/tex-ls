@@ -47,3 +47,107 @@ xdata:;
 # Every other field that a bibliography style or tool knows.
 fields: abstract addendum afterword annotation annotator annote archiveprefix authortype bookauthor bookpagination booksubtitle booktitleaddon commentator crossref editora editorb editorc editoratype editorbtype editorctype editortype eprintclass eprinttype eventdate eventtitle eventtitleaddon execute file foreword gender ids indexsorttitle indextitle introduction isan ismn isrn issue issuesubtitle issuetitle issuetitleaddon iswc journalsubtitle journaltitleaddon key keywords label langid langidopts language library mainsubtitle maintitle maintitleaddon nameaddon options origdate origlanguage origlocation origpublisher origtitle pagetotal pagination part pdf presort primaryclass pubstate related relatedoptions relatedstring relatedtype reprinttitle shortauthor shorteditor shorthand shorthandintro shortjournal shortseries shorttitle sortkey sortname sortshorthand sorttitle sortyear subtitle timestamp titleaddon translator urlday urlmonth urlyear usera userb userc userd usere userf venue verba verbb verbc xdata xref lista listb listc listd liste listf namea nameb namec day owner added-at biburl bibsource interhash intrahash mendeley-groups mendeley-tags numpages articleno acmid price copyright collaboration
 strings: jan feb mar apr may jun jul aug sep oct nov dec
+
+# What people write into a field. `? name  description`
+? abstract  Summary of the work; styles do not print it
+? addendum  Text at the very end of the entry
+? address  Where the publisher is, or the school; `location` in biblatex
+? afterword  Who wrote the afterword
+? annotation  Remark for annotated bibliographies
+? annote  Remark for annotated bibliographies
+? annotator  Who wrote the annotations
+? archiveprefix  Where the `eprint` is, such as `arXiv`; `eprinttype` in biblatex
+? author  Who wrote it: `Last, First and Last, First`
+? authortype  The kind of author, which some styles print
+? bookauthor  Author of the book, if it is another than that of the part
+? booksubtitle  Subtitle of the book
+? booktitle  Title of the book or the proceedings with this part
+? booktitleaddon  Something behind the title of the book, in another font
+? chapter  Number of the chapter
+? collaboration  The group behind the authors, such as an experiment
+? commentator  Who wrote the comments
+? crossref  Key of an entry that lends its fields to this one, such as the book of a chapter
+? date  When it appeared: `2024`, `2024-05-31` or `2023/2024`
+? day  Day of the month; `date` has it in biblatex
+? doi  The identifier without `https://doi.org/`
+? edition  A number for biblatex, and a word such as `Second` for BibTeX
+? editor  Who edited it: `Last, First and Last, First`
+? editora  Somebody with another part in it, as `editoratype` says
+? editoratype  What `editora` did, such as `compiler`
+? editortype  What `editor` did, such as `compiler` or `founder`
+? eid  Number of an article in a journal without pages
+? entryset  Keys of the entries that belong to this set
+? eprint  Identifier in an archive, such as `2401.01234`
+? eprintclass  Section of the archive, such as `cs.LG`
+? eprinttype  Where the `eprint` is, such as `arxiv`
+? eventdate  When the conference was: `2024-05-06/2024-05-09`
+? eventtitle  Name of the conference
+? file  The file on this computer; styles do not print it
+? foreword  Who wrote the foreword
+? gender  `sm`, `sf` or `sn` for one person and `pm`, `pf`, `pn` or `pp` for several, for words such as "idem"
+? holder  Who holds the patent, if that is not the author
+? howpublished  How it was made public, if that is unusual
+? ids  Further keys for this entry
+? indextitle  The title as it is in the index
+? institution  Who published the report, or the school of a thesis
+? introduction  Who wrote the introduction
+? isbn  Number of the book
+? issn  Number of the journal
+? issue  Name of an issue without a number, such as `Spring`
+? issuetitle  Title of a special issue
+? journal  Name of the journal; `journaltitle` in biblatex
+? journalsubtitle  Subtitle of the journal
+? journaltitle  Name of the journal; `journal` in BibTeX
+? key  What to sort by if there is no author
+? keywords  Words to pick entries by, between commas
+? label  What to print instead of an author in alphabetic styles
+? langid  Language of the entry as `babel` calls it
+? language  Language of the work
+? library  Where to find it, such as a call number
+? location  Where the publisher is; `address` in BibTeX
+? mainsubtitle  Subtitle of the whole work with several volumes
+? maintitle  Title of the whole work with several volumes
+? month  A number for biblatex, and `jan` without braces for BibTeX
+? note  Whatever does not fit anywhere else
+? number  Number of the issue, the report, the patent or the volume of a series
+? options  Settings of biblatex for this entry, such as `useprefix=true`
+? organization  Who organized the conference or published the manual
+? origdate  When the original appeared
+? origlanguage  Language of the original of a translation
+? origlocation  Where the original appeared
+? origpublisher  Publisher of the original
+? origtitle  Title of the original
+? pages  `12--34`, or one page
+? pagetotal  How many pages it has
+? pagination  What `\cite[12]{..}` counts, such as `section`
+? part  Number of a physical part of a volume
+? primaryclass  Section of the archive, such as `cs.LG`; `eprintclass` in biblatex
+? publisher  Name of the publisher
+? pubstate  How far it is, such as `inpress` or `submitted`
+? related  Keys of entries that have to do with this one
+? relatedtype  What `related` is, such as `translationof`
+? school  Where the thesis was written; `institution` in biblatex
+? series  Name of the series of books
+? shortauthor  Short form of the author for citations
+? shorteditor  Short form of the editor for citations
+? shorthand  What a citation shows instead of the usual label
+? shortjournal  Short form of the name of the journal
+? shorttitle  Short form of the title for citations
+? sortkey  What to sort by instead of everything else
+? sortname  Name to sort by instead of the author
+? sorttitle  Title to sort by
+? sortyear  Year to sort by
+? subtitle  Second part of the title, behind a colon or a full stop
+? title  Title of the work; braces keep capitals: `{DNA} in Cells`
+? titleaddon  Something behind the title, in another font
+? translator  Who translated it
+? type  The kind of report or thesis, such as `phdthesis`
+? url  Address of the work
+? urldate  When you looked at the address: `2024-05-31`
+? venue  Where the conference was
+? version  Version of a program or a manual
+? volume  Volume of the journal or of a work with several of them
+? volumes  How many volumes the work has
+? xdata  Keys of `@xdata` entries with fields for this one
+? xref  Key of a parent entry whose fields are not taken over
+? year  When it appeared

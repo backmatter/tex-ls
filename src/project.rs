@@ -9,7 +9,7 @@ use crate::library::{self, Depth, Library, Reach, Summary};
 use crate::moves::PICTURES;
 use crate::query::Outline;
 use crate::rules::Diagnostic;
-use crate::scan::{Fact, Kind, MADE, Scan, Wrapper, Wrappers};
+use crate::scan::{Fact, Fault, Kind, MADE, Scan, Wrapper, Wrappers};
 use crate::uri::to_uri;
 use crate::{bib, scan};
 use std::borrow::Cow;
@@ -107,6 +107,9 @@ pub struct File {
     /// Belongs to a document although the settings leave it out. It counts for
     /// names, but nothing is reported or formatted unless it is open.
     pub guest: bool,
+    /// Whether a document prints the text of this file, as `\lstinputlisting`
+    /// does. Its line ends and blanks are what readers see.
+    pub printed: bool,
     /// Sorted keys of labels, entries, macros and environments defined here.
     defs: Vec<u64>,
     /// Sorted keys of labels and entries used here.
@@ -191,6 +194,32 @@ impl File {
         let index = self.scan.affixes.binary_search_by_key(&start, |(at, ..)| *at).ok()?;
         let (_, prefix, suffix) = &self.scan.affixes[index];
         Some((prefix, suffix))
+    }
+
+    /// Each `\begin` with its `\end`. A half that only a macro can explain is
+    /// left out, and so are the names of a wrong pair.
+    pub(crate) fn pairs(&self) -> Vec<(&Fact, &Fact)> {
+        let mut out = Vec::new();
+        let mut open: Vec<&Fact> = Vec::new();
+        for fact in &self.scan.facts {
+            if fact.kind == Kind::Begin {
+                open.push(fact);
+            } else if fact.kind == Kind::End {
+                let same = |begin: &&Fact| (begin.hash, begin.level) == (fact.hash, fact.level);
+                if let Some(at) = open.iter().rposition(same) {
+                    out.push((open[at], fact));
+                    open.truncate(at);
+                } else if self
+                    .scan
+                    .problems
+                    .iter()
+                    .any(|problem| problem.fault == Fault::WrongEnd && problem.start == fact.start)
+                {
+                    open.pop();
+                }
+            }
+        }
+        out
     }
 
     fn shares(&self, other: &File) -> bool {
@@ -401,6 +430,8 @@ pub struct Project {
     wanted: BTreeSet<PathBuf>,
     /// Files that are there and whose text nobody has given.
     present: BTreeSet<PathBuf>,
+    /// Files that TeX reads as a part of a document, whatever their ending.
+    parts: BTreeSet<PathBuf>,
     /// Files that `\import` loads, which look for others next to themselves.
     imported: BTreeSet<FileId>,
     /// Whether a file exists that is no part of the project, such as a picture.
@@ -498,6 +529,12 @@ impl Project {
         formats.chain([&mut self.defaults]).try_for_each(|format| format.change(table))
     }
 
+    /// How to read a file. TeX does not care about the endings of what
+    /// `\input` names, so a document says it for the unusual ones.
+    pub fn kind(&self, path: &Path) -> Option<FileKind> {
+        FileKind::of(path).or_else(|| self.parts.contains(path).then_some(FileKind::Document))
+    }
+
     pub fn id(&self, path: &Path) -> Option<FileId> {
         self.by_path.get(path).copied()
     }
@@ -533,7 +570,10 @@ impl Project {
     /// Replaces or adds a file. `scan` must be the scan of `text` with
     /// [`Self::wrappers`].
     pub fn set(&mut self, path: &Path, text: String, scan: Scan, open: Option<i32>) -> Option<FileId> {
-        let kind = FileKind::of(path)?;
+        let kind = self.kind(path)?;
+        if self.id(path).and_then(|id| self.file(id)).is_some_and(|file| file.text != text) {
+            self.forget_messages(path);
+        }
         let (mut defs, mut uses) = (Vec::new(), Vec::new());
         let mut links = [scan.open_labels, scan.open_cites, scan.open_terms, scan.open_inputs]
             .iter()
@@ -558,6 +598,7 @@ impl Project {
                     | Kind::External
                     | Kind::Written
                     | Kind::Library
+                    | Kind::Listing
             ) {
                 if matches!(&text[fact.start as usize..fact.end as usize], "babel" | "biblatex" | "fontenc") {
                     links ^= hash(&text.as_bytes()[fact.from as usize..fact.start as usize]);
@@ -597,6 +638,7 @@ impl Project {
             _ => library::wanted(&text, &scan),
         };
         let guest = old.as_ref().is_some_and(|file| file.guest);
+        let printed = old.as_ref().is_some_and(|file| file.printed);
         let (path, uri, old, documents, externals) = match old {
             Some(file) => (file.path, file.uri, file.defs, file.documents, file.externals),
             None => (path.to_owned(), to_uri(path), Vec::new(), Vec::new(), Vec::new()),
@@ -616,6 +658,7 @@ impl Project {
             scan,
             open,
             guest,
+            printed,
             defs,
             uses,
             links,
@@ -1022,7 +1065,7 @@ impl Project {
             let directory = &file.scan.facts[index - 1];
             (file.str(directory), directory.level == 1)
         });
-        let candidates = self.candidates(file, file.str(fact), fact.kind, import);
+        let candidates = self.candidates(file, &file.name(fact), fact.kind, import);
         candidates.iter().find_map(|path| self.id(path)).ok_or(candidates)
     }
 
@@ -1080,7 +1123,12 @@ impl Project {
         let (mut loads, mut loaded) = (vec![Vec::new(); count], vec![false; count]);
         let mut links: Vec<(FileId, String, Option<FileId>)> = Vec::new();
         let (mut missing, mut wanted) = (BTreeSet::new(), BTreeSet::new());
-        let (mut incomplete, mut foreign) = (BTreeSet::new(), BTreeSet::new());
+        let (mut incomplete, mut foreign, mut parts) = (BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
+        // A text that nobody can read hides labels, a bibliography only keys.
+        let mut unread = |kind: Kind, id: FileId| match kind {
+            Kind::Bib => foreign.insert(id),
+            _ => incomplete.insert(id),
+        };
         let mut lacking = BTreeSet::new();
         let mut written = BTreeSet::new();
         for (_, file) in self.files() {
@@ -1111,6 +1159,13 @@ impl Project {
                         if fact.level == 1 { file.str(&file.scan.facts[index - 1]).to_owned() } else { String::new() };
                     links.push((id, prefix, target.as_ref().ok().copied()));
                 }
+                if fact.kind == Kind::Input {
+                    let paths = match &target {
+                        Ok(target) => vec![self.files[*target as usize].as_ref().expect("a known file").path.clone()],
+                        Err(candidates) => candidates.clone(),
+                    };
+                    parts.extend(paths.into_iter().filter(|path| FileKind::of(path).is_none()));
+                }
                 match target {
                     Ok(target) if fact.kind != Kind::External && target != id => {
                         loads[id as usize].push(target);
@@ -1126,16 +1181,34 @@ impl Project {
                         let expected =
                             fact.kind != Kind::External && fact.level != 3 && file.kind == FileKind::Document;
                         if !expected || written.contains(&candidates[0]) {
-                        } else if candidates.iter().any(|path| self.present.contains(path)) {
-                            incomplete.insert(id);
-                        } else if !file.str(fact).contains('/') && self.is_installed(&file.path, &candidates) {
+                        } else if candidates.iter().any(|path| self.present.contains(path))
+                            || self
+                                .exists
+                                .is_some_and(|exists| candidates.iter().any(|path| self.is_there(path, exists)))
+                        {
+                            unread(fact.kind, id);
+                        } else if !file.name(fact).contains('/') && self.is_installed(&file.path, &candidates) {
                             if fact.kind == Kind::Bib {
-                                foreign.insert(id);
+                                unread(fact.kind, id);
                             }
                         } else {
                             missing.insert((id, load_key(file, index)));
-                            if matches!(fact.kind, Kind::Input | Kind::Bib) {
-                                incomplete.insert(id);
+                            let made = self.made_bibliography(file, fact.kind);
+                            if let Some(made) = &made {
+                                parts.insert(made.clone());
+                                wanted.insert(made.clone());
+                            }
+                            // It has all keys that TeX knows, if it is one of
+                            // BibTeX.
+                            let made = made.and_then(|path| self.id(&path)).filter(|&made| {
+                                let file = self.files[made as usize].as_ref().expect("a known file");
+                                file.scan.facts.iter().any(|fact| fact.kind == Kind::Entry)
+                            });
+                            if let Some(made) = made {
+                                loads[id as usize].push(made);
+                                loaded[made as usize] = true;
+                            } else if matches!(fact.kind, Kind::Input | Kind::Bib) {
+                                unread(fact.kind, id);
                             }
                         }
                         wanted.extend(candidates);
@@ -1198,11 +1271,49 @@ impl Project {
             }
         }
         self.missing = missing;
+        self.parts = parts;
         self.imported = imported;
         self.wanted = wanted;
         self.documents = documents;
+        self.find_printed();
         self.settle();
         self.dirty.extend((0..count as FileId).filter(|&id| self.files[id as usize].is_some()));
+    }
+
+    /// The `.bbl` next to a main file, which is all that TeX needs when none of
+    /// its bibliographies is there. Papers are published that way.
+    fn made_bibliography(&self, file: &File, kind: Kind) -> Option<PathBuf> {
+        let mut bibs = file.scan.facts.iter().enumerate().filter(|(_, fact)| fact.kind == Kind::Bib);
+        let without =
+            kind == Kind::Bib && file.own_document && bibs.all(|(index, _)| self.target(file, index).is_err());
+        without.then(|| file.path.with_extension("bbl"))
+    }
+
+    /// Finds the files of the project that a document prints as they are.
+    fn find_printed(&mut self) {
+        let mut printed = HashSet::new();
+        for (id, file) in self.files() {
+            for fact in file.scan.facts.iter().filter(|fact| fact.kind == Kind::Listing) {
+                // `\includestandalone` sets what is in the file.
+                if !file.text[fact.from as usize..].starts_with("\\includestandalone") {
+                    printed.extend(self.paths(id, &file.name(fact), Kind::Listing).find_map(|path| self.id(&path)));
+                }
+            }
+        }
+        for (id, file) in self.files.iter_mut().enumerate() {
+            if let Some(file) = file {
+                file.printed = printed.contains(&(id as FileId));
+            }
+        }
+    }
+
+    /// Whether a file is only there to be printed, so that it is no part of a
+    /// document and nothing in it is a mistake.
+    pub(crate) fn is_shown(&self, id: FileId) -> bool {
+        self.file(id).is_some_and(|file| {
+            let own = |fact: &Fact| fact.kind == Kind::Class;
+            file.printed && self.roots_of(id).all(|root| root == file.path) && !file.scan.facts.iter().any(own)
+        })
     }
 
     /// Whether files may load others than before.
@@ -1265,7 +1376,7 @@ impl Project {
             let Some(file) = self.file(id) else { continue };
             for (index, fact) in file.scan.facts.iter().enumerate() {
                 if self.missing.contains(&(id, load_key(file, index))) {
-                    out.push(file.str(fact).to_owned());
+                    out.push(file.name(fact).into_owned());
                 }
             }
         }

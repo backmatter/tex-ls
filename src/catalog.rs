@@ -16,6 +16,11 @@ pub fn names() -> impl Iterator<Item = String> {
     sections.flat_map(|(ending, names)| names.split_ascii_whitespace().map(move |name| format!("{name}{ending}")))
 }
 
+/// The common document classes.
+pub fn classes() -> impl Iterator<Item = &'static str> {
+    FILES.lines().filter_map(|line| line.strip_prefix("# ")?.strip_suffix(".cls"))
+}
+
 /// What a file has for its users.
 pub fn summary(name: &str) -> Option<Summary> {
     static PARTS: OnceLock<HashMap<&str, &str>> = OnceLock::new();

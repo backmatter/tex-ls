@@ -142,6 +142,85 @@ impl<'a> Tokens<'a> {
         matches!(self.word(word)?, "begin" | "end").then(|| self.argument(word))?.map(|group| self.between(group))
     }
 
+    /// The command whose argument starts here.
+    pub fn owner(&self, open: usize) -> &'a str {
+        let mut at = open;
+        for _ in 0..12 {
+            let Some(before) = self.before(at) else {
+                return "";
+            };
+            let token = &self.all[before];
+            match token.mark {
+                // A group at the start of the text belongs to nothing.
+                Mark::Word if self.environment(before) == Some("document") => return "",
+                Mark::Word => return self.word(before).unwrap_or_default(),
+                Mark::Close | Mark::Right if token.mate != NONE => at = token.mate as usize,
+                Mark::Text if self.str(before) == "*" || self.str(before).starts_with('<') => at = before,
+                _ => return "",
+            }
+        }
+        ""
+    }
+
+    /// Commands that only name another command.
+    pub fn is_named(&self, index: usize) -> bool {
+        let before = self.before(index).and_then(|before| {
+            let token = &self.all[before];
+            if token.mark == Mark::Open {
+                // Alone in a group, as in `\titleformat{\section}`.
+                if self.after(index) == Some(token.mate as usize) && !self.owner(before).is_empty() {
+                    return None;
+                }
+                self.before(before)
+            } else {
+                Some(before)
+            }
+        });
+        if before.is_none() {
+            return true;
+        }
+        let words = [
+            "let",
+            "def",
+            "gdef",
+            "edef",
+            "xdef",
+            "ifx",
+            "expandafter",
+            "string",
+            "meaning",
+            "show",
+            "newcommand",
+            "renewcommand",
+            "providecommand",
+            "DeclareRobustCommand",
+            "noexpand",
+            "DeclareOldFontCommand",
+        ];
+        let let_before = |at: usize| {
+            let before = self.before(at)?;
+            let before = if self.str(before) == "=" { self.before(self.before(before)?)? } else { before };
+            Some(self.word(before)? == "let")
+        };
+        before.and_then(|before| self.word(before)).is_some_and(|word| words.contains(&word))
+            || before.and_then(let_before) == Some(true)
+            || let_before(index) == Some(true)
+    }
+
+    /// Tokens between two that are in no inner group or environment.
+    pub fn direct(&self, from: usize, to: usize) -> impl Iterator<Item = usize> + use<'_, 'a> {
+        let mut at = from;
+        std::iter::from_fn(move || {
+            if at >= to {
+                return None;
+            }
+            let found = at;
+            let mate = self.all[at].mate;
+            at = if mate != NONE && mate as usize > at { mate as usize + 1 } else { at + 1 };
+            Some(found)
+        })
+    }
+
     /// The token at an offset, or the one that ends there.
     pub fn at(&self, offset: usize) -> Option<usize> {
         self.all.partition_point(|token| (token.start as usize) <= offset).checked_sub(1)
@@ -465,14 +544,48 @@ impl Lexer<'_> {
     fn takes_option(&self, start: usize) -> bool {
         match self.expect {
             Expect::Nothing => false,
-            Expect::Unknown => self.out.last().is_some_and(|last| {
-                last.end as usize == start && matches!(last.mark, Mark::Word | Mark::Close | Mark::Right)
-            }),
+            Expect::Unknown => {
+                let follows = |last: &Token| {
+                    last.end as usize == start && matches!(last.mark, Mark::Word | Mark::Close | Mark::Right)
+                };
+                self.out.last().is_some_and(follows) && self.has_right(start)
+            }
             Expect::Length => self.out.last().is_some_and(|last| last.end as usize == start),
             Expect::Known(all) => {
                 all.iter().take_while(|argument| argument.optional).any(|argument| argument.name != "*")
             }
         }
+    }
+
+    /// Whether a `[` has a `]` before what is around it ends. `$\one[a, b)$`
+    /// is an interval.
+    fn has_right(&self, start: usize) -> bool {
+        let mut depth = 0usize;
+        let mut at = start + 1;
+        // Longer than any option, and short enough to look for each time.
+        while at < start + 8000
+            && let Some(&byte) = self.text.get(at)
+        {
+            match byte {
+                b'\\' if depth == 0 && matches!(self.text.get(at + 1), Some(b')' | b']')) => return false,
+                b'\\' => at += 1,
+                b'%' => at += memchr::memchr(b'\n', &self.text[at..]).unwrap_or(self.text.len()),
+                b'{' => depth += 1,
+                b'}' if depth == 0 => return false,
+                b'}' => depth -= 1,
+                b']' if depth == 0 => return true,
+                b'$' if depth == 0 && self.flags & MATH != 0 => return false,
+                b'\n' => {
+                    let mut rest = self.text[at + 1..].iter();
+                    if rest.find(|byte| !matches!(byte, b' ' | b'\t' | b'\r')) == Some(&b'\n') {
+                        return false;
+                    }
+                }
+                _ => {}
+            }
+            at += 1;
+        }
+        false
     }
 
     fn enter(&mut self, frame: Frame, start: usize, end: usize, mark: Mark, flags: u8, then: Expect) {
@@ -531,10 +644,15 @@ impl Lexer<'_> {
         };
         let Some((from, to, after)) = name else {
             let mut stands = self.wrappers.get(&key).into_iter().flatten();
-            let stands = stands.find(|wrapper| matches!(wrapper.kind, Kind::Begin | Kind::End));
+            let stands = stands.find(|wrapper| wrapper.level == 0 && matches!(wrapper.kind, Kind::Begin | Kind::End));
             if let Some(wrapper) = stands {
                 let environment = hash(wrapper.prefix.as_bytes());
                 self.delimit(start, end, extra, environment, wrapper.kind == Kind::Begin);
+                if wrapper.list
+                    && let Some(label) = known().commands(hash(b"label")).next()
+                {
+                    self.expect = Expect::Known(&label.arguments);
+                }
                 return end;
             }
             self.push(start, end, Mark::Word, extra);
