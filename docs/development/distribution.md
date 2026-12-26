@@ -67,6 +67,23 @@ The publisher is `backmatter` and the extension ID is `backmatter.tex-ls`.
 Package all six targets at the release-plz version. The manifest icon must
 be a PNG; the publisher profile logo is separate.
 
+### The store page
+
+The page is made from three files in `editors/vscode`: `package.json` (name,
+description, keywords, banner), `README.md` and `CHANGELOG.md`.
+
+- The search of the Marketplace reads the display name, the description and the
+  keywords. A word that is only in the README is not found.
+- At most 30 keywords are allowed. Use words for what tex-ls does, and never the
+  names of other products.
+- Images have to be PNG or GIF, with a full `https` address. `vsce` 4.1.0 ignores
+  `repository.directory`, so a relative path would lead to a missing file.
+- The images are read from the `main` branch and are not in the VSIX. Pages of
+  published versions use them too, so replace an image under its name and do not
+  move it.
+- An image shows the real extension on a document made for it. Look for paths and
+  names of your own machine before you commit one.
+
 For a tagged server release, commit the extension changes before creating the
 tag. Rerunning an old server tag uses the old tagged source and cannot include
 new extension changes. The upload step also refuses to overwrite existing assets.
