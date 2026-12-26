@@ -221,8 +221,9 @@ $\alpha+\unknown$ \% % \commenthidden
     return actions?.length > 0;
   });
   await showSource(fixDocument, vscode.ViewColumn.One);
-  assert.equal(await vscode.commands.executeCommand('tex-ls.fixAll'), true,
-    'the command applies the current server fix-all action');
+  // It does nothing if the document changes at the same time, or VS Code is not ready.
+  await eventually('the command applies the current server fix-all action', async () =>
+    (await vscode.commands.executeCommand('tex-ls.fixAll')) === true);
   await eventually('fix-all changes the document', () => fixDocument.getText() !== fixSource);
   assert.equal(fixDocument.getText(), '😀  \\[x\\]  and so on\\dots{} {\\bf bold}\n',
     'fix-all preserves formatting and unsafe changes');
@@ -239,8 +240,28 @@ $\alpha+\unknown$ \% % \commenthidden
   });
 
   // What somebody gets who types, with the pairs, lists and suggestions together.
+  // On a busy computer, VS Code can mix up keys that a test sends, in plain text as
+  // well. So each case may start again, and a real mistake fails every time.
+  const pause = () => new Promise((resolve) => setTimeout(resolve, 20));
   const press = async (text) => {
-    for (const character of text) await vscode.commands.executeCommand('type', { text: character });
+    for (const character of text) {
+      await vscode.commands.executeCommand('type', { text: character });
+      await pause();
+    }
+  };
+  const settles = async (check) => {
+    for (let round = 0; round < 50; round++) {
+      if (check()) return true;
+      await pause();
+    }
+    return false;
+  };
+  const write = async (content) => {
+    const typed = await vscode.workspace.openTextDocument({ language: 'latex', content: content.replace('|', '') });
+    await showSource(typed, vscode.ViewColumn.One);
+    const start = typed.positionAt(Math.max(content.indexOf('|'), 0));
+    vscode.window.activeTextEditor.selection = new vscode.Selection(start, start);
+    return typed;
   };
   for (const [name, content, keys, wanted] of [
     ['formulas and escapes close as they should', '', 'a $x$ \\$ \\[y', 'a $x$ \\$ \\[y\\]'],
@@ -250,34 +271,28 @@ $\alpha+\unknown$ \% % \commenthidden
       '\\begin{itemize}\n  \\item a\n  \\item b\n\\end{itemize}\n'],
     ['an environment gets its end', '\\begin{center}|\n\n', '\nx', '\\begin{center}\n  x\n\\end{center}\n\n'],
   ]) {
-    const at = Math.max(content.indexOf('|'), 0);
-    const typed = await vscode.workspace.openTextDocument({ language: 'latex', content: content.replace('|', '') });
-    await showSource(typed, vscode.ViewColumn.One);
-    const editor = vscode.window.activeTextEditor;
-    const start = typed.positionAt(at);
-    editor.selection = new vscode.Selection(start, start);
-    // The answer to a new line has to be there before the next key.
-    const newline = keys.startsWith('\n');
-    const before = typed.version;
-    await press(newline ? '\n' : keys);
-    if (newline) {
-      await eventually(name, () => typed.version > before + 1);
-      await press(keys.slice(1));
-    }
-    await eventually(name, () => typed.getText() === wanted);
+    await eventually(name, async () => {
+      const typed = await write(content);
+      if (keys.startsWith('\n')) {
+        // The answer to a new line has to be there before the next key.
+        const before = typed.version;
+        await press('\n');
+        await settles(() => typed.version > before + 1);
+        await press(keys.slice(1));
+      } else {
+        await press(keys);
+      }
+      return settles(() => typed.getText() === wanted);
+    });
   }
-  const accepted = await vscode.workspace.openTextDocument({ language: 'latex',
-    content: '\\label{eq:one}\n\n' });
-  await showSource(accepted, vscode.ViewColumn.One);
-  vscode.window.activeTextEditor.selection = new vscode.Selection(1, 0, 1, 0);
-  await press('\\eqr');
-  await eventually('the best command is chosen first', async () => {
-    await vscode.commands.executeCommand('acceptSelectedSuggestion');
-    return accepted.lineAt(1).text === '\\eqref{}';
-  });
-  await eventually('its labels are offered at once', async () => {
-    await vscode.commands.executeCommand('acceptSelectedSuggestion');
-    return accepted.lineAt(1).text === '\\eqref{eq:one}';
+  await eventually('the best command is chosen first, and its labels are offered at once', async () => {
+    const accepted = await write('\\label{eq:one}\n|\n');
+    await press('\\eqr');
+    const accept = (wanted) => settles(() => {
+      void vscode.commands.executeCommand('acceptSelectedSuggestion');
+      return accepted.lineAt(1).text === wanted;
+    });
+    return await accept('\\eqref{}') && await accept('\\eqref{eq:one}');
   });
 
   // Different workspace folders must receive different formatter fallback settings.

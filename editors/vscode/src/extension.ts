@@ -125,8 +125,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       'vscode.executeCodeActionProvider', document.uri,
       new vscode.Range(0, 0, 0, 0), 'source.fixAll.tex-ls',
     );
-    if (document.isClosed || document.version !== version
-      || vscode.window.activeTextEditor?.document !== document) return false;
+    // The edit is for this text, whatever has the focus by now.
+    if (document.isClosed || document.version !== version) return false;
     const fix = actions?.find((action): action is vscode.CodeAction =>
       'edit' in action && action.kind?.value === 'source.fixAll.tex-ls' && !!action.edit);
     if (!fix?.edit) return false;
