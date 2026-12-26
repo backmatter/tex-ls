@@ -189,9 +189,15 @@ impl Options {
     /// The rules in the lists of an option.
     fn rules(&self, name: &str) -> Result<Vec<&'static str>, String> {
         let names = self.all(name).flat_map(|list| list.split(','));
-        names
-            .map(|name| rules::find(name.trim()).map(|rule| rule.id).ok_or(format!("there is no rule `{name}`")))
-            .collect()
+        let mut out = Vec::new();
+        for name in names {
+            let rules = rules::named(name.trim());
+            if rules.is_empty() {
+                return Err(format!("there is no rule `{name}`"));
+            }
+            out.extend(rules.iter().map(|rule| rule.id));
+        }
+        Ok(out)
     }
 
     /// The style of the command line, as the settings would write it.
@@ -294,7 +300,8 @@ fn main() -> ExitCode {
             };
         }
         ["explain", ..] if output == Output::Json && !words.get(1).is_some_and(|name| name.starts_with('\\')) => {
-            let rules = rules::RULES.iter().filter(|rule| words.get(1).is_none_or(|name| *name == rule.id));
+            let chosen = words.get(1).map(|name| rules::named(name));
+            let rules = chosen.unwrap_or_else(|| rules::RULES.iter().collect()).into_iter();
             let rules: Vec<Value> = rules.map(|rule| json!({"rule": rule.id, "severity": rule.severity.name(), "on": rule.on, "about": rule.about})).collect();
             if rules.is_empty() {
                 return fail(format!("there is no rule `{}`", words[1]));
@@ -315,12 +322,21 @@ fn main() -> ExitCode {
             return ExitCode::SUCCESS;
         }
         ["explain", name] if !name.starts_with('\\') => {
-            let Some(rule) = rules::find(name) else {
+            let rules = rules::named(name);
+            if rules.is_empty() {
                 return fail(format!("there is no rule `{name}`"));
-            };
+            }
+            if rules.iter().any(|rule| rule.id != name) {
+                let names: Vec<String> = rules.iter().map(|rule| format!("`{}`", rule.id)).collect();
+                say!("`{name}` is the old name of {}.\n", names.join(", "));
+                if rules.len() > 1 {
+                    return ExitCode::SUCCESS;
+                }
+            }
+            let rule = rules[0];
             let state = if rule.on { "on" } else { "off, unless `select` in tex-ls.toml names it" };
             say!("{}: {}\n\nSeverity: {}. By default it is {state}.", rule.id, rule.about, rule.severity.name());
-            if rule.id != "parse" {
+            if !rules::is_fixed(rule.id) {
                 say!("To ignore it once, write `% tex-ls skip {}: reason` above the line.", rule.id);
             }
             return ExitCode::SUCCESS;
@@ -512,6 +528,14 @@ impl Cli {
         out.into_iter().map(|(id, _)| id).collect()
     }
 
+    /// Those without the ones that a document prints as they are. Somebody who
+    /// names one of them hears why it is left alone.
+    fn editable(&self, parts: &[PathBuf]) -> Vec<FileId> {
+        let mut out = self.chosen(parts);
+        out.retain(|&id| self.project.file(id).is_some_and(|file| !file.printed || parts.contains(&file.path)));
+        out
+    }
+
     fn check(&self, parts: &[PathBuf]) -> ExitCode {
         let ids = self.chosen(parts);
         let cores = std::thread::available_parallelism().map_or(1, usize::from);
@@ -533,7 +557,7 @@ impl Cli {
                         show::github(value["path"].as_str().unwrap_or_default(), at("line"), at("column"), &found)
                     );
                 } else if !self.json {
-                    say!("{}", self.paint.head(&place, &found));
+                    say!("{}", self.paint.head(&place, &found, self.output == Output::Concise));
                 }
                 if self.output == Output::Full {
                     say!(
@@ -547,6 +571,9 @@ impl Cli {
                 value["severity"] = severity.into();
                 value["code"] = found.code.into();
                 value["message"] = found.message.into();
+                if !found.help.is_empty() {
+                    value["help"] = found.help.into();
+                }
                 if let Some((id, start, end, about)) = found.related {
                     value["related"] = self.place(id, start, end).1;
                     value["related"]["message"] = about.into();
@@ -580,7 +607,7 @@ impl Cli {
 
     fn format(&self, parts: &[PathBuf], check: bool, show: bool) -> ExitCode {
         let (mut changed, mut refused, mut items) = (0, 0, Vec::new());
-        for id in self.chosen(parts) {
+        for id in self.editable(parts) {
             let file = self.project.file(id).expect("just listed");
             let path = self.shown(&file.path);
             let edits = match self.project.format(id, None, &Part::All) {
@@ -592,6 +619,11 @@ impl Cli {
                 }
             };
             if edits.is_empty() {
+                continue;
+            }
+            if check && std::fs::read(&file.path).is_ok_and(|now| std::str::from_utf8(&now).is_err()) {
+                eprintln!("{path}: left alone: {NOT_UTF8}");
+                refused += 1;
                 continue;
             }
             if !check && let Err(error) = replace(&file.path, &file.text, &apply(&file.text, &edits)) {
@@ -644,7 +676,7 @@ impl Cli {
     fn fix(&mut self, parts: &[PathBuf], unsafe_too: bool) -> Result<(), String> {
         // The text before, and how many edits were made.
         let mut changed: BTreeMap<FileId, (String, usize)> = BTreeMap::new();
-        for id in self.chosen(parts) {
+        for id in self.editable(parts) {
             let mut tried = HashSet::new();
             for _ in 0..10 {
                 let (mut edits, packages) = self.project.fixes(id, unsafe_too, &mut tried);
@@ -833,12 +865,14 @@ impl Cli {
     }
 }
 
+const NOT_UTF8: &str = "it is not in UTF-8";
+
 /// Writes only if the file still has the bytes the edit was computed from.
 fn replace(path: &Path, old: &str, new: &str) -> std::io::Result<()> {
     let now = std::fs::read(path)?;
     if now != old.as_bytes() {
         let utf8 = std::str::from_utf8(&now).is_ok();
-        return Err(std::io::Error::other(if utf8 { "it was changed meanwhile" } else { "it is not in UTF-8" }));
+        return Err(std::io::Error::other(if utf8 { "it was changed meanwhile" } else { NOT_UTF8 }));
     }
     std::fs::write(path, new)
 }

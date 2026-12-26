@@ -69,7 +69,8 @@ named yet: `{ "files": ["file:///paper/appendix.tex"] }`.
 ## What TeX wrote
 
 With the `.aux` and `.log` files of the last run, the numbers of labels are shown, and
-the errors of TeX at their lines:
+the errors of TeX at their lines. Those of BibTeX and Biber come from the `.blg` file,
+and `main.diagnostics.json` of texe takes the place of the log:
 
 ```js
 ask("tex-ls/applyExternalInputs", {

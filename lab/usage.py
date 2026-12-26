@@ -13,13 +13,15 @@ LOADS = {"package": r"\\(?:usepackage|RequirePackage)\s*(?:\[[^\]]*\])?\s*\{([^}
          "class": r"\\documentclass\s*(?:\[[^\]]*\])?\s*\{([^}]*)\}",
          "theme": r"\\usetheme\s*(?:\[[^\]]*\])?\s*\{([^}]*)\}",
          "library": r"\\usetikzlibrary\s*\{([^}]*)\}",
+         "bibstyle": r"\\bibliographystyle\s*\{([^}]*)\}",
          "environment": r"\\begin\s*\{([a-zA-Z*]+)\}",
          "command": r"\\([a-zA-Z]{2,})"}
-MOST = {"package": 150, "class": 40, "theme": 30, "library": 40, "environment": 120, "command": 500}
+MOST = {"package": 150, "class": 40, "theme": 30, "library": 40, "bibstyle": 40, "environment": 120, "command": 500}
 FIRST = {"package": "amsmath graphicx hyperref amssymb geometry babel booktabs xcolor tikz cleveref siunitx biblatex",
          "class": "article report book beamer letter scrartcl scrreprt scrbook memoir standalone IEEEtran",
          "theme": "Madrid metropolis Berlin Warsaw CambridgeUS Boadilla Copenhagen default Singapore Frankfurt AnnArbor Darmstadt",
          "library": "arrows.meta positioning calc shapes.geometric decorations.pathreplacing patterns backgrounds fit matrix intersections",
+         "bibstyle": "plain plainnat unsrt unsrtnat IEEEtran alpha abbrv abbrvnat apalike elsarticle-num ACM-Reference-Format amsplain",
          "environment": "document itemize enumerate figure table tabular equation align center abstract description frame tikzpicture minipage",
          "command": "section subsection label ref cite item textbf textit emph includegraphics caption centering usepackage begin end subsubsection chapter "
                     "frac footnote newcommand renewcommand input include url href cref eqref paragraph texttt title author date maketitle tableofcontents "

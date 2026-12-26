@@ -5,7 +5,7 @@
 //! `tex-ls-lint` or `tex-ls-format` they are for one of the two. A bibliography
 //! has them in `@comment{..}`.
 use crate::bib;
-use crate::rules::{Diagnostic, Rule, find, report};
+use crate::rules::{Diagnostic, Rule, is_fixed, named, report};
 use crate::scan::{Kind, Scan};
 use memchr::memmem;
 
@@ -19,8 +19,8 @@ pub struct Silence {
 struct Hidden {
     start: u32,
     end: u32,
-    /// Without a rule it is for all of them.
-    rule: Option<&'static Rule>,
+    /// The rules that one name stands for. Without any it is for all of them.
+    rules: Vec<&'static Rule>,
     /// The comment.
     place: (u32, u32),
 }
@@ -99,10 +99,10 @@ impl Silence {
             let mut wrong = |message: String| out.inert.push(report("inert-suppression", place, message));
             let mut rules = Vec::new();
             for name in found.rules.iter().filter(|_| found.lint) {
-                match find(name) {
-                    Some(rule) if rule.id == "parse" => wrong("`parse` is always shown".to_owned()),
-                    Some(rule) => rules.push(rule),
-                    None => wrong(format!("there is no rule `{name}`; a reason goes behind a colon")),
+                match &named(name)[..] {
+                    [] => wrong(format!("there is no rule `{name}`; a reason goes behind a colon")),
+                    [first, ..] if is_fixed(first.id) => wrong(format!("`{name}` is always shown")),
+                    all => rules.push(all.to_vec()),
                 }
             }
             if found.lint && rules.is_empty() && !found.rules.is_empty() {
@@ -147,11 +147,11 @@ impl Silence {
                     continue;
                 }
             };
-            let hidden = |rule| Hidden { start: range.0, end: range.1, rule, place };
             if found.lint && rules.is_empty() {
-                out.lint.push(hidden(None));
+                rules.push(Vec::new());
             }
-            out.lint.extend(rules.into_iter().map(|rule| hidden(Some(rule))));
+            let hidden = |rules| Hidden { start: range.0, end: range.1, rules, place };
+            out.lint.extend(rules.into_iter().map(hidden));
             if found.format {
                 out.format.push(range);
             }
@@ -160,15 +160,20 @@ impl Silence {
     }
 
     pub fn hides(&self, found: &Diagnostic) -> bool {
-        found.code != "parse" && self.lint.iter().any(|hidden| hidden.has(found))
+        !is_fixed(found.code) && self.lint.iter().any(|hidden| hidden.has(found))
     }
 
     /// Comments for a rule that finds nothing there. `certain` says of which
     /// rules that is known.
     pub fn unused(&self, found: &[Diagnostic], certain: impl Fn(&Rule) -> bool) -> Vec<Diagnostic> {
         let idle = self.lint.iter().filter(|hidden| !found.iter().any(|found| hidden.has(found)));
-        let idle = idle.filter_map(|hidden| Some((hidden.place, hidden.rule.filter(|rule| certain(rule))?.id)));
-        idle.map(|(place, rule)| report("inert-suppression", place, format!("`{rule}` finds nothing here"))).collect()
+        let idle = idle.filter(|hidden| !hidden.rules.is_empty() && hidden.rules.iter().all(|rule| certain(rule)));
+        idle.map(|hidden| {
+            let names: Vec<_> = hidden.rules.iter().map(|rule| format!("`{}`", rule.id)).collect();
+            let finds = if names.len() == 1 { "finds" } else { "find" };
+            report("inert-suppression", hidden.place, format!("{} {finds} nothing here", names.join(" and ")))
+        })
+        .collect()
     }
 
     /// Whether the formatter leaves a range alone.
@@ -181,7 +186,7 @@ impl Hidden {
     fn has(&self, found: &Diagnostic) -> bool {
         self.start <= found.start
             && found.start < self.end.max(self.start + 1)
-            && self.rule.is_none_or(|rule| rule.id == found.code)
+            && (self.rules.is_empty() || self.rules.iter().any(|rule| rule.id == found.code))
     }
 }
 

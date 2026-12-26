@@ -166,7 +166,8 @@ ignore = ["times-variable", "missing-nonbreaking-space"]
 
 ### `[lint.external]`
 
-An editor also shows what TeX wrote into its log during the last run. These are the
+An editor also shows what TeX wrote into its log during the last run, or what texe
+wrote into its diagnostics. These are the
 defaults. An empty list hides the messages.
 
 ```toml
@@ -178,7 +179,7 @@ severities = ["error", "warning", "information"]
 ## `[build]`
 
 Where TeX leaves its files. tex-ls does not run TeX. It reads the numbers of
-labels, the messages in the log, and shows the PDF.
+labels, the messages in the log or in the diagnostics of texe, and shows the PDF.
 
 | Key | Meaning |
 | --- | --- |

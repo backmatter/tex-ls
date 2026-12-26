@@ -4,7 +4,7 @@ use crate::commands::{Role, table};
 use crate::hash::hash;
 use crate::known::{Nature, known};
 use crate::project::Space;
-use crate::rules::{RULES, Rule};
+use crate::rules::{Rule, named};
 use crate::scan::{Kind, Wrapper};
 use crate::tokens::Natures;
 use std::collections::BTreeMap;
@@ -214,6 +214,8 @@ impl Config {
                         out.options.insert(name.get_ref().to_string(), keys);
                     }
                 }
+                // What is left of a line that is no TOML has been reported.
+                "" if !read.0.is_empty() => {}
                 _ => read.unknown(key),
             }
         }
@@ -295,10 +297,11 @@ impl Reader {
             let Some(name) = self.string(item) else {
                 continue;
             };
-            match RULES.iter().find(|rule| rule.id == name) {
-                Some(rule) => out.push(rule.id),
-                None => self.wrong(item.span(), format!("there is no rule `{name}`")),
+            let rules = named(name);
+            if rules.is_empty() {
+                self.wrong(item.span(), format!("there is no rule `{name}`"));
             }
+            out.extend(rules.iter().map(|rule| rule.id));
         }
         out
     }
@@ -481,7 +484,7 @@ pub const EXAMPLE: &str = r#"# Settings of tex-ls. Everything here is optional.
 # lang = "en"              # For the ends of sentences: en, de, fr, es, cs (default: that of babel)
 
 [lint]
-# select = ["undefined-ref"]             # Only these rules, instead of the usual ones.
+# select = ["undefined-reference"]             # Only these rules, instead of the usual ones.
 # extend-select = ["unreferenced-label"] # These rules as well.
 # ignore = ["straight-quotes"]           # Rules that do not run.
 

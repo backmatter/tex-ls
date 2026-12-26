@@ -178,6 +178,14 @@ impl Project {
             return Some(Name { space, hash: fact.hash, file: id, start: fact.start, end: fact.end });
         }
         if file.kind == FileKind::Bib {
+            let bytes = file.text.as_bytes();
+            let word = |byte: &&u8| byte.is_ascii_alphabetic();
+            let start = offset as usize - bytes[..offset as usize].iter().rev().take_while(word).count();
+            if file.text[..start].ends_with('\\') && bytes.get(start).is_some_and(u8::is_ascii_alphabetic) {
+                let end = start + bytes[start..].iter().take_while(word).count();
+                let (hash, start, end) = (hash(&bytes[start..end]), start as u32, end as u32);
+                return Some(Name { space: Space::Macro, hash, file: id, start, end });
+            }
             let near = |found: &bib::Mention| found.start as u32 <= offset && offset <= found.end as u32;
             let found = bib::mentions(&file.text).into_iter().find(near)?;
             let word = file.text[found.start..found.end].to_ascii_lowercase();
@@ -376,7 +384,15 @@ impl Project {
                 }
             }
         }
-        if space == Space::Macro {
+        if space == Space::Macro && file.kind == FileKind::Bib {
+            let ends = |end: usize| !file.text.as_bytes().get(end).is_some_and(u8::is_ascii_alphabetic);
+            for (at, _) in file.text.match_indices(&format!("\\{word}")) {
+                let end = at + 1 + word.len();
+                if ends(end) && !file.text[..at].ends_with('\\') {
+                    sites.push(Site { file: id, start: at as u32 + 1, end: end as u32, definition: false });
+                }
+            }
+        } else if space == Space::Macro {
             let uses = &file.scan.uses;
             for (index, _) in uses.hash.iter().enumerate().filter(|(_, short)| **short == key as u32) {
                 let start = uses.at[index] + 1;
@@ -405,6 +421,14 @@ impl Project {
         if let Some(item) = items.find(|item| self.loads(id, item.package)) {
             let package = if item.package.is_empty() { "LaTeX" } else { item.package };
             return Some(format!("in {package}"));
+        }
+        // LaTeX only uses these within its own files.
+        const LOCAL: &str = "E I T x Ll Lt Lu Pe Pf body dec euc hang load next parse proclaim reserved temp zap";
+        if LOCAL.split(' ').any(|local| local == name)
+            && let mut found = self.reaches(id).flat_map(|reach| reach.find_all(name, space == Space::Environment))
+            && found.all(|(file, _)| file.file_name() == crate::library::KERNEL)
+        {
+            return None;
         }
         let format = crate::catalog::summary(crate::library::KERNEL)?;
         if format.definitions.iter().any(|item| format.name(item) == name) {
@@ -462,6 +486,9 @@ impl Project {
         if name.space == Space::Environment && definitions.any(made) {
             return Err(FROM_ANOTHER.to_owned());
         }
+        if self.is_changed_only(name.space, &old, &sites) {
+            return Err(format!("`{old}` belongs to LaTeX or a package, and is only changed here"));
+        }
         let wanted = hash(new.as_bytes());
         let mut files: Vec<FileId> = sites.iter().map(|site| site.file).collect();
         files.dedup();
@@ -503,6 +530,26 @@ impl Project {
         out.sort_unstable_by_key(|(site, _)| (site.file, site.start));
         out.dedup_by_key(|(site, _)| (site.file, site.start));
         Ok(out)
+    }
+
+    /// Whether all definitions of a name change one that LaTeX or a package has
+    /// made and uses itself, such as `\renewcommand{\arraystretch}{1.2}`.
+    fn is_changed_only(&self, space: Space, name: &str, sites: &[Site]) -> bool {
+        let known = known();
+        let key = hash(name.as_bytes());
+        let is_known = |id: FileId| known.commands(key).any(|item| self.loads(id, item.package));
+        matches!(space, Space::Macro | Space::Environment)
+            && sites.iter().filter(|site| site.definition).all(|site| {
+                let Some(file) = self.file(site.file) else { return false };
+                let fact = file.scan.facts.iter().find(|fact| {
+                    fact.start == site.start && matches!(fact.kind, Kind::Macro | Kind::EnvDef) && fact.level != MADE
+                });
+                fact.is_some_and(|fact| {
+                    let command = &file.text[fact.from as usize..];
+                    let changes = ["\\renew", "\\Renew"].iter().any(|start| command.starts_with(start));
+                    changes || command.starts_with("\\def") && is_known(site.file)
+                })
+            })
     }
 
     /// A macro takes along what TeX makes from its name: `\ifx` has `\xtrue`.
@@ -673,7 +720,8 @@ impl Project {
         }
         let (id, fact) = self.definitions(Space::Environment, begin.hash, id).next()?;
         let source = &self.file(id)?.text[fact.from as usize..];
-        let theorem = source.starts_with("\\newtheorem") || source.starts_with("\\declaretheorem");
+        let commands = ["newtheorem", "declaretheorem", "spnewtheorem", "newproof", "newdefinition", "newsiam"];
+        let theorem = source.strip_prefix('\\').is_some_and(|rest| commands.iter().any(|name| rest.starts_with(name)));
         if !theorem || !shown.theorems {
             return None;
         }

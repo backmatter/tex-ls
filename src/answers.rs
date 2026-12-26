@@ -1,11 +1,12 @@
 //! Answers to the requests of an editor, written straight as JSON.
+use crate::build::Placed;
 use crate::complete::{Answer, Completion, Files, Sort, Source};
 use crate::format::Part;
 use crate::help::Target;
 use crate::json::Json;
 use crate::look::{BOLD, ITALIC, Painted, colors, html};
 use crate::project::{FileId, FileKind, Project, Space, normal};
-use crate::query::{Name, Symbol};
+use crate::query::{Name, Site, Symbol};
 use crate::rules::{self, Diagnostic, Severity};
 use crate::scan::Kind;
 use crate::session::{Host, Reply, Session, write_range};
@@ -120,26 +121,33 @@ impl<H: Host> Session<H> {
             "textDocument/definition" => Self::definition,
             "textDocument/references" => |session, id, at, params, out| {
                 let all = params["context"]["includeDeclaration"] != false;
-                session.named(id, at, out, |name, out| {
-                    let sites = session.project.references(name);
-                    let sites = sites.iter().filter(|site| all || !site.definition);
-                    out.list(sites, |out, site| session.location(out, site.file, site.start, site.end));
-                });
+                match session.sites(id, at) {
+                    Some(sites) => {
+                        let sites = sites.iter().filter(|site| all || !site.definition);
+                        out.list(sites, |out, site| session.location(out, site.file, site.start, site.end));
+                    }
+                    None => out.null(),
+                }
                 Ok(())
             },
             "textDocument/documentHighlight" => |session, id, at, _, out| {
-                session.named(id, at, out, |name, out| {
-                    let sites = session.project.references(name);
-                    out.list(sites.iter().filter(|site| site.file == id), |out, site| {
-                        out.raw(if site.definition { "{\"kind\":3,\"range\":" } else { "{\"kind\":2,\"range\":" });
-                        session.range(out, id, site.start, site.end);
-                        out.raw("}");
-                    });
-                });
+                match session.sites(id, at) {
+                    Some(sites) => {
+                        out.list(sites.iter().filter(|site| site.file == id), |out, site| {
+                            out.raw(if site.definition { "{\"kind\":3,\"range\":" } else { "{\"kind\":2,\"range\":" });
+                            session.range(out, id, site.start, site.end);
+                            out.raw("}");
+                        });
+                    }
+                    None => {
+                        out.null();
+                    }
+                }
                 Ok(())
             },
             "textDocument/hover" => |session, id, at, _, out| {
-                match session.project.hover(id, at) {
+                let found = session.preview(id, at).or_else(|| session.project.hover(id, at));
+                match found {
                     Some((text, start, end)) => {
                         out.raw("{\"contents\":{\"kind\":\"markdown\",\"value\":").text(&text).raw("},\"range\":");
                         session.range(out, id, start, end);
@@ -228,6 +236,12 @@ impl<H: Host> Session<H> {
     }
 
     /// Answers `null` where the cursor is not on a name.
+    /// Everything with the name under the cursor.
+    fn sites(&self, id: FileId, at: usize) -> Option<Vec<Site>> {
+        let name = self.project.name_at(id, at).map(|name| self.project.references(&name));
+        name.or_else(|| Some(self.project.style_sites(id, self.project.style_at(id, at)?)))
+    }
+
     fn named(&self, id: FileId, at: usize, out: &mut Json, answer: impl Fn(&Name, &mut Json)) {
         match self.project.name_at(id, at) {
             Some(name) => answer(&name, out),
@@ -254,15 +268,47 @@ impl<H: Host> Session<H> {
             self.diagnostic(out, id, found);
         }
         if self.wishes.compiler {
-            for (start, end, message) in self.project.compiler_messages(id, found) {
+            for item in self.project.compiler_messages(id, found).iter().filter(|item| !item.is_told) {
                 next(out);
-                out.raw("{\"range\":");
-                self.range(out, id, start, end);
-                out.raw(",\"severity\":").number(message.severity as u32 + 1);
-                out.raw(",\"source\":\"tex\",\"message\":").text(&message.text).raw("}");
+                self.compiler_message(out, id, item);
             }
         }
         out.raw("]");
+    }
+
+    fn compiler_message(&self, out: &mut Json, id: FileId, item: &Placed) {
+        let message = item.message;
+        out.raw("{\"range\":");
+        self.range(out, id, item.start, item.end);
+        out.raw(",\"severity\":").number(message.severity as u32 + 1);
+        out.raw(",\"source\":").text(message.source);
+        if message.code.is_empty() {
+            // It is no Markdown.
+            out.raw(",\"message\":").text(&message.text);
+        } else {
+            out.raw(",\"code\":").text(&message.code);
+            self.words(out, &message.text);
+        }
+        let related: Vec<_> =
+            message.related.iter().filter_map(|(spot, label)| Some((self.project.spot(spot)?, label))).collect();
+        if !related.is_empty() {
+            out.raw(",\"relatedInformation\":").list(&related, |out, ((file, start, end), label)| {
+                out.raw("{\"location\":");
+                self.location(out, *file, *start, *end);
+                out.raw(",\"message\":").text(label).raw("}");
+            });
+        }
+        out.raw("}");
+    }
+
+    /// A message whose names are in backquotes.
+    fn words(&self, out: &mut Json, text: &str) {
+        out.raw(",\"message\":");
+        match self.client.markup {
+            // In Markdown, a line end alone is a blank.
+            true => out.raw("{\"kind\":\"markdown\",\"value\":").text(&text.replace('\n', "\n\n")).raw("}"),
+            false => out.text(text),
+        };
     }
 
     fn diagnostic(&self, out: &mut Json, id: FileId, item: &Diagnostic) {
@@ -270,19 +316,15 @@ impl<H: Host> Session<H> {
         self.range(out, id, item.start, item.end);
         out.raw(",\"severity\":").number(item.severity as u32 + 1);
         out.raw(",\"source\":\"tex-ls\",\"code\":").text(item.code);
-        // These two have no page.
-        if self.client.follows_codes && !matches!(item.code, "parse" | "undefined-term") {
+        // This one has no page.
+        if self.client.follows_codes && item.code != "undefined-term" {
             let is_bib = self.project.file(id).is_some_and(|file| file.kind == FileKind::Bib);
             let page = if is_bib { "bib-linter-rules" } else { "linter-rules" };
             let address =
                 format!("https://github.com/backmatter/tex-ls/blob/main/docs/reference/{page}.md#{}", item.code);
             out.raw(",\"codeDescription\":{\"href\":").text(&address).raw("}");
         }
-        out.raw(",\"message\":");
-        match self.client.markup {
-            true => out.raw("{\"kind\":\"markdown\",\"value\":").text(&item.message).raw("}"),
-            false => out.text(&item.message),
-        };
+        self.words(out, &item.text());
         if let Some((file, start, end, message)) = item.related {
             out.raw(",\"relatedInformation\":[{\"location\":");
             self.location(out, file, start, end);
@@ -416,8 +458,11 @@ impl<H: Host> Session<H> {
             return;
         };
         let typed = file.text.get(answer.start..at).unwrap_or_default();
-        let (folder, start) = typed.rsplit_once('/').map_or(("", typed), |(folder, start)| (folder, start));
-        answer.start = at - start.len();
+        let whole = format!("{}{typed}", files.prefix);
+        let (folder, start) = whole.rsplit_once('/').map_or(("", &*whole), |(folder, start)| (folder, start));
+        // A prefix can end within the name of a file.
+        let given = start.len().saturating_sub(typed.len());
+        answer.start = at - (start.len() - given);
         let mut bases = Vec::new();
         for base in self.project.bases(id) {
             bases.push(base.to_owned());
@@ -445,6 +490,9 @@ impl<H: Host> Session<H> {
         found.retain(|(_, name)| {
             !name.starts_with('.') && name.get(..start.len()).is_some_and(|own| own.eq_ignore_ascii_case(start))
         });
+        for (_, name) in &mut found {
+            name.replace_range(..given, "");
+        }
         found.sort_unstable();
         found.dedup();
         answer.items.extend(found.into_iter().map(|(is_folder, name)| Completion {
@@ -564,8 +612,27 @@ impl<H: Host> Session<H> {
                 }
                 out.raw("}}}");
             }
+            // What texe suggests, if there is nothing of our own.
+            let told = if self.wishes.compiler { self.project.compiler_messages(id, &found) } else { Vec::new() };
+            for item in told.iter().filter(|item| item.start as usize <= end && start <= item.end as usize) {
+                if item.is_told && near.iter().any(|near| near.code == item.message.code && near.fix.is_some()) {
+                    continue;
+                }
+                for (title, spot, new) in &item.message.fixes {
+                    let Some((file, from, to)) = self.project.spot(spot) else { continue };
+                    next(out, title, "quickfix");
+                    out.raw("\"diagnostics\":[");
+                    match near.iter().find(|near| item.is_told && near.code == item.message.code) {
+                        Some(near) => self.diagnostic(out, id, near),
+                        None => self.compiler_message(out, id, item),
+                    }
+                    out.raw("],");
+                    self.edits(out, file, &[(from, to, new.clone())]);
+                    out.raw("}");
+                }
+            }
             let mut rules: Vec<&str> = Vec::new();
-            for item in near.iter().filter(|item| item.code != "parse" && item.code != "inert-suppression") {
+            for item in near.iter().filter(|item| !rules::is_fixed(item.code) && item.code != "inert-suppression") {
                 if rules.len() == 8 || rules.contains(&item.code) {
                     continue;
                 }
@@ -635,6 +702,17 @@ impl<H: Host> Session<H> {
             };
         }
         None
+    }
+
+    /// The picture under the cursor, for editors that show some in a text.
+    fn preview(&self, id: FileId, at: usize) -> Option<(String, u32, u32)> {
+        let (file, index, fact) = self.project.load_at(id, at).filter(|(_, _, fact)| fact.kind == Kind::Graphics)?;
+        let path = self.look_for(id, &file.name(fact), fact.kind)?;
+        let (name, address) = (path.file_name()?.to_string_lossy(), self.file_of(id, index)?);
+        let ending = path.extension()?.to_string_lossy().to_ascii_lowercase();
+        let shown = ["png", "jpg", "jpeg", "gif", "svg", "webp", "bmp"].contains(&&*ending);
+        let sign = if shown { "!" } else { "" };
+        Some((format!("{sign}[{name}](<{address}>)\n\n`{}`", path.display()), fact.start, fact.end))
     }
 
     /// Finds a file that is not part of the project, such as a picture.

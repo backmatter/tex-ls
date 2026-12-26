@@ -1,5 +1,5 @@
 //! What an editor says about the thing under the cursor, and where it leads.
-use crate::complete::place;
+use crate::complete::{UNITS, place};
 use crate::hash::hash;
 use crate::installed::Installed;
 use crate::known::{Item, arguments, known};
@@ -25,6 +25,25 @@ pub struct Signature {
     /// Byte ranges of the label.
     pub arguments: Vec<(u32, u32)>,
     pub active: Option<u32>,
+}
+
+/// Whether a word is between the signs that stand around colors and styles:
+/// `\color{x}`, `[fill=x!20, y]` or `y/.style`.
+fn is_style(text: &str, start: usize, end: usize) -> bool {
+    let (before, after) = (text[..start].trim_end(), text[end..].trim_start());
+    let opens = match before.chars().next_back() {
+        Some('[' | ',' | '=' | '!') => true,
+        Some('{') => {
+            let rest = before.trim_end_matches('{');
+            let name = &rest[rest.rfind('\\').unwrap_or(rest.len())..];
+            rest.ends_with(['}', '=', ']'])
+                || name.contains("color")
+                || name.ends_with("set")
+                || name.ends_with("style")
+        }
+        _ => false,
+    };
+    opens && (after.starts_with([']', '}', ',', '=', '!']) || after.starts_with("/."))
 }
 
 /// `\frac{num}{den}` or `\begin{tabular}[pos]{cols}`.
@@ -144,7 +163,7 @@ impl Project {
     fn installed_load(&self, file: &File, fact: &Fact) -> Option<PathBuf> {
         let installed = self.installed()?;
         let mut names = Vec::new();
-        crate::library::names_of(fact.kind, fact.level, file.str(fact), &mut names);
+        crate::library::names_of(fact.kind, fact.level, &file.name(fact), &mut names);
         names.iter().find_map(|name| installed.path_from(&file.path, name))
     }
 
@@ -168,7 +187,7 @@ impl Project {
                 crate::library::names_of(fact.kind, fact.level, file.str(fact), &mut names);
                 Target::Path(names)
             }
-            None => Target::Path(vec![file.str(fact).to_owned()]),
+            None => Target::Path(vec![file.name(fact).into_owned()]),
         })
     }
 
@@ -176,23 +195,11 @@ impl Project {
     fn halves(&self, id: FileId, offset: usize) -> Option<(&Fact, &Fact)> {
         let file = self.file(id)?;
         let here = |fact: &Fact| fact.from as usize <= offset && offset <= fact.end as usize;
-        let mut open: Vec<&Fact> = Vec::new();
-        for fact in &file.scan.facts {
-            match fact.kind {
-                Kind::Begin => open.push(fact),
-                Kind::End => {
-                    let begin = open.pop()?;
-                    match (here(begin), here(fact)) {
-                        _ if begin.hash != fact.hash => {}
-                        (true, _) => return Some((begin, fact)),
-                        (_, true) => return Some((fact, begin)),
-                        _ => {}
-                    }
-                }
-                _ => {}
-            }
-        }
-        None
+        file.pairs().into_iter().find_map(|(begin, end)| match (here(begin), here(end)) {
+            (true, _) => Some((begin, end)),
+            (_, true) => Some((end, begin)),
+            _ => None,
+        })
     }
 
     /// The range of what is under the cursor, and where it leads.
@@ -208,7 +215,11 @@ impl Project {
         if let Some((_, index, fact)) = self.load_at(id, offset) {
             return Some((fact.start, fact.end, self.load(id, index).into_iter().collect()));
         }
-        let name = self.name_at(id, offset)?;
+        let Some(name) = self.name_at(id, offset) else {
+            let (start, end) = self.style_at(id, offset)?;
+            let sites = self.style_sites(id, (start, end)).into_iter().filter(|site| site.definition);
+            return Some((start, end, sites.map(Target::Site).collect()));
+        };
         let sites = self.definition(&name);
         let mut targets: Vec<Target> = sites.into_iter().map(Target::Site).collect();
         if targets.is_empty() && matches!(name.space, Space::Macro | Space::Environment) {
@@ -217,6 +228,51 @@ impl Project {
             targets.extend(found.map(|(path, line)| Target::Installed(path, line)));
         }
         Some((name.start, name.end, targets))
+    }
+
+    /// The color or the style of TikZ under the cursor, if the project defines
+    /// it. They are words between commas, which only a definition explains.
+    pub fn style_at(&self, id: FileId, offset: usize) -> Option<(u32, u32)> {
+        let file = self.file(id).filter(|file| file.kind != FileKind::Bib)?;
+        let ends = |byte: &u8| b"{}[],=!()%\\\n&;#$/".contains(byte);
+        let bytes = file.text.as_bytes();
+        let start = bytes[..offset].iter().rposition(ends).map_or(0, |at| at + 1);
+        let end = bytes[offset..].iter().position(ends).map_or(bytes.len(), |at| offset + at);
+        let word = &file.text[start..end];
+        let start = start + word.len() - word.trim_start().len();
+        let end = start + word.trim().len();
+        let place = (start as u32, end as u32);
+        let raw = file.scan.raw.iter().any(|raw| raw.0 <= place.0 && place.1 <= raw.1);
+        if raw || end - start > 60 || start > offset || !is_style(&file.text, start, end) {
+            return None;
+        }
+        self.style_sites(id, place).iter().any(|site| site.definition).then_some(place)
+    }
+
+    /// Where the documents of a file define and use a color or a style.
+    pub fn style_sites(&self, id: FileId, (start, end): (u32, u32)) -> Vec<Site> {
+        let mut out = Vec::new();
+        let Some(file) = self.file(id) else { return out };
+        let word = &file.text[start as usize..end as usize];
+        for id in self.siblings(id) {
+            let Some(file) = self.file(id).filter(|file| file.kind != FileKind::Bib && !word.is_empty()) else {
+                continue;
+            };
+            for start in memchr::memmem::find_iter(file.text.as_bytes(), word) {
+                let end = start + word.len();
+                let line = file.text[..start].rfind('\n').map_or(0, |at| at + 1);
+                if file.text[line..start].trim_start().starts_with('%') || !is_style(&file.text, start, end) {
+                    continue;
+                }
+                let before = file.text[..start].trim_end_matches('{');
+                let colors = ["\\definecolor", "\\providecolor", "\\colorlet"];
+                let styles = ["/.style", "/.code", "/.pic", "/.append style"];
+                let definition = colors.iter().any(|command| before.ends_with(command))
+                    || styles.iter().any(|key| file.text[end..].starts_with(key));
+                out.push(Site { file: id, start: start as u32, end: end as u32, definition });
+            }
+        }
+        out
     }
 
     /// Markdown for the thing under the cursor, and its range.
@@ -245,7 +301,7 @@ impl Project {
         };
         let (word, from) = self.resolved(&name);
         let text = match name.space {
-            Space::Macro => self.hover_defined(id, from, &word, false),
+            Space::Macro => self.hover_defined(id, from, &word, false).or_else(|| self.hover_unit(id, &word)),
             Space::Environment => self.hover_defined(id, from, &word, true),
             Space::String => {
                 let value = self.definition(&name).first().and_then(|site| self.string_value(site));
@@ -354,11 +410,41 @@ impl Project {
         Some(out)
     }
 
+    /// Units of `siunitx`, which are no commands anywhere else.
+    fn hover_unit(&self, id: FileId, word: &str) -> Option<String> {
+        if !self.loads(id, "siunitx") {
+            return None;
+        }
+        let command = format!("\\{word}");
+        for file in self.siblings(id).into_iter().filter_map(|id| self.file(id)) {
+            let made = file.text.split("\\DeclareSIUnit").skip(1).find_map(|rest| {
+                let rest = rest.split('\n').next()?.trim_end();
+                let after = rest.split_once(&command)?.1;
+                let own = !after.starts_with(|next: char| next.is_ascii_alphabetic());
+                let end = after.find('{').and_then(|open| after[open..].find('}').map(|close| open + close + 1))?;
+                own.then(|| &rest[..rest.len() - after.len() + end])
+            });
+            if let Some(made) = made {
+                return Some(format!("```latex\n\\DeclareSIUnit{made}\n```"));
+            }
+        }
+        let mut units = UNITS.split_whitespace().map(|unit| unit.split_once('=').unwrap_or((unit, "")));
+        let (_, shown) = units.find(|(name, _)| *name == word)?;
+        let shown = if shown.is_empty() { String::new() } else { format!(": {shown}") };
+        Some(format!("Unit or prefix of `siunitx`{shown}"))
+    }
+
     /// Types and fields of a bibliography.
     fn hover_entry(&self, id: FileId, offset: usize) -> Option<(String, u32, u32)> {
         let file = self.file(id).filter(|file| file.kind == FileKind::Bib)?;
         let entries = crate::bib::entries(&file.text);
-        let entry = entries.iter().find(|entry| entry.kind.0 <= offset && offset <= entry.kind.1)?;
+        let on = |place: (usize, usize)| place.0 <= offset && offset <= place.1;
+        if let Some(field) = entries.iter().flat_map(|entry| &entry.fields).find(|field| on(field.name)) {
+            let name = &file.text[field.name.0..field.name.1];
+            let text = format!("**{}**\n\n{}", name.to_ascii_lowercase(), known().about_field(name)?);
+            return Some((text, field.name.0 as u32, field.name.1 as u32));
+        }
+        let entry = entries.iter().find(|entry| on(entry.kind))?;
         let kind = known().entry(&file.text[entry.kind.0..entry.kind.1])?;
         let biblatex = self.uses_biblatex(id);
         let shown = |all: &[Vec<&'static str>]| -> String {

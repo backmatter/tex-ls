@@ -1,5 +1,6 @@
 //! What can be reported, and the checks that look at the text of one file.
 //! Checks that need other files are in `check.rs`.
+use crate::effects::Effect;
 use crate::known::{Nature, known};
 use crate::project::FileId;
 use crate::scan::{Kind, Scan};
@@ -43,7 +44,10 @@ pub struct Diagnostic {
     pub end: u32,
     pub severity: Severity,
     pub code: &'static str,
+    /// One sentence that can stand alone.
     pub message: String,
+    /// What to do about it, or nothing.
+    pub help: String,
     pub related: Option<(FileId, u32, u32, &'static str)>,
     pub fix: Option<Fix>,
 }
@@ -61,22 +65,32 @@ use Severity::{Error, Hint, Information, Warning};
 
 #[rustfmt::skip]
 pub const RULES: &[Rule] = &[
-    // Structure and names. `parse` cannot be turned off.
-    rule("parse", true, Error, false, "Braces and environments that do not fit together."),
-    rule("missing-file", true, Error, false, "A file, such as a chapter or a picture, that does not exist or that is not where TeX looks for it."),
-    rule("unknown-package", true, Warning, false, "A package or class that is neither in the project nor installed."),
+    // Structure, which cannot be turned off.
+    rule("unclosed-brace", true, Error, false, "A `{` without its `}`."),
+    rule("unmatched-brace", true, Error, false, "A `}` that closes nothing."),
+    rule("mismatched-environment", true, Error, false, "An `\\end` that does not belong to what is open."),
+    rule("unclosed-environment", true, Error, false, "A `\\begin` without its `\\end`."),
+    rule("unclosed-verb", true, Error, false, "`\\verb` that does not end on its line."),
+    rule("unclosed-conditional", true, Error, false, "`\\iffalse` without `\\fi`."),
+    rule("only-in-preamble", true, Error, false, "A second `\\begin{document}`."),
+    rule("broken-entry", true, Error, false, "An entry of a bibliography that BibTeX cannot read."),
+    // Names.
+    rule("file-not-found", true, Error, false, "A file, such as a chapter or a picture, that does not exist or that is not where TeX looks for it."),
+    rule("package-not-found", true, Warning, false, "A package that is neither in the project nor installed."),
+    rule("class-not-found", true, Warning, false, "A document class that is neither in the project nor installed."),
     rule("duplicate-label", true, Warning, false, "A label that is defined more than once in a document."),
-    rule("undefined-ref", true, Warning, false, "A reference to a label that no document with this file defines."),
+    rule("undefined-reference", true, Warning, false, "A reference to a label that no document with this file defines."),
     rule("unreferenced-label", false, Hint, false, "A label that nothing refers to."),
     rule("undefined-citation", true, Warning, false, "A citation of a key that no bibliography of the document has."),
     rule("undefined-term", true, Warning, false, "A term or acronym that is used and not defined."),
-    rule("unknown-command", true, Warning, false, "A command that neither the project, LaTeX nor a loaded package has. Silent if one of the packages cannot be read."),
-    rule("unknown-environment", true, Warning, false, "An environment that neither the project, LaTeX nor a loaded package has. Silent if one of the packages cannot be read."),
+    rule("undefined-command", true, Warning, false, "A command that neither the project, LaTeX nor a loaded package has. Silent if one of the packages cannot be read."),
+    rule("undefined-environment", true, Warning, false, "An environment that neither the project, LaTeX nor a loaded package has. Silent if one of the packages cannot be read."),
     rule("duplicate-package", true, Warning, false, "A package that one file loads twice."),
     rule("unknown-option", true, Warning, false, "An option that a package of this project does not declare."),
     rule("sectioning-level-jump", true, Information, false, "A heading that skips a level, such as a subsubsection right below a section."),
     // Formulas.
-    rule("unclosed-math-delimiter", true, Error, true, "`$`, `\\[`, `\\(` or `\\left` without its other half."),
+    rule("unclosed-math", true, Error, true, "`$`, `\\[` or `\\(` without its other half."),
+    rule("unmatched-delimiter", true, Error, true, "`\\left` without `\\right`, or the other way round."),
     rule("dollar-display-math", true, Information, true, "`$$` instead of `\\[`: the space around it is wrong and `fleqn` does not work."),
     rule("obsolete-environment", true, Information, true, "`eqnarray` instead of `align`: its spacing is wrong."),
     rule("math-operator-name", true, Warning, true, "`sin` instead of `\\sin` in a formula, which prints s times i times n."),
@@ -84,9 +98,21 @@ pub const RULES: &[Rule] = &[
     rule("redundant-script-braces", false, Hint, true, "Braces around a single character in `x^{2}`."),
     // Structure of the text.
     rule("missing-required-argument", true, Warning, true, "A command without one of its arguments."),
-    rule("extra-alignment-tab", true, Error, true, "A table row with more cells than the table has columns."),
+    rule("too-many-columns", true, Error, true, "A row of a table, `cases` or a matrix with more cells than there are columns."),
+    rule("math-outside-math-mode", true, Error, true, "`_`, `^` or a command such as `\\alpha` outside of a formula, which stops TeX."),
+    rule("misplaced-ampersand", true, Error, true, "`&` outside of a table, which stops TeX."),
+    rule("misplaced-parameter", true, Error, true, "`#` outside of a definition, which stops TeX."),
+    rule("missing-left-brace", true, Error, true, "A script such as `e^\\sqrt{x}` without braces, which stops TeX because it takes only the first part of `\\sqrt`."),
+    rule("double-script", true, Error, true, "`a^b^c` or `a_b_c`, which stops TeX because it can mean two things."),
+    rule("math-mode-mismatch", true, Error, true, "A formula that starts inside of another one, such as `$` in `equation`."),
+    rule("missing-item", true, Error, true, "A list without `\\item`, text before the first one, or an `\\item` outside of a list."),
+    rule("caption-outside-float", true, Error, true, "A `\\caption` outside of `figure`, `table` and their relatives."),
+    rule("verb-in-argument", true, Error, true, "`\\verb` or a listing in a footnote, a heading or a frame that is not `fragile`."),
+    rule("unknown-column-type", true, Error, true, "A letter in the columns of a table that is no type of column, or needs the package `array`."),
+    rule("misplaced-table-command", true, Error, true, "`\\hline` or `\\midrule` inside of a row, because `\\\\` is missing before it."),
+    rule("no-line-to-end", true, Error, true, "`\\\\` where no line has started, such as after an empty line."),
     rule("label-before-caption", true, Warning, true, "A `\\label` before the `\\caption` it should number: it refers to the section instead."),
-    rule("verbatim-trailing-text", true, Warning, true, "Text behind `\\end{verbatim}`, which TeX drops."),
+    rule("verbatim-trailing-text", true, Warning, true, "Text behind `\\end{verbatim}`, which the package `verbatim` drops."),
     rule("blank-line-in-keyval", true, Error, true, "An empty line in a list of settings, which stops TeX."),
     rule("blank-line-in-formula", true, Error, true, "An empty line in a formula, which stops TeX."),
     rule("blank-line-in-argument", true, Error, true, "An empty line in the argument of `\\textbf` and its relatives, which stops TeX."),
@@ -105,8 +131,16 @@ pub const RULES: &[Rule] = &[
     rule("abbreviation-spacing", true, Hint, true, "A space behind `e.g.` that is as wide as after a sentence."),
     rule("times-variable", true, Hint, true, "`640x200` instead of `$640\\times200$`."),
     rule("dash-length", false, Hint, true, "`5-10` instead of `5--10`."),
+    rule("unbraced-script", true, Warning, true, "`x^10`, which prints a 1 above the line and a 0 on it."),
+    rule("quote-direction", true, Information, true, "Quotation marks the wrong way round, as in `''word``."),
+    rule("unmatched-bracket", true, Information, true, "A parenthesis without its other half in the paragraph."),
+    rule("space-before-punctuation", true, Information, true, "`word ,` or `( word )`: the space is printed."),
+    rule("space-beside-tie", true, Hint, true, "A space next to `~`, which makes two of them."),
+    rule("punctuation-in-formula", true, Hint, true, "`$x,$` instead of `$x$,`: the space behind it is wrong, and no line can end there."),
+    rule("punctuation-after-display", true, Warning, true, "A full stop or a comma behind `\\]`, which starts the next line."),
+    rule("dotted-letter", false, Hint, true, "`\\bar{i}` instead of `\\bar{\\imath}`, which has no dot below the bar."),
     // Bibliographies.
-    rule("duplicate-key", true, Warning, false, "A bibliography key that is defined more than once in a document."),
+    rule("duplicate-entry", true, Warning, false, "A bibliography key that is defined more than once in a document."),
     rule("unknown-entry-type", true, Warning, false, "A type of entry that looks like a misspelled one."),
     rule("missing-required-field", true, Warning, false, "An entry without a field that its type needs."),
     rule("unknown-field", true, Warning, false, "A field that looks like a misspelled one."),
@@ -126,8 +160,47 @@ const fn rule(id: &'static str, on: bool, severity: Severity, tokens: bool, abou
     Rule { id, on, severity, about, tokens }
 }
 
+/// What is broken is always shown.
+const ALWAYS: &[&str] = &[
+    "unclosed-brace",
+    "unmatched-brace",
+    "mismatched-environment",
+    "unclosed-environment",
+    "unclosed-verb",
+    "unclosed-conditional",
+    "only-in-preamble",
+    "broken-entry",
+];
+
+/// Names that rules had before they got those of Shipout. Settings and comments
+/// may still have them.
+pub const RENAMED: &[(&str, &[&str])] = &[
+    ("parse", ALWAYS),
+    ("missing-file", &["file-not-found"]),
+    ("unknown-package", &["package-not-found", "class-not-found"]),
+    ("undefined-ref", &["undefined-reference"]),
+    ("unknown-command", &["undefined-command"]),
+    ("unknown-environment", &["undefined-environment"]),
+    ("unclosed-math-delimiter", &["unclosed-math", "unmatched-delimiter"]),
+    ("extra-alignment-tab", &["too-many-columns"]),
+    ("duplicate-key", &["duplicate-entry"]),
+];
+
 pub fn find(id: &str) -> Option<&'static Rule> {
     RULES.iter().find(|rule| rule.id == id)
+}
+
+/// The rules with a name, which can be an old one.
+pub fn named(name: &str) -> Vec<&'static Rule> {
+    match RENAMED.iter().find(|(old, _)| *old == name) {
+        Some((_, new)) => new.iter().filter_map(|id| find(id)).collect(),
+        None => find(name).into_iter().collect(),
+    }
+}
+
+/// Whether nothing hides the reports of a rule.
+pub fn is_fixed(id: &str) -> bool {
+    ALWAYS.contains(&id)
 }
 
 /// A finding with the severity of its rule.
@@ -138,12 +211,24 @@ pub fn report(code: &'static str, range: (u32, u32), message: impl Into<String>)
         severity: find(code).expect("a rule from the table").severity,
         code,
         message: message.into(),
+        help: String::new(),
         related: None,
         fix: None,
     }
 }
 
 impl Diagnostic {
+    pub fn help(mut self, help: impl Into<String>) -> Self {
+        self.help = help.into();
+        self
+    }
+
+    /// The message with the help below it, for those who only show one text.
+    pub fn text(&self) -> String {
+        let line = if self.help.is_empty() { "" } else { "\n" };
+        format!("{}{line}{}", self.message, self.help)
+    }
+
     pub fn replace(mut self, new: impl Into<String>, safe: bool) -> Self {
         let new = new.into();
         let edits = vec![(self.start, self.end, new.clone())];
@@ -167,6 +252,25 @@ pub struct Page<'a> {
     pub own: &'a dyn Fn(&str) -> bool,
     /// Whether the document loads a package.
     pub loads: &'a dyn Fn(&str) -> bool,
+    /// What a command does to the text behind it.
+    pub effect: &'a dyn Fn(&str) -> Effect,
+    /// What is in an environment, or `None` if nobody can tell.
+    pub nature: &'a dyn Fn(&str) -> Option<Nature>,
+    /// Whether a package may have changed a command.
+    pub remade: &'a dyn Fn(&str) -> bool,
+    /// Whether a letter can be a type of column.
+    pub column: &'a dyn Fn(char) -> bool,
+    /// Whether a command of the project prints something and ends with it, so
+    /// that a space behind it is missing.
+    pub prints: &'a dyn Fn(&str) -> bool,
+    /// Whether a command of the project may print a bracket.
+    pub has_bracket: &'a dyn Fn(&str) -> bool,
+    /// Whether a word is anywhere in the documents of this file.
+    pub mentions: &'a dyn Fn(&str) -> bool,
+    /// Characters such as `_` can have another meaning.
+    pub catcodes: bool,
+    /// Everything that the document loads is known.
+    pub whole: bool,
     /// `"` can be a command, as in German.
     pub quotes: bool,
     /// Sentences end with a wider space, as in English.
@@ -280,8 +384,8 @@ impl<'a> Checker<'a> {
     fn run(&mut self) {
         let t = self.t;
         for &open in &t.open_math {
-            let shown = t.str(open as usize);
-            self.add("unclosed-math-delimiter", open as usize, format!("`{shown}` starts a formula that does not end"));
+            self.add("unclosed-math", open as usize, "a formula begins, but does not end").help =
+                "close the formula in the same paragraph, or write `\\$` for a dollar sign".to_owned();
         }
         let mut quote = None;
         for index in 0..t.all.len() {
@@ -303,7 +407,7 @@ impl<'a> Checker<'a> {
                     if token.mark == Mark::Open && index > 0 && self.mark(index - 1) == Some(Mark::Script) {
                         self.script(index);
                     }
-                    let owner = self.owner(index);
+                    let owner = self.t.owner(index);
                     let mut around = Around::new(owner, index, token.mate as usize);
                     around.typed = matches!(owner, "texttt" | "url" | "path");
                     self.around.push(around);
@@ -360,73 +464,9 @@ impl<'a> Checker<'a> {
     fn leave(&mut self) {
         let around = self.around.pop().expect("checked by the caller");
         for left in around.lefts {
-            self.add("unclosed-math-delimiter", left, "`\\left` without a `\\right`");
+            self.add("unmatched-delimiter", left, "this `\\left` has no `\\right`").help =
+                "use `\\right.` if nothing should show".to_owned();
         }
-    }
-
-    /// The command whose argument starts here.
-    fn owner(&self, open: usize) -> &'a str {
-        let mut at = open;
-        for _ in 0..12 {
-            let Some(before) = self.t.before(at) else {
-                return "";
-            };
-            let token = &self.t.all[before];
-            match token.mark {
-                // A group at the start of the text belongs to nothing.
-                Mark::Word if self.t.environment(before) == Some("document") => return "",
-                Mark::Word => return self.t.word(before).unwrap_or_default(),
-                Mark::Close | Mark::Right if token.mate != NONE => at = token.mate as usize,
-                Mark::Text if self.t.str(before) == "*" || self.t.str(before).starts_with('<') => at = before,
-                _ => return "",
-            }
-        }
-        ""
-    }
-
-    /// Commands that only name another command.
-    fn is_named(&self, index: usize) -> bool {
-        let before = self.t.before(index).and_then(|before| {
-            let token = &self.t.all[before];
-            if token.mark == Mark::Open {
-                // Alone in a group, as in `\titleformat{\section}`.
-                if self.t.after(index) == Some(token.mate as usize) && !self.owner(before).is_empty() {
-                    return None;
-                }
-                self.t.before(before)
-            } else {
-                Some(before)
-            }
-        });
-        if before.is_none() {
-            return true;
-        }
-        let words = [
-            "let",
-            "def",
-            "gdef",
-            "edef",
-            "xdef",
-            "ifx",
-            "expandafter",
-            "string",
-            "meaning",
-            "show",
-            "newcommand",
-            "renewcommand",
-            "providecommand",
-            "DeclareRobustCommand",
-            "noexpand",
-            "DeclareOldFontCommand",
-        ];
-        let let_before = |at: usize| {
-            let before = self.t.before(at)?;
-            let before = if self.t.str(before) == "=" { self.t.before(self.t.before(before)?)? } else { before };
-            Some(self.t.word(before)? == "let")
-        };
-        before.and_then(|before| self.t.word(before)).is_some_and(|word| words.contains(&word))
-            || before.and_then(let_before) == Some(true)
-            || let_before(index) == Some(true)
     }
 
     fn word(&mut self, index: usize, prose: bool) {
@@ -450,7 +490,8 @@ impl<'a> Checker<'a> {
             "right" if !token.is(CODE) => {
                 let found = self.around.last_mut().and_then(|around| around.lefts.pop());
                 if found.is_none() && token.is(MATH) {
-                    self.add("unclosed-math-delimiter", index, "`\\right` without a `\\left`");
+                    self.add("unmatched-delimiter", index, "this `\\right` has no `\\left`").help =
+                        "use `\\left.` if nothing should show".to_owned();
                 }
                 return;
             }
@@ -481,7 +522,7 @@ impl<'a> Checker<'a> {
             "sl" => "slshape",
             _ => "",
         };
-        if !new.is_empty() && !(self.page.own)(name) && !self.is_named(index) {
+        if !new.is_empty() && !(self.page.own)(name) && !self.t.is_named(index) {
             if token.is(MATH) {
                 self.add("deprecated-command", index, format!("`\\{name}` is obsolete; use `\\math{name}{{..}}`"));
             } else {
@@ -500,7 +541,7 @@ impl<'a> Checker<'a> {
             "sp" => "`^`",
             _ => "",
         };
-        if !instead.is_empty() && !(self.page.own)(name) && !self.is_named(index) {
+        if !instead.is_empty() && !(self.page.own)(name) && !self.t.is_named(index) {
             let message = format!("`\\{name}` is a command of plain TeX; use {instead}");
             match name {
                 "sb" => self.fixed("primitive-command", index, message, "_", true),
@@ -562,7 +603,13 @@ impl<'a> Checker<'a> {
             count(other) == count(item)
         };
         let required = item.arguments.iter().filter(|argument| !argument.optional).count();
-        if required == 0 || !items.all(same) || (self.page.own)(name) || self.is_named(index) {
+        // The arguments of `physics` are in braces and can still be left out.
+        if required == 0
+            || item.package == "physics"
+            || !items.all(same)
+            || (self.page.own)(name)
+            || self.t.is_named(index)
+        {
             return;
         }
         let mut at = index;
@@ -625,6 +672,9 @@ impl<'a> Checker<'a> {
         let nature = known().nature(crate::hash::hash(name.as_bytes()));
         match name {
             "eqnarray" | "eqnarray*" if !(self.page.own)(name) => {
+                if let Some((_, first)) = t.argument(index) {
+                    self.cells(first + 1, end, 3, name);
+                }
                 let new = name.replace("eqnarray", "align");
                 let message = format!("`{name}` has wrong spacing; use `{new}` of `amsmath`");
                 if let (Some(from), Some(to)) = (t.argument(index), t.argument(end)) {
@@ -633,7 +683,7 @@ impl<'a> Checker<'a> {
                     let mut edits = vec![(a, b, new.clone())];
                     // `align` has one `&` where `eqnarray` has two.
                     let mut tabs = 0;
-                    for inner in direct(t, from.1 + 1, end) {
+                    for inner in t.direct(from.1 + 1, end) {
                         match t.all[inner].mark {
                             Mark::Tab => tabs += 1,
                             Mark::Symbol if t.str(inner) == "\\\\" => tabs = 0,
@@ -651,7 +701,12 @@ impl<'a> Checker<'a> {
                 }
             }
             "tabular" | "tabular*" | "array" => self.columns(index, end),
-            "verbatim" | "verbatim*" | "comment" => {
+            _ if self.fixed_columns(index, name).is_some() => {
+                let (count, start) = self.fixed_columns(index, name).expect("just checked");
+                self.cells(start, end, count, name);
+            }
+            // Without the package, LaTeX reads on.
+            "verbatim" | "verbatim*" | "comment" if (self.page.loads)("verbatim") || (self.page.loads)("comment") => {
                 let text = t.argument(end).and_then(|(_, close)| {
                     let space = usize::from(self.mark(close + 1) == Some(Mark::Space));
                     let next = close + 1 + space;
@@ -670,7 +725,7 @@ impl<'a> Checker<'a> {
     fn early_label(&mut self, begin: usize, end: usize, number: &str) {
         let t = self.t;
         let mut label = None;
-        for index in direct(t, begin + 1, end) {
+        for index in t.direct(begin + 1, end) {
             match t.word(index) {
                 Some("label") if label.is_none() => label = Some(index),
                 Some(word) if word == number => {
@@ -714,22 +769,61 @@ impl<'a> Checker<'a> {
         };
         let (start, spec) = (columns.1 + 1, t.between(columns));
         let Some((count, _)) = read_columns(spec) else { return };
+        self.cells(start, end, count, "");
+    }
+
+    /// The number of columns of environments that do not name them, and where
+    /// their first row starts.
+    fn fixed_columns(&self, begin: usize, name: &str) -> Option<(usize, usize)> {
+        let t = self.t;
+        let first = t.argument(begin)?.1 + 1;
+        let count = match name.trim_end_matches('*') {
+            _ if (self.page.own)(name) => return None,
+            "gather" | "multline" | "gathered" => 1,
+            "cases" | "dcases" | "rcases" | "split" => 2,
+            "matrix" | "pmatrix" | "bmatrix" | "Bmatrix" | "vmatrix" | "Vmatrix" => 10,
+            "alignat" | "alignedat" => {
+                let count = t.groups(begin).filter(|&(open, _)| t.all[open].mark == Mark::Open).nth(1)?;
+                return Some((2 * t.between(count).trim().parse::<usize>().ok()?, count.1 + 1));
+            }
+            _ => return None,
+        };
+        (self.page.loads)("amsmath").then_some((count, first))
+    }
+
+    /// Reports rows with more cells than there are columns.
+    fn cells(&mut self, start: usize, end: usize, count: usize, name: &str) {
+        let t = self.t;
+        let mut message = format!("this row has more cells than the table has columns, which are {count}");
+        let mut help = "remove an `&`, add a column where the table begins, or end the row before with `\\\\`";
+        if name.contains("matrix") {
+            if (self.page.mentions)("MaxMatrixCols") {
+                return;
+            }
+            message = format!("this row has more than {count} cells");
+            help = "`\\setcounter{MaxMatrixCols}{20}` allows more";
+        } else if count == 1 {
+            message = format!("`{name}` has no columns that `&` could separate");
+            help = "use `align`, or remove the `&`";
+        } else if !name.is_empty() {
+            message = format!("this row has more than the {count} cells of `{name}`");
+            help = "remove an `&`, or end the row before with `\\\\`";
+        }
         let mut cells = 1;
         let mut reported = false;
-        for index in direct(t, start, end) {
+        for index in t.direct(start, end) {
             match t.all[index].mark {
                 Mark::Tab => {
                     cells += 1;
                     if cells > count && !reported {
                         reported = true;
-                        let message = format!("this row has more than {count} cells");
-                        self.add("extra-alignment-tab", index, message);
+                        self.add("too-many-columns", index, message.clone()).help = help.to_owned();
                     }
                 }
                 Mark::Symbol if t.str(index) == "\\\\" => (cells, reported) = (1, false),
                 Mark::Word => match t.word(index) {
                     Some("tabularnewline" | "cr") => (cells, reported) = (1, false),
-                    Some("multicolumn") => {
+                    Some("multicolumn" | "hdotsfor") => {
                         let span = t.argument(index).and_then(|group| t.between(group).trim().parse::<usize>().ok());
                         match span {
                             Some(span) => cells += span.saturating_sub(1),
@@ -737,8 +831,7 @@ impl<'a> Checker<'a> {
                         }
                         if cells > count && !reported {
                             reported = true;
-                            let message = format!("this row has more than {count} cells");
-                            self.add("extra-alignment-tab", index, message);
+                            self.add("too-many-columns", index, message.clone()).help = help.to_owned();
                         }
                     }
                     // A project command can contain cells.
@@ -872,14 +965,18 @@ impl<'a> Checker<'a> {
         let t = self.t;
         let (token, word) = (t.all[index], t.str(index));
         let class = classes(word);
+        // `\texttt{f(...)}` shows a program, where the dots are three.
         if class & DOT != 0
+            && !self.around.iter().any(|around| around.typed)
             && let Some(at) = word.find("...")
         {
             let dots = word[at..].bytes().take_while(|&byte| byte == b'.').count();
             let start = token.start + at as u32;
             let rest = &word[at + dots..];
             // `{1,...,5}` is a list for a command, and `.....` a line to fill.
-            if dots > 4 || word[..at].ends_with(',') && rest.starts_with(',') {
+            // `f(x=...)` and `f(...)` are code, even in a sentence.
+            let call = word[..at].ends_with('(') && at > 1 && rest.starts_with(')');
+            if dots > 4 || word[..at].ends_with('=') || call || word[..at].ends_with(',') && rest.starts_with(',') {
                 return;
             }
             // `\dots` eats a space, and a letter would become part of its name.
@@ -1007,6 +1104,7 @@ impl<'a> Checker<'a> {
         let scripted = index > 0 && self.mark(index - 1) == Some(Mark::Script);
         let wordy = self.around.iter().any(|around| {
             WORDS.contains(&around.owner)
+                || self.mark(around.token) == Some(Mark::Open) && (self.page.own)(around.owner)
                 || around.token > 0
                     && self.mark(around.token) == Some(Mark::Open)
                     && self.mark(around.token - 1) == Some(Mark::Script)
@@ -1053,20 +1151,6 @@ fn classes(word: &str) -> u8 {
     word.bytes().fold(0, |all, byte| all | CLASS[usize::from(byte)])
 }
 
-/// Tokens between two that are in no inner group or environment.
-fn direct<'a>(t: &'a Tokens, from: usize, to: usize) -> impl Iterator<Item = usize> + use<'a> {
-    let mut at = from;
-    std::iter::from_fn(move || {
-        if at >= to {
-            return None;
-        }
-        let found = at;
-        let mate = t.all[at].mate;
-        at = if mate != NONE && mate as usize > at { mate as usize + 1 } else { at + 1 };
-        Some(found)
-    })
-}
-
 /// Gives the table around an offset one more column.
 pub fn new_column(t: &Tokens, offset: usize) -> Option<Vec<(u32, u32, String)>> {
     let around = (0..t.all.len()).take_while(|&index| t.all[index].start as usize <= offset).filter(|&index| {
@@ -1086,7 +1170,7 @@ pub fn new_column(t: &Tokens, offset: usize) -> Option<Vec<(u32, u32, String)>> 
     let place = t.all[columns.0].end + last as u32;
     let mut edits = vec![(place, place, if line { "|c" } else { "c" }.to_owned())];
     let mut cells = 1;
-    for index in direct(t, columns.1 + 1, end + 1) {
+    for index in t.direct(columns.1 + 1, end + 1) {
         let ends = index == end || t.str(index) == "\\\\" || matches!(t.word(index), Some("tabularnewline" | "cr"));
         match t.word(index) {
             _ if t.all[index].mark == Mark::Tab => cells += 1,
@@ -1109,7 +1193,7 @@ pub fn new_column(t: &Tokens, offset: usize) -> Option<Vec<(u32, u32, String)>> 
 
 /// The number of columns in `{l|p{3cm}*{2}{c}}` and where the last one ends, or
 /// `None` if the project or a package defined some of them.
-fn read_columns(spec: &str) -> Option<(usize, usize)> {
+pub(crate) fn read_columns(spec: &str) -> Option<(usize, usize)> {
     let (mut count, mut end) = (0, 0);
     let mut rest = spec;
     while let Some(letter) = rest.chars().next() {

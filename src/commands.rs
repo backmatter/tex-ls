@@ -104,11 +104,11 @@ const ROLES: &[(Role, &str)] = &[
     (Loop, "foreach"), (NamedUse, "csname csuse nameuse @nameuse"),
     (DocumentCommand, "NewDocumentCommand RenewDocumentCommand ProvideDocumentCommand DeclareDocumentCommand \
         NewExpandableDocumentCommand RenewExpandableDocumentCommand DeclareExpandableDocumentCommand"),
-    (Operator, "DeclareMathOperator DeclarePairedDelimiter DeclarePairedDelimiterX DeclarePairedDelimiterXPP DeclareMathSymbol DeclareMathAccent \
+    (Operator, "pgfmathsetmacro pgfmathsetlengthmacro pgfmathtruncatemacro DeclareMathOperator DeclarePairedDelimiter DeclarePairedDelimiterX DeclarePairedDelimiterXPP DeclareMathSymbol DeclareMathAccent \
         DeclareMathDelimiter DeclareMathAlphabet DeclareSymbolFontAlphabet DeclareTextFontCommand DeclareOldFontCommand"),
     (NewEnvironment, "newenvironment renewenvironment newenvironmentx renewenvironmentx NewEnviron RenewEnviron"),
     (DocumentEnvironment, "NewDocumentEnvironment RenewDocumentEnvironment ProvideDocumentEnvironment DeclareDocumentEnvironment"),
-    (Theorem, "newtheorem declaretheorem newmdenv newmdtheoremenv newfloat DeclareFloatingEnvironment"),
+    (Theorem, "newtheorem declaretheorem spnewtheorem newproof newdefinition newsiamthm newsiamremark newlist newmdenv newmdtheoremenv newfloat DeclareFloatingEnvironment"),
     (Box, "newtcolorbox renewtcolorbox NewTColorBox RenewTColorBox ProvideTColorBox DeclareTColorBox"),
     (BoxTheorem, "newtcbtheorem renewtcbtheorem NewTcbTheorem RenewTcbTheorem ProvideTcbTheorem DeclareTcbTheorem"),
     (VerbatimEnvironment, "lstnewenvironment DefineVerbatimEnvironment RecustomVerbatimEnvironment CustomVerbatimEnvironment \
