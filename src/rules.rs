@@ -3,9 +3,10 @@
 use crate::effects::Effect;
 use crate::known::{Nature, known};
 use crate::project::FileId;
-use crate::scan::{Kind, Scan};
+use crate::scan::{Fact, Kind, Scan};
 use crate::text::group;
 use crate::tokens::{CODE, KEEP, MATH, Mark, NAME, NONE, PROSE, Tokens};
+use std::cell::LazyCell;
 use std::collections::HashMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -1249,33 +1250,71 @@ pub fn headings(scan: &Scan) -> Vec<Diagnostic> {
     out
 }
 
-/// Packages that one file loads twice, apart from those in conditions.
+/// Where conditions are. Only one of two loads may happen there.
+fn conditions(text: &str, scan: &Scan) -> Vec<(usize, usize)> {
+    let (mut open, mut out) = (Vec::new(), Vec::new());
+    let (mut names, mut last) = (0, 0);
+    for (&at, &len) in scan.uses.at.iter().zip(&scan.uses.len) {
+        let (from, end) = (at as usize, at as usize + 1 + usize::from(len));
+        let word = &text[from + 1..end];
+        // `\newif\ifa` and `\let\ifa=\ifb` only name them.
+        let is_name = names > 0 && text[last..from].bytes().all(|byte| byte == b'=' || byte.is_ascii_whitespace());
+        names = match word {
+            _ if is_name => names - 1,
+            "newif" => 1,
+            "let" => 2,
+            _ => 0,
+        };
+        last = end;
+        if is_name || word == "iff" {
+            continue;
+        }
+        if word == "fi" {
+            out.extend(open.pop().map(|(start, _)| (start, from)));
+        } else if word.starts_with("if") {
+            open.push((from, end));
+        }
+    }
+    // `\iftoggle{a}{b}{c}` has arguments and no `\fi`.
+    open.retain(|&(_, end)| !text[end..].trim_start().starts_with('{'));
+    out.extend(open.into_iter().map(|(from, _)| (from, text.len())));
+    out
+}
+
+/// Whether braces are open at the end of a text.
+fn is_open(text: &str) -> bool {
+    let (mut depth, mut escaped, mut comment) = (0i32, false, false);
+    for byte in text.bytes() {
+        match byte {
+            _ if comment => comment = byte != b'\n',
+            _ if escaped => escaped = false,
+            b'\\' => escaped = true,
+            b'%' => comment = true,
+            b'{' => depth += 1,
+            b'}' => depth -= 1,
+            _ => {}
+        }
+    }
+    depth > 0
+}
+
+/// Packages that one file loads twice, apart from those in conditions, in
+/// definitions and in the arguments of commands.
 pub fn packages(text: &str, scan: &Scan) -> Vec<Diagnostic> {
     let mut out = Vec::new();
-    let mut seen: HashMap<u64, bool> = HashMap::new();
-    let conditional = |at: u32| {
-        // Between `\if..` and `\fi`, only one of two loads may happen.
-        let before = scan.uses.at.partition_point(|&use_at| use_at < at);
-        let mut depth = 0i32;
-        for index in 0..before {
-            let start = scan.uses.at[index] as usize + 1;
-            let word = &text[start..start + scan.uses.len[index] as usize];
-            if word == "fi" {
-                depth -= 1;
-            } else if word.starts_with("if") && word != "ifthenelse" && word != "iff" {
-                depth += 1;
-            }
-        }
-        depth > 0
+    let mut seen: HashMap<u64, &Fact> = HashMap::new();
+    let conditions = LazyCell::new(|| conditions(text, scan));
+    let certain = |fact: &Fact| {
+        let at = fact.from as usize;
+        !conditions.iter().any(|&(from, to)| from < at && at < to) && !is_open(&text[..at])
     };
     for fact in scan.facts.iter().filter(|fact| fact.kind == Kind::Package) {
-        if seen.contains_key(&fact.hash) && !conditional(fact.start) && !seen[&fact.hash] {
+        let first = *seen.entry(fact.hash).or_insert(fact);
+        if first.start != fact.start && certain(first) && certain(fact) {
             let name = &text[fact.start as usize..fact.end as usize];
             let message = format!("`{name}` is loaded twice");
             out.push(report("duplicate-package", (fact.start, fact.end), message));
         }
-        let inside = conditional(fact.start);
-        seen.entry(fact.hash).or_insert(inside);
     }
     out
 }

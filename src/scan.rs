@@ -784,6 +784,15 @@ impl Scanner<'_> {
         }
     }
 
+    /// Notes a command and returns the hash of its name.
+    fn used(&mut self, from: usize, end: usize) -> u64 {
+        let key = hash(&self.text[from + 1..end]);
+        self.out.uses.hash.push(key as u32);
+        self.out.uses.at.push(from as u32);
+        self.out.uses.len.push((end - from - 1).min(255) as u8);
+        key
+    }
+
     fn command(&mut self) {
         let text = self.text;
         let from = self.at;
@@ -799,10 +808,7 @@ impl Scanner<'_> {
             return;
         }
         self.at = end;
-        let key = hash(&text[name..end]);
-        self.out.uses.hash.push(key as u32);
-        self.out.uses.at.push(from as u32);
-        self.out.uses.len.push((end - name).min(255) as u8);
+        let key = self.used(from, end);
         // `\string\label` prints the name of a command.
         if from == self.defined || text[..from].ends_with(b"\\string") {
             return;
@@ -1874,6 +1880,7 @@ impl Scanner<'_> {
             match &self.text[start..end] {
                 b"fi" if depth == 0 => {
                     self.inert(self.at, start - 1);
+                    self.used(start - 1, end);
                     self.at = end;
                     return;
                 }
