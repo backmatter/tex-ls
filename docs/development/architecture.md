@@ -142,7 +142,7 @@ and new names of that file are compared. Files that use a changed name are
 checked again and reported, open or not. Documents are rebuilt only if the edit
 changed which files load each other.
 
-`tests/core.rs` checks this with random series of edits. Afterwards the live
+`tests/core/main.rs` checks this with random series of edits. Afterwards the live
 project must report the same as a fresh one, and every changed problem must have
 been announced.
 

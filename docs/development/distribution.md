@@ -28,6 +28,9 @@ builds pass and their assets and checksums are attached. For an existing tag and
 gh workflow run binaries.yml -f tag=v0.1.0
 ```
 
+Without a tag the workflow builds and tests the packages of the branch and publishes
+nothing. One job builds both macOS packages and runs the x86-64 server with Rosetta.
+
 The workflow uploads all six archives, platform-specific VSIX files, `install.sh`, `install.ps1`, and
 `SHA256SUMS` after every build passes. It does not overwrite existing assets.
 The installer scripts are rendered with the release tag so downloads and checksums
