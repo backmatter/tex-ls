@@ -136,6 +136,11 @@ impl Default for Wishes {
     }
 }
 
+/// A width in columns.
+fn number(value: &Value) -> Option<usize> {
+    value.as_u64().filter(|number| (1..=1000).contains(number)).map(|number| number as usize)
+}
+
 impl Wishes {
     /// Reads the settings, which are always complete: what is absent has its
     /// default. They come bare or below the name of the server.
@@ -146,8 +151,6 @@ impl Wishes {
             let words = value.as_array().into_iter().flatten();
             words.filter_map(|word| word.as_str().map(str::to_owned)).collect()
         };
-        let number =
-            |value: &Value| value.as_u64().filter(|number| (1..=1000).contains(number)).map(|number| number as usize);
         project.defaults.line_width = number(&value["lineWidth"]);
         project.defaults.indent_width = number(&value["indentWidth"]);
         let shown = &value["outline"];
@@ -170,6 +173,7 @@ impl Wishes {
         let (texmf, hints, viewer) = (&value["texmf"], &value["inlayHints"], &value["forwardSearch"]);
         let base = project.roots.first().cloned().unwrap_or_default();
         let only = flag(&texmf["explicitOnly"], false);
+        let usual = Hints::default();
         Self {
             search: Search {
                 enabled: flag(&texmf["enabled"], true),
@@ -179,12 +183,12 @@ impl Wishes {
                 owners: Vec::new(),
             },
             hints: Hints {
-                definitions: flag(&hints["definitions"], true),
-                references: flag(&hints["references"], true),
-                context: flag(&hints["sourceContext"], false),
-                pages: flag(&hints["pages"], false),
-                names: flag(&hints["names"], false),
-                longest: number(&hints["maxLength"]).unwrap_or(32),
+                definitions: flag(&hints["definitions"], usual.definitions),
+                references: flag(&hints["references"], usual.references),
+                context: flag(&hints["sourceContext"], usual.context),
+                pages: flag(&hints["pages"], usual.pages),
+                names: flag(&hints["names"], usual.names),
+                longest: number(&hints["maxLength"]).unwrap_or(usual.longest),
             },
             compiler: flag(&value["diagnostics"]["compiler"], true),
             viewer: viewer["executable"]
@@ -199,8 +203,6 @@ impl Wishes {
 /// What single folders of an editor's window want, in the order of `roots`.
 /// Everything else is the same for the whole window.
 pub fn read_folders(wishes: &mut Wishes, values: &[Value], roots: &[PathBuf], project: &mut Project) {
-    let number =
-        |value: &Value| value.as_u64().filter(|number| (1..=1000).contains(number)).map(|number| number as usize);
     project.widths.clear();
     let mut search = Search { enabled: false, roots: Vec::new(), ask: false, only: true, owners: Vec::new() };
     for (value, root) in values.iter().zip(roots).filter(|(value, _)| value.is_object()) {
