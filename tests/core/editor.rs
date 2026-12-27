@@ -384,7 +384,7 @@ fn colors_are_sent_whole_and_then_as_changes() {
 
 #[test]
 fn the_outline_shows_what_the_settings_ask_for() {
-    let text = "\\newtheorem{theorem}{Theorem}\\begin{document}\\section{A}\\begin{figure}\\caption{Plot}\\end{figure}\\begin{theorem}[Main]\\end{theorem}\\begin{equation}\\label{e}\\end{equation}\\begin{itemize}\\item one\\end{itemize}\\begin{sidebar}\\end{sidebar}\\end{document}";
+    let text = "\\newtheorem{theorem}{Theorem}\\begin{document}\\section{A}\\begin{figure}\\caption{Plot}\\end{figure}\\begin{table}\\captionsetup{font=small}\\caption{Numbers}\\end{table}\\begin{frame}<1->[fragile]{The \\textbf{x} case}\\end{frame}\\begin{theorem}[Main]\\end{theorem}\\begin{equation}\\label{e}\\end{equation}\\begin{itemize}\\item one\\end{itemize}\\begin{sidebar}\\end{sidebar}\\end{document}";
     fn names(symbols: &Value, out: &mut Vec<String>) {
         for symbol in symbols.as_array().unwrap() {
             out.push(
@@ -403,7 +403,11 @@ fn the_outline_shows_what_the_settings_ask_for() {
         out.join(" | ")
     };
     let usual = shown(Value::Null);
-    assert!(usual.contains("A | figure: Plot | Theorem: Main") && !usual.contains("one"), "{usual}");
+    assert!(
+        usual.contains("A | figure: Plot | table: Numbers | The \\textbf{x} case | Theorem: Main")
+            && !usual.contains("one"),
+        "{usual}"
+    );
     let less = shown(json!({"outline": {"floats": false, "theorems": false, "items": true}}));
     assert!(!less.contains("Plot") && !less.contains("Main") && less.contains("one"), "{less}");
     let named = shown(json!({"outline": {"environments": true, "environmentNames": {"sidebar": "Side note"}}}));
