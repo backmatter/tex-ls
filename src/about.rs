@@ -176,7 +176,12 @@ impl Project {
 
     /// The same for a label, a key of a bibliography or a term by its hash.
     pub fn about_name(&self, space: Space, name: u64, from: FileId) -> Option<About> {
-        let (id, fact) = self.definitions(space, name, from).next()?;
+        let mut found = self.definitions(space, name, from);
+        let (id, mut fact) = found.next()?;
+        // Of labels with one name, the last counts. Which file comes last is not known here.
+        if space == Space::Label {
+            fact = found.take_while(|(other, _)| *other == id).last().map_or(fact, |(_, last)| last);
+        }
         let file = self.file(id)?;
         let mut about = match space {
             Space::Label => self.about_label(id, file, fact),
