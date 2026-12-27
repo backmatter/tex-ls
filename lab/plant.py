@@ -6,7 +6,7 @@ against it.
 
     plant.py CORPUS TEX-LS
 """
-import argparse, collections, concurrent.futures, json, pathlib, shutil, subprocess, tempfile
+import argparse, collections, concurrent.futures, json, os, pathlib, shutil, subprocess, tempfile
 
 MISTAKES = {
     "reference": "\\ref{planted-nowhere}",
@@ -71,7 +71,7 @@ def main():
     args = argparse.ArgumentParser(description=__doc__)
     args.add_argument("corpus", type=pathlib.Path), args.add_argument("server")
     args = args.parse_args()
-    command = [args.server, "check", ".", "--json"]
+    command = [os.path.abspath(shutil.which(args.server) or args.server), "check", ".", "--json"]
     count, missed, total = collections.Counter(), [], 0
     folders = sorted(path for path in args.corpus.iterdir() if path.is_dir())
     with concurrent.futures.ThreadPoolExecutor(5) as pool:
