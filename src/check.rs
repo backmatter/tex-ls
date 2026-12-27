@@ -1124,9 +1124,12 @@ impl Project {
                         let document = &self.documents[document as usize];
                         document.has_class && document.whole(Space::Entry)
                     });
+                    // BibTeX does not tell capitals from small letters.
+                    let is_it =
+                        |file: &File, fact: &Fact| fact.kind == Kind::Entry && file.str(fact).eq_ignore_ascii_case(key);
+                    let has_it = |file: &File| file.scan.facts.iter().any(|fact| is_it(file, fact));
                     let known = self.defining(Space::Entry, hash(key.as_bytes()), id).next().is_some()
-                        // BibTeX does not tell capitals from small letters.
-                        || self.nearest(Space::Entry, key, id).is_some_and(|near| near.eq_ignore_ascii_case(key));
+                        || self.siblings(id).into_iter().filter_map(|id| self.file(id)).any(has_it);
                     if judged && !key.is_empty() && !known {
                         let range = (start as u32, (start + key.len()) as u32);
                         out.push(report("undefined-entry", range, format!("the bibliography has no entry `{key}`")));

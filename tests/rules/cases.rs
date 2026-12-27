@@ -159,6 +159,7 @@ const BIBLIOGRAPHIES: &[Case] = &[
     ("undefined-string", "@misc{used, month=jam}", "", &["@misc{used, month=jan # \" 1\"}", "@string{jam={J}}@misc{used, month=JAM}"]),
     ("unused-string", "@string{jam={J}}", "", &["@string{jam={J}}@misc{used, note=jam}"]),
     ("undefined-entry", "@misc{used, crossref={gone}}", "", &["@misc{used, crossref={Other}}@misc{other}"]),
+    ("undefined-entry", "@misc{used, crossref={ab2}}@misc{ab1}", "", &["@misc{used, crossref={AB1}}@misc{ab1}", "@misc{used, crossref={Smith2020a}}@misc{smith2020b}@misc{smith2020a}"]),
     ("unused-entry", "@misc{other}", "", &["@misc{used}"]),
     ("title-capitalization", "@misc{used, title={The DNA test}}", "@misc{used, title={The {DNA} test}}", &["@misc{used, title={The {DNA} Test}}"]),
     ("encoding-hints", "@misc{used, title={é}}", "", &["@misc{used, title={{\\'e}}}"]),
