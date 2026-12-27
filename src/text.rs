@@ -189,3 +189,9 @@ pub(crate) fn group(text: &str) -> Option<(&str, &str)> {
     }
     None
 }
+
+/// Whether the backslashes before a byte take its meaning: `\%` is a percent
+/// sign, and behind `\\` a comment starts.
+pub(crate) fn is_escaped(bytes: &[u8], at: usize) -> bool {
+    bytes[..at].iter().rev().take_while(|&&byte| byte == b'\\').count() % 2 == 1
+}

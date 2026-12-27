@@ -9,6 +9,7 @@ use crate::project::{File, FileId, FileKind, Project, Space};
 use crate::query::contains;
 use crate::rules::{RULES, is_fixed};
 use crate::scan::{Fact, Fault, Kind};
+use crate::text::is_escaped;
 use std::borrow::Cow;
 use std::cmp::{Ordering as Order, Reverse};
 use std::collections::{HashMap, HashSet};
@@ -269,13 +270,12 @@ pub fn place(text: &str) -> Option<Place<'_>> {
     let mut closed: Vec<u8> = Vec::new();
     let mut at = bytes.len();
     let limit = at.saturating_sub(4000);
-    let escaped = |at: usize| bytes[..at].iter().rev().take_while(|&&byte| byte == b'\\').count() % 2 == 1;
     while at > limit {
         at -= 1;
         let byte = bytes[at];
         match byte {
-            b'}' | b']' if !escaped(at) => closed.push(if byte == b'}' { b'{' } else { b'[' }),
-            b'{' | b'[' if !escaped(at) => {
+            b'}' | b']' if !is_escaped(bytes, at) => closed.push(if byte == b'}' { b'{' } else { b'[' }),
+            b'{' | b'[' if !is_escaped(bytes, at) => {
                 if closed.last() == Some(&byte) {
                     closed.pop();
                     continue;
@@ -438,8 +438,7 @@ fn escape(text: &str) -> String {
 /// Where a comment starts in a line.
 fn comment(line: &str) -> Option<usize> {
     let bytes = line.as_bytes();
-    let escaped = |at: usize| bytes[..at].iter().rev().take_while(|&&byte| byte == b'\\').count() % 2 == 1;
-    memchr::memchr_iter(b'%', bytes).find(|&at| !escaped(at))
+    memchr::memchr_iter(b'%', bytes).find(|&at| !is_escaped(bytes, at))
 }
 
 impl Project {

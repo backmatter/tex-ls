@@ -7,6 +7,7 @@
 use crate::bib;
 use crate::rules::{Diagnostic, Rule, is_fixed, named, report};
 use crate::scan::{Kind, Scan};
+use crate::text::is_escaped;
 use memchr::memmem;
 
 pub struct Silence {
@@ -82,7 +83,7 @@ impl Silence {
                 };
                 let start = line + percent;
                 let raw = scan.raw.iter().any(|&(from, to)| (from as usize) <= start && start < to as usize);
-                let escaped = text[..start].ends_with('\\');
+                let escaped = is_escaped(text.as_bytes(), start);
                 if raw || escaped || !text[start..found].trim_start_matches('%').trim().is_empty() {
                     continue;
                 }

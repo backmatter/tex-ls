@@ -105,6 +105,9 @@ fn comments_and_settings_turn_rules_off() {
         // One of them has nothing to do.
         assert_eq!(codes(&format!("% tex-ls skip {list}\n{wrong}\n"), ""), ["inert-suppression"], "{list}");
     }
+    // `\\\\` ends a line, and `\\%` is a percent sign.
+    assert_eq!(codes(&format!("{wrong}\\\\% tex-ls skip dollar-display-math"), ""), [""; 0]);
+    assert_eq!(codes(&format!("{wrong}\\% tex-ls skip dollar-display-math"), ""), ["dollar-display-math"]);
     // Settings and comments from before a rule had its name.
     assert_eq!(codes("% tex-ls skip unclosed-math-delimiter\n\\[ \\left( a \\]", ""), [""; 0]);
     let old = "[lint]\nselect = ['missing-file', 'unclosed-math-delimiter']";
