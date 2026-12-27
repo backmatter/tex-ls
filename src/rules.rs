@@ -746,10 +746,9 @@ impl<'a> Checker<'a> {
                             _ => place,
                         };
                         let new = format!("\\label{{{}}}", t.between((open, close)));
-                        let new = if number == "item" { format!("{new} ") } else { new };
+                        let new = if number == "item" { format!(" {new}") } else { new };
                         let after = t.all[after].end;
-                        let gap = u32::from(number == "item");
-                        let edits = vec![(from, t.all[close].end, String::new()), (after + gap, after + gap, new)];
+                        let edits = vec![(from, t.all[close].end, String::new()), (after, after, new)];
                         found = found.edit(&format!("Move behind the {what}"), edits, false);
                     }
                     self.out.push(found);
