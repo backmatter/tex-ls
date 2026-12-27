@@ -381,7 +381,7 @@ impl<'a> Checker<'a> {
             while self.around.last().is_some_and(|around| around.end <= index) {
                 self.leave();
             }
-            let prose = token.is(PROSE) && !token.is(CODE | KEEP | NAME | MATH);
+            let prose = token.is_prose();
             match token.mark {
                 Mark::Word => self.word(index, prose),
                 Mark::Symbol if t.str(index) == "\\@" && !token.is(CODE) => {

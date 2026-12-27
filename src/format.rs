@@ -1514,8 +1514,7 @@ fn entries(text: &str, style: &Style, keeps: &dyn Fn(u32, u32) -> bool) -> Edits
         let start = entry.from - blank;
         if !kept && start > 0 {
             let lines = tail.matches('\n').count();
-            let kind = part(entry.kind);
-            let small = ["string", "comment", "preamble"].iter().any(|name| kind.eq_ignore_ascii_case(name));
+            let small = !crate::bib::is_entry(part(entry.kind).as_bytes());
             // Strings may stand together, and entries have an empty line between.
             let lines = if small || !between.trim().is_empty() { lines.clamp(1, 2) } else { 2 };
             push(start, entry.from, line_end.repeat(lines));

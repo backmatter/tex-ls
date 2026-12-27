@@ -76,6 +76,11 @@ impl Token {
     pub fn is(&self, flag: u8) -> bool {
         self.flags & flag != 0
     }
+
+    /// Whether TeX certainly prints it as running text.
+    pub fn is_prose(&self) -> bool {
+        self.is(PROSE) && !self.is(CODE | KEEP | NAME | MATH)
+    }
 }
 
 pub struct Tokens<'a> {

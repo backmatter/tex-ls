@@ -8,7 +8,7 @@ use crate::effects::Effect;
 use crate::hash::hash;
 use crate::known::{Nature, known};
 use crate::rules::{Diagnostic, Page, read_columns, report};
-use crate::tokens::{CODE, KEEP, MATH, Mark, NAME, NONE, PROSE, Tokens};
+use crate::tokens::{CODE, KEEP, MATH, Mark, NAME, NONE, Tokens};
 
 /// Commands that need braces to be a script, with the number of their arguments.
 const BARE: &[(&str, usize)] = &[
@@ -241,8 +241,7 @@ impl<'a> Reader<'a> {
     /// Whether TeX certainly sets running text at a token.
     fn is_text(&self, index: usize) -> bool {
         let token = &self.t.all[index];
-        token.is(PROSE)
-            && !token.is(CODE | KEEP | NAME | MATH)
+        token.is_prose()
             && self.certain()
             && (self.chapter
                 || self

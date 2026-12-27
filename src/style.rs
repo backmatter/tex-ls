@@ -67,7 +67,7 @@ impl<'a> Reader<'a> {
         while self.around.last().is_some_and(|around| around.end <= index) {
             self.around.pop();
         }
-        let prose = is_prose(&token) && !self.around.iter().any(|around| around.typed);
+        let prose = token.is_prose() && !self.around.iter().any(|around| around.typed);
         match token.mark {
             Mark::Break => self.paragraph(),
             Mark::Open | Mark::Left if token.mate != NONE && token.mate as usize > index => {
@@ -146,7 +146,7 @@ impl<'a> Reader<'a> {
         let text = t.str(last);
         let follows = matches!(self.mark(close + 1), Some(Mark::Space | Mark::Line | Mark::Break));
         let alone = last == open + 1 && text.len() == 1;
-        if !follows || alone || text.ends_with("..") || !is_prose(&self.outside(open)) {
+        if !follows || alone || text.ends_with("..") || !self.outside(open).is_prose() {
             return;
         }
         let (at, end) = (t.all[last].end - 1, t.all[close].end);
@@ -169,7 +169,7 @@ impl<'a> Reader<'a> {
         }
         let Some(sign) = self.text(next).chars().next().filter(|sign| ",.;:".contains(*sign)) else { return };
         let token = t.all[next];
-        if !is_prose(&token) || self.text(next).starts_with("..") {
+        if !token.is_prose() || self.text(next).starts_with("..") {
             return;
         }
         let place = (token.start, token.start + 1);
@@ -195,11 +195,11 @@ impl<'a> Reader<'a> {
         let token = t.all[index];
         let space = |at: Option<usize>| {
             let found = t.all.get(at?)?;
-            (found.mark == Mark::Space && is_prose(found)).then_some((found.start, found.end))
+            (found.mark == Mark::Space && found.is_prose()).then_some((found.start, found.end))
         };
         // The end of a line is a space as well.
         let line = index.checked_sub(1).map(|before| &t.all[before]);
-        let line = line.filter(|line| line.mark == Mark::Line && is_prose(line) && text.starts_with([',', '.']));
+        let line = line.filter(|line| line.mark == Mark::Line && line.is_prose() && text.starts_with([',', '.']));
         let before = space(index.checked_sub(1)).or(line.map(|line| (line.start, line.end)));
         let after_word = index > 1 && {
             let last = t.all[index - 2];
@@ -368,7 +368,7 @@ impl<'a> Reader<'a> {
             bracket.sign == ')' && (short || before.ends_with([':', ';', '-']))
         };
         let [bracket] = &brackets[..] else { return };
-        if bracket.sign == '[' || bracket.sign == ']' || is_number(bracket) || !is_prose(&self.t.all[bracket.token]) {
+        if bracket.sign == '[' || bracket.sign == ']' || is_number(bracket) || !self.t.all[bracket.token].is_prose() {
             return;
         }
         let what = if bracket.sign == '(' { "is not closed" } else { "closes nothing" };
@@ -461,7 +461,3 @@ impl<'a> Reader<'a> {
 
 /// What replaces a part of the text.
 type Edit = (u32, u32, String);
-
-fn is_prose(token: &Token) -> bool {
-    token.is(PROSE) && !token.is(CODE | KEEP | NAME | MATH)
-}
