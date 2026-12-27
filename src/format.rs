@@ -47,32 +47,35 @@ fn width(text: &str) -> usize {
     text.chars().map(|letter| if mark(letter) { 0 } else { 1 + usize::from(wide(letter)) }).sum()
 }
 
-/// Shortened words that a sentence goes on after.
+/// Shortened words that a sentence goes on after. Words such as `e.g.` with a
+/// dot inside never end one, so they are not listed.
 const ABBREVIATIONS: &[(&str, &str)] = &[
     (
         "en",
-        "e.g. i.e. cf. vs. etc. al. resp. approx. ca. viz. fig. figs. eq. eqs. sec. secs. ch. chap. chaps. app. no. nos. vol. \
-        vols. p. pp. ed. eds. dr. prof. mr. mrs. ms. st. jr. sr. thm. lem. def. prop. cor. ref. refs. tab. alg. art. par. inc. ltd. co. \
-        dept. univ. jan. feb. mar. apr. jun. jul. aug. sep. sept. oct. nov. dec.",
+        "cf. vs. etc. al. resp. approx. ca. viz. fig. figs. eq. eqs. sec. secs. ch. chap. chaps. app. no. nos. vol. \
+        vols. p. pp. ed. eds. dr. prof. mr. mrs. ms. st. jr. sr. thm. lem. def. prop. cor. ref. refs. tab. alg. art. \
+        par. inc. ltd. co. dept. univ. jan. feb. mar. apr. jun. jul. aug. sep. sept. oct. nov. dec.",
     ),
     (
         "de",
-        "z.b. d.h. u.a. usw. bzw. ca. vgl. abb. tab. nr. s. bd. hrsg. kap. dr. prof. sog. ggf. evtl. inkl. exkl. etc. o.ä. u.ä. i.d.r. \
-        z.t. z.b. d.h. abs. art. aufl. bspw. dipl. ebd. einschl. gl. ing. jh. max. min. mind. mio. mrd. s.o. s.u. st. str. u.u. v.a. zzgl. \
-        jan. feb. mär. apr. jun. jul. aug. sep. sept. okt. nov. dez.",
+        "usw. bzw. ca. vgl. abb. tab. nr. s. bd. hrsg. kap. dr. prof. sog. ggf. evtl. inkl. exkl. etc. abs. art. aufl. \
+        bspw. dipl. ebd. einschl. gl. ing. jh. max. min. mind. mio. mrd. st. str. zzgl. jan. feb. mär. apr. jun. jul. \
+        aug. sep. sept. okt. nov. dez.",
     ),
     (
         "fr",
-        "p.ex. c.-à-d. cf. etc. m. mm. mme. mlle. fig. chap. éd. env. p. pp. vol. n. no. art. dr. pr. av. apr. janv. févr. avr. juil. sept. \
-        oct. nov. déc.",
+        "cf. etc. m. mm. mme. mlle. fig. chap. éd. env. p. pp. vol. n. no. art. dr. pr. av. apr. janv. févr. avr. \
+        juil. sept. oct. nov. déc.",
     ),
     (
         "es",
-        "p.ej. sr. sra. srta. dr. dra. etc. cap. caps. fig. figs. pág. págs. núm. ej. vol. ed. art. aprox. ee.uu. ud. uds. av. prof. profa.",
+        "sr. sra. srta. dr. dra. etc. cap. caps. fig. figs. pág. págs. núm. ej. vol. ed. art. aprox. ud. uds. av. \
+        prof. profa.",
     ),
     (
         "cs",
-        "např. tj. atd. apod. tzv. resp. č. str. obr. tab. kap. viz. mj. tzn. popř. cca. ing. mgr. dr. prof. doc. s. r. sv. ed. roč. event.",
+        "např. tj. atd. apod. tzv. resp. č. str. obr. tab. kap. viz. mj. tzn. popř. cca. ing. mgr. dr. prof. doc. s. \
+        r. sv. ed. roč. event.",
     ),
 ];
 
@@ -747,13 +750,7 @@ impl<'a> Layout<'a> {
                     None => self.column += width(text),
                 }
                 if let Some(new) = self.insert.remove(&index) {
-                    match new.rfind('\n') {
-                        Some(at) => {
-                            self.column = new.len() - at - 1;
-                            self.indent = self.column;
-                        }
-                        None => self.column += new.len(),
-                    }
+                    self.advance(&new);
                     out.push((token.end, token.end, new));
                 }
                 continue;
@@ -762,13 +759,7 @@ impl<'a> Layout<'a> {
                 self.fill(index);
             }
             let new = self.blank(index);
-            match new.rfind('\n') {
-                Some(at) => {
-                    self.column = new.len() - at - 1;
-                    self.indent = self.column;
-                }
-                None => self.column += new.len(),
-            }
+            self.advance(&new);
             if index == 0 {
                 self.indent = self.column;
             }
@@ -784,6 +775,17 @@ impl<'a> Layout<'a> {
             out.push((last.end, last.end, self.style.line_end.to_owned()));
         }
         out
+    }
+
+    /// Follows new text, which is nothing but blanks behind its last line end.
+    fn advance(&mut self, new: &str) {
+        match new.rfind('\n') {
+            Some(at) => {
+                self.column = new.len() - at - 1;
+                self.indent = self.column;
+            }
+            None => self.column += new.len(),
+        }
     }
 
     /// Changes the line ends inside of a text that TeX reads as it is.
@@ -876,14 +878,12 @@ impl<'a> Layout<'a> {
             self.levels.pop();
         }
         // The first line of a program says how far all of it moves.
-        if let Some(level) = self.levels.iter_mut().find(|level| level.code == Some(Shift::First))
+        if let Some(at) = self.levels.iter().position(|level| level.code == Some(Shift::First))
             && index > 0
             && matches!(self.all[index - 1].mark, Mark::Line | Mark::Break)
         {
-            let inner = level.inner as isize;
-            let written = self.written(self.all[index].start) as isize;
-            let level = self.levels.iter_mut().find(|level| level.code == Some(Shift::First)).expect("just found");
-            level.code = Some(Shift::By(inner - written));
+            let by = self.levels[at].inner as isize - self.written(self.all[index].start) as isize;
+            self.levels[at].code = Some(Shift::By(by));
         }
         if self.levels.iter().any(|level| level.code.is_some()) {
             return;
@@ -1562,10 +1562,8 @@ fn entries(text: &str, style: &Style, keeps: &dyn Fn(u32, u32) -> bool) -> Edits
             // Further lines of a value start below its first letter.
             let value = part(field.value);
             let column = if is_string { 0 } else { style.indent + longest + 4 };
-            let mut at = field.value.0;
-            for line in value.split_inclusive('\n').skip(1) {
-                let _ = line;
-                at += text[at..].find('\n').map_or(0, |found| found + 1);
+            for (end, _) in value.match_indices('\n') {
+                let at = field.value.0 + end + 1;
                 let rest = &text[at..field.value.1];
                 let blank = rest.len() - rest.trim_start_matches([' ', '\t']).len();
                 let is_empty = rest[blank..].starts_with(['\n', '\r']);
