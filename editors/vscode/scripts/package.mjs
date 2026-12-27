@@ -11,7 +11,10 @@ const targets = ['linux-x64', 'linux-arm64', 'darwin-x64', 'darwin-arm64', 'win3
 if (!values.binary || !targets.includes(values.target)) {
   throw new Error(`Usage: node scripts/package.mjs --binary PATH --target ${targets.join('|')} [--output DIRECTORY]`);
 }
-if (values.target !== `${process.platform}-${process.arch}`) {
+// Rosetta runs the x64 server on Apple silicon.
+const machine = `${process.platform}-${process.arch}`;
+const runs = machine === 'darwin-arm64' ? [machine, 'darwin-x64'] : [machine];
+if (!runs.includes(values.target)) {
   throw new Error('Package the extension on its target platform with the native release binary.');
 }
 const extension = resolve(dirname(fileURLToPath(import.meta.url)), '..');

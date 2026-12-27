@@ -5,9 +5,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing release tag to build
-        required: true
-        default: v0.1.0
+        description: Existing release tag to build and publish. Without one, the packages are only built.
+        required: false
+        default: ''
 permissions:
   contents: read
 concurrency:
@@ -25,12 +25,11 @@ jobs:
           - os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-musl
             vscode-target: linux-arm64
-          - os: macos-15-intel
-            target: x86_64-apple-darwin
-            vscode-target: darwin-x64
+          # GitHub often makes a macOS job wait for five or ten minutes, so one
+          # job builds both. It runs the x86-64 server with Rosetta.
           - os: macos-15
-            target: aarch64-apple-darwin
-            vscode-target: darwin-arm64
+            target: aarch64-apple-darwin x86_64-apple-darwin
+            vscode-target: darwin-arm64 darwin-x64
           - os: windows-2025
             target: x86_64-pc-windows-msvc
             vscode-target: win32-x64
@@ -41,17 +40,15 @@ jobs:
             rustflags: -C target-feature=+crt-static
     runs-on: ${{ matrix.os }}
     env:
-      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
-      BUILD_TARGET: ${{ matrix.target }}
+      RELEASE_TAG: ${{ inputs.tag || github.ref_type == 'tag' && github.ref_name || '' }}
+      TARGETS: ${{ matrix.target }}
       RUSTFLAGS: ${{ matrix.rustflags || '' }}
       MACOSX_DEPLOYMENT_TARGET: '11.0'
-      CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER: musl-gcc
-      CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER: musl-gcc
     steps:
       - uses: actions/checkout@v7
       - uses: actions/checkout@v7
         with:
-          ref: ${{ env.RELEASE_TAG }}
+          ref: ${{ env.RELEASE_TAG || github.ref }}
           path: source
       - uses: actions/setup-python@v6
         with:
@@ -59,24 +56,22 @@ jobs:
       - name: Check release versions
         working-directory: source
         shell: bash
-        run: python3 scripts/sync_release_versions.py --tag "$RELEASE_TAG" --changelog
-      - name: Install musl toolchain
-        if: runner.os == 'Linux'
         run: |
-          sudo apt-get update
-          sudo apt-get install -y musl-tools
+          : "${RELEASE_TAG:=v$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)}"
+          echo "RELEASE_TAG=$RELEASE_TAG" >> "$GITHUB_ENV"
+          python3 scripts/sync_release_versions.py --tag "$RELEASE_TAG" --changelog
       - run: rustup target add ${{ matrix.target }}
         working-directory: source
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: source
-          key: binaries-${{ matrix.target }}
       - name: Build
         working-directory: source
-        run: cargo build --release --locked --bin tex-ls --target ${{ matrix.target }}
+        shell: bash
+        run: cargo build --release --locked --bin tex-ls --target ${TARGETS// / --target }
       - name: Test and package
         shell: bash
-        run: python3 scripts/package_release.py --source source --target "$BUILD_TARGET" --tag "$RELEASE_TAG"
+        run: |
+          for target in $TARGETS; do
+            python3 scripts/package_release.py --source source --target "$target" --tag "$RELEASE_TAG"
+          done
       - uses: voidzero-dev/setup-vp@v1.21.2
         if: hashFiles('source/editors/vscode/pnpm-lock.yaml') != ''
         with:
@@ -88,18 +83,23 @@ jobs:
         working-directory: source/editors/vscode
         shell: bash
         env:
-          VSCODE_TARGET: ${{ matrix.vscode-target }}
+          VSCODE_TARGETS: ${{ matrix.vscode-target }}
         run: |
           vp run test
-          binary="../../target/$BUILD_TARGET/release/tex-ls"
-          if [[ "$RUNNER_OS" == Windows ]]; then binary="$binary.exe"; fi
-          node scripts/package.mjs --binary "$binary" --target "$VSCODE_TARGET" --output ../../../dist
+          read -ra vscode_targets <<< "$VSCODE_TARGETS"
+          for target in $TARGETS; do
+            binary="../../target/$target/release/tex-ls"
+            if [[ "$RUNNER_OS" == Windows ]]; then binary="$binary.exe"; fi
+            node scripts/package.mjs --binary "$binary" --target "${vscode_targets[0]}" --output ../../../dist
+            vscode_targets=("${vscode_targets[@]:1}")
+          done
       - uses: actions/upload-artifact@v7
         with:
-          name: ${{ matrix.target }}
+          name: ${{ matrix.os }}
           path: dist/*
           if-no-files-found: error
   publish:
+    if: inputs.tag || github.ref_type == 'tag'
     needs: build
     runs-on: ubuntu-latest
     permissions:

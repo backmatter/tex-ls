@@ -53,11 +53,7 @@ jobs:
       - run: python3 scripts/test_installers.py
         if: runner.os != 'Windows'
       - run: rustup toolchain install
-      - run: cargo test --locked --no-fail-fast --timings
-      - uses: actions/upload-artifact@v7
-        with:
-          name: timings-${{ matrix.os }}
-          path: target/cargo-timings
+      - run: cargo test --locked --no-fail-fast
       # GitHub often makes a macOS job wait for five or ten minutes. One such job
       # does everything there, with the server that the tests have built.
       - uses: ./.github/actions/vscode
