@@ -451,6 +451,68 @@ fn a_table_has_its_first_rows() {
     assert_eq!((row(&small["header"][0]), row(&small["body"][0])), (vec!["x".to_owned()], vec!["1".to_owned()]));
 }
 
+/// The titles with their levels, and the files that they are in.
+fn titles(editor: &mut Editor, path: &str) -> Vec<String> {
+    let found = editor.ask("tex-ls/outline", json!({"textDocument": {"uri": uri(path)}}));
+    let line = |title: &Value| {
+        let file = title["location"]["uri"].as_str().unwrap().rsplit('/').next().unwrap();
+        format!("{} {} ({file})", title["level"], title["title"].as_str().unwrap())
+    };
+    found.as_array().unwrap().iter().map(line).collect()
+}
+
+#[test]
+fn the_outline_of_a_document_goes_through_all_its_files() {
+    let mut editor = Editor::new();
+    editor.open(
+        "main.tex",
+        "\\documentclass{report}\n\\newcommand{\\R}{\\mathbb{R}}\n\\begin{document}\n\\chapter{One}\n\
+         \\input{chapters/results}\n% \\input{chapters/old}\n\\chapter*{Last \\emph{words}}\n\\end{document}\n\\chapter{Notes}\n",
+    );
+    editor.open("chapters/old.tex", "\\section{Old}\n");
+    editor
+        .open("chapters/results.tex", "\\section{On $\\R$}\\label{sec:r}\n\\input{chapters/more}\n\\section{After}\n");
+    // It loads what loads it.
+    editor.open("chapters/more.tex", "\\subsection{Deep}\n\\input{chapters/results}\n");
+    let whole = [
+        "1 One (main.tex)",
+        "2 On $\\R$ (results.tex)",
+        "3 Deep (more.tex)",
+        "2 After (results.tex)",
+        "1 Last words (main.tex)",
+    ];
+    assert_eq!(titles(&mut editor, "main.tex"), whole);
+    // From everywhere in it.
+    assert_eq!(titles(&mut editor, "chapters/more.tex"), whole);
+    let found = editor.ask("tex-ls/outline", json!({"textDocument": {"uri": uri("main.tex")}}));
+    assert_eq!(found[1]["macros"], json!({"\\R": "\\mathbb{R}"}));
+    assert_eq!((&found[0]["kind"], &found[0]["word"]), (&json!("section"), &json!("Chapter")));
+    assert_eq!(found[3]["location"]["range"]["start"], json!({"line": 2, "character": 9}));
+
+    // One that is loaded and is a document as well has its own.
+    editor.open(
+        "chapters/results.tex",
+        "\\documentclass{article}\\begin{document}\n\\section{Alone}\n\\end{document}\n\\section{Notes}\n",
+    );
+    assert_eq!(titles(&mut editor, "chapters/results.tex"), ["2 Alone (results.tex)"]);
+    let whole = ["1 One (main.tex)", "2 Alone (results.tex)", "1 Last words (main.tex)"];
+    assert_eq!(titles(&mut editor, "main.tex"), whole);
+}
+
+#[test]
+fn the_outline_of_a_talk_has_its_slides() {
+    let mut editor = Editor::new();
+    editor.open(
+        "main.tex",
+        "\\documentclass{beamer}\n\\begin{document}\n\\begin{frame}\\titlepage\\end{frame}\n\\section{Why}\n\
+         \\begin{frame}{First}\\end{frame}\n\\begin{frame}\n\\frametitle{Second}\n\\end{frame}\n\\end{document}\n",
+    );
+    assert_eq!(
+        titles(&mut editor, "main.tex"),
+        ["7  (main.tex)", "2 Why (main.tex)", "7 First (main.tex)", "7 Second (main.tex)"]
+    );
+}
+
 #[test]
 fn what_is_under_the_cursor_is_clean_and_has_its_parts() {
     let mut editor = thesis();

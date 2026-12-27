@@ -98,6 +98,27 @@ file or a program. An entry has `authors`, `year` and `venue`. A `table` has its
 `{ "header": [], "body": [[{ "text": "Ours", "columns": 1, "align": "left" }]], "rows": 83, "columns": 4 }`.
 Nothing of a picture is read, only where it is.
 
+## The outline of a document
+
+`textDocument/documentSymbol` is about one file. `tex-ls/outline` has the titles of the
+whole document around a file, in reading order: those of a chapter in a file of its own
+stand where it is loaded.
+
+```js
+ask("tex-ls/outline", { textDocument: { uri } });
+```
+
+```json
+[
+  { "kind": "section", "level": 1, "word": "Chapter", "title": "Results", "location": { "uri": "file:///paper/main.tex", "range": {} } },
+  { "kind": "section", "level": 2, "word": "Section", "title": "On $\\R$", "macros": { "\\R": "\\mathbb{R}" }, "location": { "uri": "file:///paper/results.tex", "range": {} } }
+]
+```
+
+`level` is 0 for a part, 1 for a chapter, 2 for a section and so on to 6. The slides of a
+talk have the kind `slide` and the level 7. Titles are as in `tex-ls/about`, and empty
+where a slide has none.
+
 ## What TeX wrote
 
 With the `.aux` and `.log` files of the last run, the numbers of labels are shown, and
