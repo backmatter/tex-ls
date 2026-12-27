@@ -127,7 +127,12 @@ pub fn listen(
     }
     private(&file, &text)?;
     std::thread::spawn(move || {
-        for stream in listener.incoming().flatten() {
+        for stream in listener.incoming() {
+            let Ok(stream) = stream else {
+                // With too many files open, the next try would fail at once.
+                std::thread::sleep(Duration::from_millis(100));
+                continue;
+            };
             let _ = stream.set_read_timeout(Some(PATIENCE));
             let _ = stream.set_write_timeout(Some(PATIENCE));
             let mut lines = BufReader::new((&stream).take(LONGEST)).lines();
