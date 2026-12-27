@@ -417,7 +417,7 @@ impl Project {
             return None;
         }
         let command = format!("\\{word}");
-        for file in self.siblings(id).into_iter().filter_map(|id| self.file(id)) {
+        for file in self.beside(id) {
             let made = file.text.split("\\DeclareSIUnit").skip(1).find_map(|rest| {
                 let rest = rest.split('\n').next()?.trim_end();
                 let after = rest.split_once(&command)?.1;

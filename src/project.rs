@@ -562,6 +562,11 @@ impl Project {
         files
     }
 
+    /// The files themselves, for those who do not need their ids.
+    pub(crate) fn beside(&self, id: FileId) -> impl Iterator<Item = &File> {
+        self.siblings(id).into_iter().filter_map(|id| self.file(id))
+    }
+
     pub fn share(&self, a: FileId, b: FileId) -> bool {
         self.file(a).zip(self.file(b)).is_some_and(|(a, b)| a.shares(b))
     }

@@ -1064,10 +1064,10 @@ impl Project {
         }
         let sized = before.trim_end();
         if sized.rsplit_once('\\').is_some_and(|(_, word)| SIZES.contains(&word)) {
-            let macros = self.siblings(id).into_iter().filter_map(|id| self.file(id));
+            let macros: Vec<&File> = self.beside(id).collect();
             let own = |name: &&str| {
                 !macros
-                    .clone()
+                    .iter()
                     .any(|file| file.scan.facts.iter().any(|fact| fact.kind == Kind::Macro && file.str(fact) == *name))
             };
             list.words(DELIMITERS.split_whitespace().filter(own), Sort::Command);
@@ -1083,7 +1083,7 @@ impl Project {
                 }
             }
         }
-        for file in self.siblings(id).into_iter().filter_map(|id| self.file(id)) {
+        for file in self.beside(id) {
             for fact in file.scan.facts.iter().filter(|fact| fact.kind == Kind::Macro) {
                 let name = file.str(fact);
                 let before = &file.text[fact.from as usize..fact.start as usize];
@@ -1146,7 +1146,7 @@ impl Project {
                 return;
             }
         }
-        for file in self.siblings(id).into_iter().filter_map(|id| self.file(id)) {
+        for file in self.beside(id) {
             for fact in file.scan.facts.iter().filter(|fact| fact.kind == Kind::EnvDef) {
                 list.add(1, file.str(fact), Sort::Environment, Source::Fact(file, fact));
             }
@@ -1222,7 +1222,7 @@ impl Project {
     /// `\lstdefinestyle{name}` or `\DeclareSIUnit\name`.
     fn names_after<'a>(&'a self, id: FileId, command: &str) -> Vec<&'a str> {
         let mut out = Vec::new();
-        for file in self.siblings(id).into_iter().filter_map(|id| self.file(id)) {
+        for file in self.beside(id) {
             for at in memchr::memmem::find_iter(file.text.as_bytes(), command) {
                 let rest = file.text[at + command.len()..].trim_start_matches('*');
                 let rest = match rest.strip_prefix('[') {
@@ -1252,7 +1252,7 @@ impl Project {
     }
 
     fn counters<'a>(&'a self, id: FileId, list: &mut List<'a>) {
-        for file in self.siblings(id).into_iter().filter_map(|id| self.file(id)) {
+        for file in self.beside(id) {
             for fact in &file.scan.facts {
                 let theorem = || {
                     let source = &file.text[fact.from as usize..];
@@ -1276,7 +1276,7 @@ impl Project {
         if mixed > 0 && list.typed.is_empty() {
             return start + mixed;
         }
-        for file in self.siblings(id).into_iter().filter_map(|id| self.file(id)) {
+        for file in self.beside(id) {
             for color in crate::look::colors(&file.text) {
                 list.add(0, color.name, Sort::Color, Source::Text(color.shown().into()));
             }
@@ -1487,9 +1487,7 @@ impl Project {
             }
             out.items = list.finish(limit);
         } else if depth == 0 && !quoted {
-            for file in
-                self.siblings(id).into_iter().filter_map(|id| self.file(id)).filter(|file| file.kind == FileKind::Bib)
-            {
+            for file in self.beside(id).filter(|file| file.kind == FileKind::Bib) {
                 for found in crate::bib::mentions(&file.text) {
                     if let Some((from, to)) = found.value {
                         let name = &file.text[found.start..found.end];

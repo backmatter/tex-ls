@@ -237,8 +237,7 @@ impl Project {
         let own = if raw.trim_start().starts_with(['[', '{']) { first } else { 0 };
         let head = &text[from..start + own];
         let name = listing::named(head).or_else(|| {
-            let mut files = self.siblings(id).into_iter().filter_map(|id| self.file(id));
-            files.find_map(|file| {
+            self.beside(id).find_map(|file| {
                 let at = memmem::rfind(file.text.as_bytes(), b"\\lstset{")?;
                 listing::option(file.text[at..].split("\n\n").next()?)
             })

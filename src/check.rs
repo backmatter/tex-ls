@@ -198,8 +198,7 @@ impl Project {
     pub(crate) fn uses_biblatex(&self, id: FileId) -> bool {
         let name = hash(b"biblatex");
         let is_load = |fact: &Fact| fact.kind == Kind::Package && fact.hash == name;
-        self.loads(id, "biblatex")
-            || self.siblings(id).iter().any(|&id| self.file(id).is_some_and(|file| file.scan.facts.iter().any(is_load)))
+        self.loads(id, "biblatex") || self.beside(id).any(|file| file.scan.facts.iter().any(is_load))
     }
 
     fn structure(&self, id: FileId, file: &File, out: &mut Vec<Diagnostic>) {
@@ -409,8 +408,7 @@ impl Project {
         if file.kind != FileKind::Document || documents.is_empty() || !documents.iter().all(judged) {
             return None;
         }
-        let mut files = self.siblings(id).into_iter().filter_map(|id| self.file(id));
-        if files.any(|file| file.signs().hides_places) || self.is_own("includegraphics", id) {
+        if self.beside(id).any(|file| file.signs().hides_places) || self.is_own("includegraphics", id) {
             return None;
         }
         let mut out: Vec<&Path> = Vec::new();
@@ -555,8 +553,7 @@ impl Project {
                 }
                 Kind::Gloss if terms => {
                     let exist = *terms_exist.get_or_insert_with(|| {
-                        let mut files = self.siblings(id).into_iter().filter_map(|id| self.file(id));
-                        files.any(|file| file.scan.facts.iter().any(|fact| fact.kind == Kind::Term))
+                        self.beside(id).any(|file| file.scan.facts.iter().any(|fact| fact.kind == Kind::Term))
                     });
                     if !exist {
                         continue;
@@ -607,8 +604,7 @@ impl Project {
             // A class can write a label to the file that TeX reads next time.
             let written = || {
                 let label = format!("\\newlabel{{{name}}}");
-                let mut files = self.siblings(id).into_iter().filter_map(|id| self.file(id));
-                files.any(|file| file.kind == FileKind::Package && file.text.contains(&label))
+                self.beside(id).any(|file| file.kind == FileKind::Package && file.text.contains(&label))
             };
             if space == Space::Label && written() {
                 continue;
@@ -635,17 +631,16 @@ impl Project {
 
     /// What the documents of a file refer to.
     fn used(&self, id: FileId) -> Used {
-        let files = || self.siblings(id).into_iter().filter_map(|id| self.file(id));
         // Another document can use a name behind a prefix.
         let linked = self.documents(id).iter().any(|&document| self.reached_from(document).next().is_some());
-        let names = if linked { HashSet::default() } else { files().flat_map(File::used).copied().collect() };
-        Used { names, linked, all_entries: linked || files().any(|file| file.signs().cites_all) }
+        let names = if linked { HashSet::default() } else { self.beside(id).flat_map(File::used).copied().collect() };
+        Used { names, linked, all_entries: linked || self.beside(id).any(|file| file.signs().cites_all) }
     }
 
     /// The defined name that is closest to a misspelled one.
     fn nearest(&self, space: Space, name: &str, from: FileId) -> Option<String> {
         let mut best = Nearest::new(name);
-        for file in self.siblings(from).into_iter().filter_map(|id| self.file(id)) {
+        for file in self.beside(from) {
             let defines = |fact: &&Fact| Space::defined_by(fact.kind) == Some(space);
             for fact in file.scan.facts.iter().filter(defines) {
                 best.offer(&file.name(fact));
@@ -883,8 +878,7 @@ impl Project {
         if self.reaches(id).any(made) {
             return true;
         }
-        let files = self.siblings(id).into_iter().filter_map(|id| self.file(id));
-        files.filter(|file| file.kind != FileKind::Bib).any(|file| {
+        self.beside(id).filter(|file| file.kind != FileKind::Bib).any(|file| {
             let mut makes = file.makes.lock().unwrap_or_else(PoisonError::into_inner);
             *makes
                 .entry(hash(word.as_bytes()))
@@ -897,7 +891,7 @@ impl Project {
     fn nearest_defined(&self, name: &str, environment: bool, id: FileId) -> Option<String> {
         let kind = if environment { Kind::EnvDef } else { Kind::Macro };
         let mut best = Nearest::new(name);
-        for file in self.siblings(id).into_iter().filter_map(|id| self.file(id)) {
+        for file in self.beside(id) {
             for fact in file.scan.facts.iter().filter(|fact| fact.kind == kind) {
                 best.offer(&file.name(fact));
             }
@@ -1078,7 +1072,7 @@ impl Project {
                         |file: &File, fact: &Fact| fact.kind == Kind::Entry && file.str(fact).eq_ignore_ascii_case(key);
                     let has_it = |file: &File| file.scan.facts.iter().any(|fact| is_it(file, fact));
                     let known = self.defining(Space::Entry, hash(key.as_bytes()), id).next().is_some()
-                        || self.siblings(id).into_iter().filter_map(|id| self.file(id)).any(has_it);
+                        || self.beside(id).any(has_it);
                     if judged && !key.is_empty() && !known {
                         let range = (start as u32, (start + key.len()) as u32);
                         out.push(report("undefined-entry", range, format!("the bibliography has no entry `{key}`")));

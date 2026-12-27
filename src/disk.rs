@@ -545,8 +545,7 @@ impl Disk {
                 modified(path).is_some_and(|changed| changed <= time)
                     && shown.is_none_or(|file| read(&file.path).is_ok_and(|text| text == file.text))
             };
-            let files = project.id(&root).map_or(Vec::new(), |id| project.siblings(id));
-            let files: Vec<_> = files.into_iter().filter_map(|id| project.file(id)).collect();
+            let files: Vec<_> = project.id(&root).into_iter().flat_map(|id| project.beside(id)).collect();
             made.is_old = !made.messages.is_empty() && !files.iter().all(|file| is_same(&file.path, logs.time));
             // Some messages name an entry, which can be in any bibliography.
             let entries = OnceCell::new();
