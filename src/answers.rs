@@ -1,4 +1,5 @@
 //! Answers to the requests of an editor, written straight as JSON.
+use crate::about::About;
 use crate::build::Placed;
 use crate::complete::{Answer, Completion, Files, Sort, Source};
 use crate::format::Part;
@@ -165,6 +166,19 @@ impl<H: Host> Session<H> {
                 Ok(())
             },
             "tex-ls/about" => Self::about,
+            "tex-ls/outline" => |session, id, _, _, out| {
+                out.list(&session.project.headings(id), |out, (level, about)| {
+                    out.raw("{\"kind\":").text(about.kind).raw(",\"level\":").number(u32::from(*level));
+                    out.raw(",\"word\":").text(&about.word).raw(",\"title\":").text(&about.title);
+                    session.macros(out, about);
+                    if let Some(site) = &about.site {
+                        out.raw(",\"location\":");
+                        session.location(out, site.file, site.start, site.end);
+                    }
+                    out.raw("}");
+                });
+                Ok(())
+            },
             "textDocument/signatureHelp" => Self::signature,
             "textDocument/prepareRename" => |session, id, at, _, out| {
                 let name = session.project.name_at(id, at);
@@ -793,6 +807,18 @@ impl<H: Host> Session<H> {
         Some((format!("{sign}[{name}](<{address}>)\n\n`{}`", path.display()), fact.start, fact.end))
     }
 
+    /// The commands of the project in the formulas of an answer.
+    fn macros(&self, out: &mut Json, about: &About) {
+        if about.macros.is_empty() {
+            return;
+        }
+        out.raw(",\"macros\":{");
+        for (index, (name, body)) in about.macros.iter().enumerate() {
+            out.raw(if index > 0 { "," } else { "" }).texts(&["\\", name]).raw(":").text(body);
+        }
+        out.raw("}");
+    }
+
     /// What a name refers to, in parts: that under the cursor, or a label by its name.
     fn about(&self, id: FileId, at: usize, params: &Value, out: &mut Json) -> Reply {
         let found = match params["label"].as_str() {
@@ -828,13 +854,7 @@ impl<H: Host> Session<H> {
                 out.text(author);
             });
         }
-        if !about.macros.is_empty() {
-            out.raw(",\"macros\":{");
-            for (index, (name, body)) in about.macros.iter().enumerate() {
-                out.raw(if index > 0 { "," } else { "" }).texts(&["\\", name]).raw(":").text(body);
-            }
-            out.raw("}");
-        }
+        self.macros(out, &about);
         let pictures = about.pictures.iter().filter_map(|&(id, index)| {
             let file = self.project.file(id)?;
             let fact = &file.scan.facts[index];

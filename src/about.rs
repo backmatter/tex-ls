@@ -39,6 +39,8 @@ const TITLE: usize = 400;
 const TEXT: usize = 320;
 const LINES: usize = 10;
 const PICTURES: usize = 12;
+/// How often a document loads a file, for those that load each other again and again.
+const FILES: usize = 4000;
 
 /// Environments that only arrange what is in them.
 const PLACES: &str = "document center subequations minipage flushleft flushright landscape threeparttable adjustbox \
@@ -220,6 +222,61 @@ impl Project {
         let source = first_lines(&self.file(target)?.text, fact.kind == Kind::Listing);
         let site = Some(Site { file: target, start: 0, end: 0, definition: true });
         Some(About { kind: "file", name, site, source, ..About::default() })
+    }
+
+    /// The titles of the whole document around a file with their levels, in reading
+    /// order: those of a file that is loaded stand where it is loaded. Slides are below
+    /// all sections.
+    pub fn headings(&self, id: FileId) -> Vec<(u8, About)> {
+        let mut roots = self.documents(id).iter().filter_map(|&document| self.document_files(document).first());
+        // A chapter can have a document of its own, and another one that loads it.
+        let root = match self.documents(id).iter().any(|&one| self.document_files(one).first() == Some(&id)) {
+            true => id,
+            false => roots.next().copied().unwrap_or(id),
+        };
+        let mut out = Vec::new();
+        let mut reading = vec![(root, 0usize)];
+        let mut files = 1usize;
+        while let Some((id, index)) = reading.last_mut() {
+            let id = *id;
+            let Some((file, fact)) = self.file(id).and_then(|file| Some((file, file.scan.facts.get(*index)?))) else {
+                reading.pop();
+                continue;
+            };
+            let at = *index;
+            *index += 1;
+            let found = match fact.kind {
+                Kind::Section => About {
+                    title: words(file.str(fact), TITLE, &Around(self, id)),
+                    word: SECTIONS[usize::from(fact.level).min(6)].to_owned(),
+                    kind: "section",
+                    ..About::default()
+                },
+                Kind::Begin if file.str(fact) == "frame" => match self.about_environment(id, file, at, fact) {
+                    Some(about) => about,
+                    None => continue,
+                },
+                Kind::Input if files < FILES => {
+                    // A file that loads itself is not read again.
+                    let target = self.target(file, at).ok().filter(|to| reading.iter().all(|(open, _)| open != to));
+                    files += usize::from(target.is_some());
+                    reading.extend(target.map(|target| (target, 0)));
+                    continue;
+                }
+                // Nothing behind it is read.
+                Kind::End if file.str(fact) == "document" => {
+                    reading.pop();
+                    continue;
+                }
+                _ => continue,
+            };
+            let level = if found.kind == "section" { fact.level.min(6) } else { SECTIONS.len() as u8 };
+            let site = Some(Site { file: id, start: fact.start, end: fact.end, definition: true });
+            let mut about = About { name: file.name(fact).into_owned(), site, ..found };
+            self.add_macros(id, &mut about);
+            out.push((level, about));
+        }
+        out
     }
 
     /// The environments around a place that are open since the last title, from

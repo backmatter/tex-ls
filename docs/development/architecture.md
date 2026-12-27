@@ -170,6 +170,8 @@ and behind it. A name that TeX has to make up leaves the document incomplete.
 a kind, a title, a text, rows, paths of pictures. `words.rs` turns LaTeX into words and
 `rows.rs` reads a table. The hover writes the parts as Markdown, and `tex-ls/about` gives
 them to an editor that draws them itself. Neither parses anything of its own.
+`tex-ls/outline` walks from the main file through all that it loads and gives the titles
+of the whole document in the same way.
 
 ## Order of completions
 
