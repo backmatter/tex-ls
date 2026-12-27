@@ -1,3 +1,7 @@
+mod editor;
+mod exclude;
+mod format;
+
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use texls::config::Wrap;

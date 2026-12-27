@@ -17,6 +17,10 @@ cargo test --locked
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked
 ```
 
+The editor, exclusion and formatting tests share the core test binary to
+avoid linking the language server library four times. Run one group with
+`cargo test --test core editor::`, `exclude::` or `format::`.
+
 One test formats and edits random texts. `ROUNDS=100000 cargo test --test core
 arbitrary` runs it longer, and `ROUNDS=5000..9000` runs it on other texts.
 
