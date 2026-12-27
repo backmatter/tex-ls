@@ -68,11 +68,16 @@ jobs:
           persist-credentials: false
           token: ${{ github.token }}
 
-      - name: Prepare release dependency resolution
+      # release-plz packages the last release. With `publish = false`, Cargo does
+      # not find tex-ls there for tex-ls-browser.
+      - name: Say where the last release of tex-ls is
         env:
           RELEASE_CARGO_HOME: ${{ runner.temp }}/release-cargo
         run: |
-          python3 scripts/prepare_release_resolution.py --output "$RELEASE_CARGO_HOME/config.toml"
+          tag=$(git describe --tags --abbrev=0 --match 'v*')
+          mkdir -p "$RELEASE_CARGO_HOME"
+          printf '[patch.crates-io]\ntex-ls = { git = "https://github.com/%s", tag = "%s" }\n' "$GITHUB_REPOSITORY" "$tag" > "$RELEASE_CARGO_HOME/config.toml"
+          # The action installs release-plz there.
           echo "$RELEASE_CARGO_HOME/bin" >> "$GITHUB_PATH"
 
       - name: Open or update release PR
