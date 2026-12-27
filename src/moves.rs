@@ -6,8 +6,6 @@ use std::path::{Path, PathBuf};
 
 /// Endings that TeX adds to the name of a picture.
 pub const PICTURES: &[&str] = &["", ".pdf", ".png", ".jpg", ".jpeg", ".eps", ".svg", ".mps", ".bmp"];
-/// The same without the dot, for completion.
-pub(crate) const IMAGES: &[&str] = &["pdf", "png", "jpg", "jpeg", "eps", "svg", "mps", "bmp"];
 
 /// Files or folders with their old and their new path.
 struct Moves<'a>(&'a [(PathBuf, PathBuf)]);

@@ -4,7 +4,7 @@ use crate::hash::{HashedMap, hash};
 use crate::installed::Installed;
 use crate::known::{EntryType, Item, Nature, arguments, known};
 use crate::library::{NAMED, signature};
-use crate::moves::IMAGES;
+use crate::moves::PICTURES;
 use crate::project::{File, FileId, FileKind, Project, Space};
 use crate::query::contains;
 use crate::rules::{RULES, is_fixed};
@@ -53,7 +53,7 @@ pub enum Source<'a> {
 /// Files that fit: the host looks for them, because this part reads no folders.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Files {
-    /// Endings without a dot.
+    /// Endings with their dot, or `/` for folders.
     pub endings: &'static [&'static str],
     /// TeX adds the first ending itself.
     pub bare: bool,
@@ -523,7 +523,7 @@ impl Project {
             out.start = offset - value.len();
             let mut list = List::new(value);
             match name.trim().to_ascii_lowercase().as_str() {
-                "!tex root" => out.files = Some(Files { endings: &["tex"], bare: false, prefix: String::new() }),
+                "!tex root" => out.files = Some(Files { endings: &[".tex"], bare: false, prefix: String::new() }),
                 "!tex program" | "!tex ts-program" => list.words(PROGRAMS, Sort::Value),
                 _ => {}
             }
@@ -601,9 +601,9 @@ impl Project {
         let mut loads = wrappers.clone().filter(|wrapper| usize::from(wrapper.group) == place.groups);
         if let Some(wrapper) = loads.find(|wrapper| crate::scan::loads(wrapper.kind)) {
             let endings: &'static [&'static str] = match wrapper.kind {
-                Kind::Input => &["tex", "tikz", "pgf", "ltx"],
-                Kind::Bib => &["bib"],
-                Kind::Graphics => IMAGES,
+                Kind::Input => &[".tex", ".tikz", ".pgf", ".ltx"],
+                Kind::Bib => &[".bib"],
+                Kind::Graphics => &PICTURES[1..],
                 _ => &[],
             };
             let bare = !wrapper.suffix.is_empty() || matches!(wrapper.kind, Kind::Input | Kind::Graphics);
@@ -695,25 +695,25 @@ impl Project {
                 }
             }
             Some(Role::Input | Role::OptionalInput | Role::IfFileExists | Role::ExternalDocument) if first => {
-                (out.start, out.files) = (whole, files(&["tex", "tikz", "pgf", "ltx"], true));
+                (out.start, out.files) = (whole, files(&[".tex", ".tikz", ".pgf", ".ltx"], true));
             }
-            Some(Role::Import(_)) => (out.start, out.files) = (whole, files(&["tex"], true)),
-            Some(Role::BibList) if first => out.files = files(&["bib"], true),
-            Some(Role::BibResource) if first => (out.start, out.files) = (whole, files(&["bib"], false)),
+            Some(Role::Import(_)) => (out.start, out.files) = (whole, files(&[".tex"], true)),
+            Some(Role::BibList) if first => out.files = files(&[".bib"], true),
+            Some(Role::BibResource) if first => (out.start, out.files) = (whole, files(&[".bib"], false)),
             Some(Role::Graphics) => {
                 let endings = match place.command {
-                    "includepdf" => &IMAGES[..1],
-                    "includesvg" => &["svg"],
-                    _ => IMAGES,
+                    "includepdf" => &[".pdf"],
+                    "includesvg" => &[".svg"],
+                    _ => &PICTURES[1..],
                 };
                 (out.start, out.files) = (whole, files(endings, true));
             }
             Some(Role::Listing(groups)) if place.groups == usize::from(groups) => {
-                let endings: &[&str] = if place.command == "includestandalone" { &["tex", "pdf"] } else { &[] };
+                let endings: &[&str] = if place.command == "includestandalone" { &[".tex", ".pdf"] } else { &[] };
                 (out.start, out.files) = (whole, files(endings, !endings.is_empty()));
             }
             Some(Role::Count(groups)) if place.groups < usize::from(groups) => self.counters(id, &mut list),
-            Some(Role::Only) => out.files = files(&["tex"], true),
+            Some(Role::Only) => out.files = files(&[".tex"], true),
             _ => match place.command {
                 "minted" | "mint" | "mintinline" | "inputminted" | "newminted" | "newmintinline"
                     if place.groups == 0 =>

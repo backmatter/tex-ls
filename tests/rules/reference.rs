@@ -138,8 +138,8 @@ fn the_schema_knows_what_the_settings_know() {
     assert_eq!(config.mistakes, [], "{}", lines.join("\n"));
     // And every key that is accepted is one of them.
     let source = include_str!("../../src/config.rs");
-    let words = source.lines().filter_map(|line| line.trim().strip_prefix('"')?.split_once("\" =>"));
-    let words: BTreeSet<&str> = words.flat_map(|(words, _)| words.split("\" | \"")).collect();
+    let is_key = |word: &&str| !word.is_empty() && word.bytes().all(|byte| byte == b'-' || byte.is_ascii_lowercase());
+    let words: BTreeSet<&str> = source.split('"').filter(is_key).collect();
     let mut tables = vec![(String::new(), &schema)];
     while let Some((name, table)) = tables.pop() {
         let inner = |key: &str| if name.is_empty() { key.to_owned() } else { format!("{name}.{key}") };

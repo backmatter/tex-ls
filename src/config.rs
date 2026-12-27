@@ -432,7 +432,7 @@ impl Reader {
                         out.wrappers.push(Wrapper::raw(name.as_bytes()));
                     }
                 }
-                "begin" | "end" => {
+                side @ ("begin" | "end") => {
                     for command in self.strings(value) {
                         let command = command.trim_start_matches('\\');
                         if command.is_empty() || !command.bytes().all(|byte| byte.is_ascii_alphabetic()) {
@@ -441,7 +441,7 @@ impl Reader {
                         }
                         out.wrappers.push(Wrapper {
                             macro_hash: hash(command.as_bytes()),
-                            kind: if key.get_ref() == "begin" { Kind::Begin } else { Kind::End },
+                            kind: if side == "begin" { Kind::Begin } else { Kind::End },
                             prefix: name.clone(),
                             ..Wrapper::raw(b"")
                         });

@@ -480,7 +480,7 @@ impl<H: Host> Session<H> {
         let mut bases = Vec::new();
         for base in self.project.bases(id) {
             bases.push(base.to_owned());
-            if files.endings.contains(&"png") {
+            if files.endings.contains(&".png") {
                 bases.extend(self.project.graphics_folders(id).map(|(.., folder)| base.join(folder)));
             }
         }
@@ -492,10 +492,10 @@ impl<H: Host> Session<H> {
             for (name, is_folder) in self.host.list(&normal(&base.join(folder))) {
                 if is_folder {
                     found.push((true, name + "/"));
-                } else if let Some((stem, ending)) = name.rsplit_once('.') {
+                } else if let Some((stem, ending)) = name.rfind('.').map(|dot| name.split_at(dot)) {
                     let ending = ending.to_ascii_lowercase();
                     if files.endings.is_empty() || files.endings.contains(&&*ending) {
-                        let bare = files.bare && !matches!(&*ending, "tikz" | "pgf" | "ltx");
+                        let bare = files.bare && !matches!(&*ending, ".tikz" | ".pgf" | ".ltx");
                         found.push((false, if bare { stem.to_owned() } else { name }));
                     }
                 }
