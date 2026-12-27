@@ -77,6 +77,15 @@ fn listed(list: &str, name: &str) -> bool {
     list.split_whitespace().any(|one| one == name)
 }
 
+/// Whether an environment holds sentences, and no picture, table or formula.
+fn is_running_text(file: &File, begin: &Fact) -> bool {
+    let name = file.str(begin);
+    matches!(known().nature(begin.hash), None | Some(Nature::Text | Nature::List))
+        && !is_table(name)
+        && !name.contains("figure")
+        && !name.contains("table")
+}
+
 fn capital(word: &str) -> String {
     let mut letters = word.chars();
     letters.next().map(|first| first.to_uppercase().collect::<String>() + letters.as_str()).unwrap_or_default()
@@ -250,7 +259,7 @@ impl Project {
             let next = file.scan.facts[from..].iter().find(|fact| fact.kind == Kind::Section);
             next.map_or(file.text.len(), |fact| fact.from as usize)
         };
-        let mut text = self.prose(id, file, fact.to as usize..end(file, index + 1));
+        let mut text = self.first_paragraph(id, file, fact.to as usize..end(file, index + 1));
         // `\section{One}\input{one}`
         if text.is_empty() {
             let inputs = file.scan.facts[index + 1..].iter().take_while(|fact| fact.kind != Kind::Section);
@@ -258,7 +267,7 @@ impl Project {
             if let Some(target) = input.and_then(|input| self.target(file, input).ok())
                 && let Some(file) = self.file(target)
             {
-                text = self.prose(target, file, 0..end(file, 0));
+                text = self.first_paragraph(target, file, 0..end(file, 0));
             }
         }
         About {
@@ -268,6 +277,43 @@ impl Project {
             text,
             ..About::default()
         }
+    }
+
+    /// The first paragraph with words in it, up to a float or a formula of its own.
+    fn first_paragraph(&self, id: FileId, file: &File, range: Range<usize>) -> String {
+        let mut at = range.start;
+        while at < range.end {
+            let rest = &file.text[at..range.end];
+            let blank = rest.match_indices('\n').map(|(line, _)| line + 1).find(|line| {
+                let next = rest[*line..].trim_start_matches([' ', '\t', '\r']);
+                next.starts_with('\n')
+            });
+            let formula = [("\\[", "\\]"), ("$$", "$$")].iter().filter_map(|(open, close)| {
+                let mut opened = rest.match_indices(open).map(|(from, _)| from);
+                // `\\[2pt]` is a line break.
+                let from = opened.find(|from| !rest[..*from].ends_with('\\'))?;
+                Some((from, rest[from + 2..].find(close).map_or(rest.len(), |to| from + to + 4)))
+            });
+            let place =
+                file.scan.facts.iter().enumerate().find(|(_, fact)| {
+                    fact.kind == Kind::Begin && fact.from as usize >= at && !is_running_text(file, fact)
+                });
+            let place = place.filter(|(_, fact)| (fact.from as usize) < range.end).map(|(index, fact)| {
+                let (_, end) = body(file, index);
+                let end = file.text[end..].find('}').map_or(end, |close| end + close + 1);
+                let is_math = known().nature(fact.hash).is_some_and(Nature::is_math);
+                (fact.from as usize - at, end.max(at) - at, is_math)
+            });
+            let stops = blank.map(|line| (line, line, false)).into_iter().chain(place);
+            let stops = stops.chain(formula.map(|(from, to)| (from, to, true)));
+            let (stop, next, is_math) = stops.min().unwrap_or((rest.len(), rest.len(), false));
+            let text = self.prose(id, file, at..at + stop);
+            if !text.is_empty() {
+                return if is_math && !text.ends_with('…') { text + " …" } else { text };
+            }
+            at += next.max(1);
+        }
+        String::new()
     }
 
     /// The first words of a part of a file, without what is no sentence there.
@@ -281,14 +327,12 @@ impl Project {
             if from >= range.end || out.len() > 8 * TEXT {
                 break;
             }
-            let name = file.str(fact);
+            if is_running_text(file, fact) {
+                continue;
+            }
             let nature = known().nature(fact.hash);
             let (start, end) = body(file, index);
             let whole = nature == Some(Nature::Math) && !file.text[start..end].contains(['&', '\n']);
-            let is_text = matches!(nature, None | Some(Nature::Text | Nature::List)) && !is_table(name);
-            if is_text && !name.contains("figure") && !name.contains("table") {
-                continue;
-            }
             out.push_str(&file.text[at..from]);
             if whole {
                 out.push_str(&format!("${}$", formula_of(&uncommented(&file.text[start..end]))));

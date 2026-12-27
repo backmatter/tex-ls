@@ -391,6 +391,25 @@ fn a_label_says_what_can_be_drawn_of_it() {
 }
 
 #[test]
+fn a_section_shows_its_first_paragraph() {
+    let mut editor = thesis();
+    let mut text = |body: &str| {
+        editor.open(
+            "main.tex",
+            &format!("\\documentclass{{a}}\\begin{{document}}\\section{{A}}\\label{{s}}{body}\\end{{document}}"),
+        );
+        editor.label("s")["text"].as_str().unwrap_or_default().to_owned()
+    };
+    assert_eq!(text("\n\nOne\ntwo.\n \nThree."), "One two.");
+    assert_eq!(text("\nIt is\n\\begin{equation}x\\end{equation}\nand more."), "It is …");
+    assert_eq!(text("\nIt is\\\\[2pt] this: \\[ x \\] and more."), "It is this: …");
+    assert_eq!(
+        text("\n\\begin{figure}\\caption{B}\\end{figure}\n$$x$$\nAfter it.\\begin{table}x\\end{table} More."),
+        "After it."
+    );
+}
+
+#[test]
 fn a_table_has_its_first_rows() {
     let mut editor = thesis();
     let table = editor.label("tab:all");
