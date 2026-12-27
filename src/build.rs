@@ -7,6 +7,7 @@ use crate::project::{File, FileId, FileKind, Project, normal};
 use crate::rules::{Diagnostic, Severity};
 use crate::scan::{Fact, Kind};
 use crate::session::Hints;
+use crate::text::group;
 use serde_json::Value;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -70,24 +71,6 @@ pub struct Build {
     pub messages: Vec<Message>,
     /// Files were changed since then.
     pub is_old: bool,
-}
-
-/// The contents of `{...}` at the start of a text, and what follows.
-fn group(text: &str) -> Option<(&str, &str)> {
-    let text = text.strip_prefix('{')?;
-    let mut depth = 0usize;
-    let mut escaped = false;
-    for (at, byte) in text.bytes().enumerate() {
-        match byte {
-            _ if escaped => escaped = false,
-            b'\\' => escaped = true,
-            b'{' => depth += 1,
-            b'}' if depth == 0 => return Some((&text[..at], &text[at + 1..])),
-            b'}' => depth -= 1,
-            _ => {}
-        }
-    }
-    None
 }
 
 /// Text without the commands that only TeX understands.

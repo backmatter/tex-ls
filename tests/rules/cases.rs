@@ -43,6 +43,7 @@ const TEXTS: &[Case] = &[
     ("missing-required-argument", "{\\textbf}", "", &["\\textbf{a}", "\\textbf a", "\\usepackage{physics}$\\dv{x}$", "\\let\\a\\textbf", "\\newcommand{\\a}{\\textbf}", "\\usepackage[font={\\textbf}]{own}"]),
     ("too-many-columns", "\\begin{tabular}{ll}a&\\multicolumn{2}{c}{b}\\end{tabular}", "", &["\\begin{tabular}{ll}\\multicolumn{2}{c}{b}\\\\a&b\\end{tabular}"]),
     ("too-many-columns", "\\begin{tabular}{lp{1cm}}a&b&c\\end{tabular}", "", &["\\begin{tabular}{*{3}{c}}a&b&c\\end{tabular}", "\\begin{tabular}{ll}a&\\begin{tabular}{l}b\\end{tabular}\\\\a&b\\end{tabular}"]),
+    ("too-many-columns", "\\begin{tabular}{>{$\\{}c<{\\}$}l}a&b&c\\end{tabular}", "", &["\\begin{tabular}{>{$\\{}c<{\\}$}l}a&b\\end{tabular}"]),
     ("too-many-columns", "\\usepackage{amsmath}$\\begin{cases}a&b&c\\end{cases}$", "", &["\\usepackage{amsmath}$\\begin{cases}a&b\\\\c&d\\end{cases}$"]),
     ("too-many-columns", "\\usepackage{amsmath}\\begin{gather}a&b\\end{gather}", "", &["\\usepackage{amsmath}\\begin{gather}\\begin{aligned}a&b\\end{aligned}\\end{gather}"]),
     ("math-outside-math-mode", "my_file", "my\\_file", &["my\\_file", "\\label{a_b}", "\\begin{equation}a_b\\end{equation}", "\\foo a_b", "\\newcommand{\\f}[1]{$#1$}\\f{a_b}", "\\texttt{\\url{a_b}}"]),

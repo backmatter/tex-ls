@@ -171,3 +171,21 @@ pub fn offset(text: &str, lines: &[u32], line: u32, column: u32, encoding: Encod
     }
     start + body.len()
 }
+
+/// The contents of `{...}` at the start of a text, and what follows.
+pub(crate) fn group(text: &str) -> Option<(&str, &str)> {
+    let text = text.strip_prefix('{')?;
+    let mut depth = 0usize;
+    let mut escaped = false;
+    for (at, byte) in text.bytes().enumerate() {
+        match byte {
+            _ if escaped => escaped = false,
+            b'\\' => escaped = true,
+            b'{' => depth += 1,
+            b'}' if depth == 0 => return Some((&text[..at], &text[at + 1..])),
+            b'}' => depth -= 1,
+            _ => {}
+        }
+    }
+    None
+}

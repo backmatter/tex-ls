@@ -4,6 +4,7 @@ use crate::effects::Effect;
 use crate::known::{Nature, known};
 use crate::project::FileId;
 use crate::scan::{Kind, Scan};
+use crate::text::group;
 use crate::tokens::{CODE, KEEP, MATH, Mark, NAME, NONE, PROSE, Tokens};
 use std::collections::HashMap;
 
@@ -1202,19 +1203,19 @@ pub(crate) fn read_columns(spec: &str) -> Option<(usize, usize)> {
             'l' | 'c' | 'r' | 'X' => count += 1,
             'p' | 'm' | 'b' | 'w' | 'W' => {
                 count += 1;
-                rest = after_group(rest)?.1;
+                rest = group(rest.trim_start())?.1;
                 if matches!(letter, 'w' | 'W') {
-                    rest = after_group(rest)?.1;
+                    rest = group(rest.trim_start())?.1;
                 }
             }
-            '@' | '!' | '>' => rest = after_group(rest)?.1,
+            '@' | '!' | '>' => rest = group(rest.trim_start())?.1,
             '<' => {
-                rest = after_group(rest)?.1;
+                rest = group(rest.trim_start())?.1;
                 end = spec.len() - rest.len();
             }
             '*' => {
-                let (times, after) = after_group(rest)?;
-                let (columns, after) = after_group(after)?;
+                let (times, after) = group(rest.trim_start())?;
+                let (columns, after) = group(after.trim_start())?;
                 count += times.trim().parse::<usize>().ok()?.min(1000) * read_columns(columns)?.0;
                 rest = after;
             }
@@ -1225,20 +1226,6 @@ pub(crate) fn read_columns(spec: &str) -> Option<(usize, usize)> {
         }
     }
     Some((count, end))
-}
-
-fn after_group(text: &str) -> Option<(&str, &str)> {
-    let inner = text.trim_start().strip_prefix('{')?;
-    let mut depth = 0usize;
-    for (at, byte) in inner.bytes().enumerate() {
-        match byte {
-            b'{' => depth += 1,
-            b'}' if depth == 0 => return Some((&inner[..at], &inner[at + 1..])),
-            b'}' => depth -= 1,
-            _ => {}
-        }
-    }
-    None
 }
 
 /// Checks that need the headings of one file.
