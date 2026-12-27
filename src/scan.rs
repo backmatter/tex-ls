@@ -827,7 +827,7 @@ impl Scanner<'_> {
         }
         let Some(role) = role else {
             // Followed by `{` it is a macro such as `\ifthenelse`, without a `\fi`.
-            if let Some(wrappers) = self.wrappers.get(&key).filter(|_| !self.wrappers.is_empty()) {
+            if let Some(wrappers) = self.wrappers.get(&key) {
                 self.stand_in(wrappers, from, end);
                 return self.unwrap(wrappers, from, end);
             }
@@ -1332,8 +1332,7 @@ impl Scanner<'_> {
                     self.braces.truncate(open.braces);
                 }
             }
-            None if self.split.iter().any(|(open, _)| open.hash == key) => {
-                let index = self.split.iter().rposition(|(open, _)| open.hash == key).expect("found above");
+            None if let Some(index) = self.split.iter().rposition(|(open, _)| open.hash == key) => {
                 let (open, brace) = self.split.remove(index);
                 if self.braces.len() < open.braces {
                     self.problem(Fault::ExtraBrace, (brace, brace + 1), Some(range));
@@ -1754,16 +1753,21 @@ impl Scanner<'_> {
         };
         let mut found = Wrapper { group: SETTING, kind: Kind::Label, ..Wrapper::raw(&self.text[name.0..name.1]) };
         self.out.wrappers.push(found.clone());
+        if !theorem {
+            return;
+        }
         let mut groups = [(0, 0); 3];
-        for group in groups.iter_mut().filter(|_| theorem) {
+        for group in &mut groups {
             let Some((inside, after)) = self.group(at, false) else {
                 return;
             };
             (*group, at) = (inside, after);
         }
         let [_, settings, prefix] = groups.map(|(start, end)| &self.text[start..end]);
-        if !theorem || prefix.is_empty() {
-        } else if self.literal(groups[2]) && memmem::find(settings, b"separator").is_none() {
+        if prefix.is_empty() {
+            return;
+        }
+        if self.literal(groups[2]) && memmem::find(settings, b"separator").is_none() {
             found.group = 1;
             found.prefix = format!("{}:", String::from_utf8_lossy(prefix.trim_ascii()));
             self.out.wrappers.push(found);
