@@ -118,6 +118,14 @@ fn one_mistake_gives_one_report() {
 }
 
 #[test]
+fn long_names_with_accents_are_read_as_well() {
+    let long = "é".repeat(200);
+    let text = format!("\\usepackage{{amsmath}}\\csname {long}\\endcsname\\usepackage{{amsmath}}");
+    let found = messages(&project(&[("/p/main.tex", &text)]));
+    assert_eq!(found, ["main.tex:450 `amsmath` is loaded twice"]);
+}
+
+#[test]
 fn a_condition_hides_problems_only_if_its_branches_nest_differently() {
     assert_eq!(faults("\\ifx\\a\\b x\\else{y}\\fi\\begin{a}"), [(Fault::OpenEnvironment, "a")]);
     assert_eq!(faults("\\ifdraft\\begin{a}\\else\\begin{b}\\fi\\end{a}"), []);
@@ -271,8 +279,11 @@ fn a_rename_reaches_every_use_and_refuses_collisions() {
     assert_eq!(made.references(&word[0]).len(), 2, "`\\nn` is another macro");
     // A bibliography can use it as well, and nobody can rename what LaTeX uses.
     let text = "\\documentclass{article}\\newcommand{\\jrnl}{J}\\renewcommand{\\arraystretch}{2}\\bibliography{b}";
-    let made = project(&[("/p/main.tex", text), ("/p/b.bib", "@article{a, journal = {\\jrnl}, note = {\\jrnls}}")]);
-    assert_eq!(made.rename(&made.name_of("\\jrnl")[0], "\\new").unwrap().len(), 2);
+    let made = project(&[
+        ("/p/main.tex", text),
+        ("/p/b.bib", "@article{a, journal = {\\jrnl}, note = {\\jrnls}, title = {a\\\\\\jrnl}}"),
+    ]);
+    assert_eq!(made.rename(&made.name_of("\\jrnl")[0], "\\new").unwrap().len(), 3);
     assert!(made.rename(&made.name_of("\\arraystretch")[0], "\\new").is_err());
 }
 

@@ -1231,9 +1231,13 @@ fn conditions(text: &str, scan: &Scan) -> Vec<(usize, usize)> {
     let (mut names, mut last) = (0, 0);
     for (&at, &len) in scan.uses.at.iter().zip(&scan.uses.len) {
         let (from, end) = (at as usize, at as usize + 1 + usize::from(len));
-        let word = &text[from + 1..end];
+        let word = text.get(from + 1..end).unwrap_or_default();
         // `\newif\ifa` and `\let\ifa=\ifb` only name them.
-        let is_name = names > 0 && text[last..from].bytes().all(|byte| byte == b'=' || byte.is_ascii_whitespace());
+        // The name behind `\csname` can start inside of that word.
+        let is_name = names > 0
+            && text
+                .get(last..from)
+                .is_some_and(|between| between.bytes().all(|byte| byte == b'=' || byte.is_ascii_whitespace()));
         names = match word {
             _ if is_name => names - 1,
             "newif" => 1,
@@ -1250,7 +1254,8 @@ fn conditions(text: &str, scan: &Scan) -> Vec<(usize, usize)> {
             open.push((from, end));
         }
     }
-    // `\iftoggle{a}{b}{c}` has arguments and no `\fi`.
+    // `\iftoggle{a}{b}{c}` has arguments and no `\fi`. Inside of another
+    // condition it takes that `\fi`, and the rest of the file stays in doubt.
     open.retain(|&(_, end)| !text[end..].trim_start().starts_with('{'));
     out.extend(open.into_iter().map(|(from, _)| (from, text.len())));
     out

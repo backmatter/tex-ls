@@ -6,7 +6,7 @@ use crate::hash::hash;
 use crate::known::{Nature, known};
 use crate::project::{File, FileId, FileKind, Project, Space};
 use crate::scan::{Fact, Kind, MADE};
-use crate::text::group;
+use crate::text::{group, is_escaped};
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::PoisonError;
@@ -118,7 +118,8 @@ fn caption(file: &File, begin: usize) -> Option<&str> {
     let body = file.text.get(start..end)?;
     // And not `\captionsetup`.
     let is_whole = |rest: &&str| !rest.starts_with(|next: char| next.is_ascii_alphabetic());
-    let mut rest = body.split("\\caption").skip(1).find(is_whole)?.trim_start_matches('*');
+    let mut after = body.match_indices("\\caption").map(|(at, name)| &body[at + name.len()..]);
+    let mut rest = after.find(is_whole)?.trim_start_matches('*');
     if rest.starts_with('[') {
         rest = &rest[rest.find(']')? + 1..];
     }
@@ -385,7 +386,7 @@ impl Project {
             let ends = |end: usize| !file.text.as_bytes().get(end).is_some_and(u8::is_ascii_alphabetic);
             for (at, _) in file.text.match_indices(&format!("\\{word}")) {
                 let end = at + 1 + word.len();
-                if ends(end) && !file.text[..at].ends_with('\\') {
+                if ends(end) && !is_escaped(file.text.as_bytes(), at) {
                     sites.push(Site { file: id, start: at as u32 + 1, end: end as u32, definition: false });
                 }
             }

@@ -35,6 +35,7 @@ const TEXTS: &[Case] = &[
     ("duplicate-package", "\\newif\\ifabc\\usepackage{own}\\usepackage{own}", "", &["\\newif\\ifabc\\ifabc\\usepackage{own}\\else\\usepackage{own}\\fi"]),
     ("duplicate-package", "\\let\\ifa=\\ifb\\usepackage{own}\\usepackage{own}", "", &["\\let\\a b\\ifx\\a\\b\\usepackage{own}\\else\\usepackage{own}\\fi"]),
     ("duplicate-package", "\\iftoggle{a}{b}{c}\\usepackage{own}\\usepackage{own}", "", &["\\iftoggle{a}%\n  {\\usepackage{own}}%\n  {\\usepackage{own}}", "\\ifabc{\\usepackage{own}}\\else{\\usepackage{own}}\\fi", "\\newcommand{\\a}{\\usepackage{own}}\\newcommand{\\b}{\\usepackage{own}}"]),
+    ("duplicate-package", "\\string\\let\\csname1x\\endcsname\\usepackage{own}\\usepackage{own}", "", &[]),
     ("duplicate-package", "\\iffalse a\\fi\\usepackage{own}\\usepackage{own}", "", &["\\iffalse a\\else\\usepackage{own}\\fi\\usepackage{own}"]),
     ("unknown-option", "\\usepackage[b]{own}", "", &["\\usepackage[a]{own}", "\\usepackage[b]{amsmath}"]),
     ("sectioning-level-jump", "\\section{a}\\subsubsection{b}", "", &["\\section{a}\\subsection{b}\\subsubsection{c}\\section{d}"]),
