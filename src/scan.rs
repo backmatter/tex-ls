@@ -669,11 +669,7 @@ impl Scanner<'_> {
                 outer.prefix.insert_str(0, &wrapper.prefix);
                 outer.suffix.push_str(&wrapper.suffix);
             } else {
-                match wrapper.kind {
-                    Kind::Label => self.out.open_labels = true,
-                    Kind::Term => self.out.open_terms = true,
-                    _ => self.out.open_cites |= wrapper.kind == Kind::Entry,
-                }
+                self.doubt(wrapper.kind);
             }
         }
     }
@@ -702,9 +698,16 @@ impl Scanner<'_> {
                 return;
             }
         }
-        match wrapper.kind {
+        self.doubt(wrapper.kind);
+    }
+
+    /// Notes that there may be more names of a kind than those that were found.
+    fn doubt(&mut self, kind: Kind) {
+        match kind {
+            Kind::Label => self.out.open_labels = true,
+            Kind::Entry | Kind::Bib => self.out.open_cites = true,
+            Kind::Term => self.out.open_terms = true,
             Kind::Input => self.out.open_inputs = true,
-            Kind::Bib => self.out.open_cites = true,
             _ => {}
         }
     }
@@ -773,13 +776,8 @@ impl Scanner<'_> {
                     // A name that a package makes for itself, such as
                     // `\label{\the\changes}`, is none that somebody types.
                     let private = self.package && memchr(b'#', &self.text[name.0..name.1]).is_none();
-                    match kind {
-                        Kind::Label | Kind::Entry if private => {}
-                        Kind::Label => self.out.open_labels = true,
-                        Kind::Entry | Kind::Bib => self.out.open_cites = true,
-                        Kind::Term => self.out.open_terms = true,
-                        Kind::Input => self.out.open_inputs = true,
-                        _ => {}
+                    if !(private && matches!(kind, Kind::Label | Kind::Entry)) {
+                        self.doubt(kind);
                     }
                 }
             }
