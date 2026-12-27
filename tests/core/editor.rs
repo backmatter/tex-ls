@@ -404,6 +404,14 @@ fn a_label_says_what_can_be_drawn_of_it() {
 }
 
 #[test]
+fn of_two_labels_with_one_name_the_last_counts() {
+    let mut editor = thesis();
+    let twice = "\\begin{equation}p\\label{eq:p}\\end{equation}\\begin{equation}q\\label{eq:p}\\end{equation}";
+    editor.open("main.tex", &format!("\\documentclass{{a}}\\begin{{document}}{twice}\\ref{{eq:p}}\\end{{document}}"));
+    assert_eq!(editor.label("eq:p")["source"], "q");
+}
+
+#[test]
 fn a_section_shows_its_first_paragraph() {
     let mut editor = thesis();
     let mut text = |body: &str| {
@@ -474,6 +482,9 @@ fn what_is_under_the_cursor_is_clean_and_has_its_parts() {
         hover(&mut editor, "\\cite{ed¦p}"),
         "`edp` — Jörg Müller, EDP Inovação · Wind & Data · IEEE Access · 2018"
     );
+    let start = |text: String| text.lines().nth(1).unwrap().to_owned();
+    assert_eq!(start(hover(&mut editor, "\\sec¦tion{A}")), "\\section[short]{title}");
+    assert_eq!(start(hover(&mut editor, "\\sec¦tion*{A}")), "\\section*[short]{title}");
     let table = hover(&mut editor, "\\ref{tab:a¦ll}");
     assert!(
         table.starts_with("`tab:all` — table: List of the 83 features.\n\n| Name | Count |\n| --- | --- |\n"),

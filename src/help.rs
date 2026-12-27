@@ -302,7 +302,16 @@ impl Project {
         };
         let (word, from) = self.resolved(&name);
         let text = match name.space {
-            Space::Macro => self.hover_defined(id, from, &word, false).or_else(|| self.hover_unit(id, &word)),
+            Space::Macro => {
+                let shown = self.hover_defined(id, from, &word, false).or_else(|| self.hover_unit(id, &word));
+                // The form with a star is another command: it is there only where the star is.
+                let starred = self.file(id)?.text[name.end as usize..].starts_with('*');
+                let star = format!("```latex\n\\{word}*");
+                shown.map(|text| match text.strip_prefix(&star) {
+                    Some(rest) if !starred => format!("```latex\n\\{word}{rest}"),
+                    _ => text,
+                })
+            }
             Space::Environment => self.hover_defined(id, from, &word, true),
             Space::String => {
                 let value = self.definition(&name).first().and_then(|site| self.string_value(site));
