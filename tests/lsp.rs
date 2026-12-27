@@ -254,13 +254,16 @@ fn a_session_answers_and_reports_files_that_are_not_open() {
 
 #[test]
 fn a_client_without_file_events_still_sees_changes_on_disk() {
-    let mut client = Client::new("disk", FILES, json!({}));
+    let files = [FILES, &[(".gitignore", "made/\n"), ("c/made/old.tex", "\\section{Old}\n")]].concat();
+    let mut client = Client::new("disk", &files, json!({}));
     let query = client.at("c/a.tex", 1, 11);
     assert_eq!(client.ask("textDocument/definition", query.clone()).unwrap().as_array().unwrap().len(), 1);
     std::fs::remove_file(client.folder.join("c/b.tex")).unwrap();
     std::thread::sleep(std::time::Duration::from_millis(1100));
     assert_eq!(client.ask("textDocument/definition", query).unwrap(), json!([]));
     client.wait("main.tex", &["4 there is no file `c/b`"]);
+    let hidden = client.ask("workspace/symbol", json!({"query": "Old"})).unwrap();
+    assert_eq!(hidden, json!([]), "the folder that changed has one that is left out");
     client.close();
 }
 

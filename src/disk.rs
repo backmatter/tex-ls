@@ -654,7 +654,8 @@ impl Disk {
             self.seen.remove(&path);
             let patterns = self.above(project, &path);
             let found = walk(&path, patterns, &self.settings, self.thorough);
-            let files = self.found(project, found);
+            let mut files = self.found(project, found);
+            files.retain(|file| !self.hides(project, file));
             self.add(project, &files);
         }
         self.follow(project);
