@@ -40,15 +40,15 @@ impl Client {
 
     fn with(name: &str, files: &[(&str, &str)], capabilities: Value, options: Value) -> Self {
         let folder = Folder::new(name, files);
+        let mut command = Command::new(env!("CARGO_BIN_EXE_tex-ls"));
+        command.env("TEX_LS_IPC_DIR", folder.join("ipc"));
+        Self::start(folder, command, capabilities, options)
+    }
+
+    fn start(folder: Folder, mut command: Command, capabilities: Value, options: Value) -> Self {
         // Without a TeX installation the result is the same on every machine.
-        let mut child = Command::new(env!("CARGO_BIN_EXE_tex-ls"))
-            .arg("lsp")
-            .env("PATH", "")
-            .env("TEX_LS_IPC_DIR", folder.join("ipc"))
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
+        command.arg("lsp").env("PATH", "").stdin(Stdio::piped()).stdout(Stdio::piped());
+        let mut child = command.spawn().unwrap();
         let input = child.stdin.take().unwrap();
         let mut output = BufReader::new(child.stdout.take().unwrap());
         let (sender, messages) = channel();
@@ -373,6 +373,29 @@ fn a_viewer_and_the_editor_find_each_other() {
     assert!(!inverse(&other));
     std::fs::remove_file(&other).unwrap();
     client.close();
+}
+
+/// Everybody can write into the folder for temporary files.
+#[cfg(unix)]
+#[test]
+fn an_address_is_not_left_where_a_link_leads() {
+    let left = |is_link: bool| {
+        let folder = Folder::new("address", &[]);
+        let place = folder.join("tex-ls-me");
+        if is_link {
+            std::fs::create_dir(folder.join("other")).unwrap();
+            std::os::unix::fs::symlink(folder.join("other"), &place).unwrap();
+        }
+        let mut command = Command::new(env!("CARGO_BIN_EXE_tex-ls"));
+        command.env("TMPDIR", &*folder).env("USER", "me").env_remove("XDG_RUNTIME_DIR").env_remove("TEX_LS_IPC_DIR");
+        let client = json!({"window": {"showDocument": {"support": true}}});
+        let mut client = Client::start(folder, command, client, Value::Null);
+        client.ask("workspace/symbol", json!({"query": ""})).unwrap();
+        let files = std::fs::read_dir(place).unwrap().count();
+        client.close();
+        files
+    };
+    assert_eq!((left(false), left(true)), (1, 0));
 }
 
 #[test]
