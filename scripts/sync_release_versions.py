@@ -8,6 +8,12 @@ import re
 import tomllib
 
 
+def section(text, version):
+    """The start and end of a version in a changelog, or None."""
+    found = re.search(rf"^## \[?{re.escape(version)}\]?(?:\s|\(|$).*?(?=^## |\Z)", text, re.M | re.S)
+    return found and found.span()
+
+
 def synchronize(root: Path, *, write=False, changelog=False, tag=None):
     version = tomllib.loads((root / "Cargo.toml").read_text())["package"]["version"]
     if not re.fullmatch(r"\d+\.\d+\.\d+", version):
@@ -31,18 +37,16 @@ def synchronize(root: Path, *, write=False, changelog=False, tag=None):
 
     if changelog:
         source = (root / "CHANGELOG.md").read_text()
-        heading = re.search(rf"^## \[?{re.escape(version)}\]?(?:\s|\(|$).*$", source, re.M)
-        if heading is None:
+        place = section(source, version)
+        if place is None:
             raise ValueError(f"Server changelog has no entry for {version}")
-        end = re.search(r"^## ", source[heading.end():], re.M)
-        entry = source[heading.start():heading.end() + end.start() if end else len(source)].strip()
+        entry = source[slice(*place)].strip()
         path = extension / "CHANGELOG.md"
         previous = path.read_text()
-        existing = re.search(rf"^## \[?{re.escape(version)}\]?(?:\s|\(|$).*$", previous, re.M)
+        existing = section(previous, version)
         if existing:
-            end = re.search(r"^## ", previous[existing.end():], re.M)
-            finish = existing.end() + end.start() if end else len(previous)
-            updated = previous[:existing.start()] + entry + "\n\n" + previous[finish:]
+            start, end = existing
+            updated = previous[:start] + entry + "\n\n" + previous[end:]
         else:
             start = re.search(r"^## ", previous, re.M)
             offset = start.start() if start else len(previous)
