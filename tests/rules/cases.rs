@@ -161,6 +161,7 @@ const BIBLIOGRAPHIES: &[Case] = &[
     ("undefined-entry", "@misc{used, crossref={gone}}", "", &["@misc{used, crossref={Other}}@misc{other}"]),
     ("undefined-entry", "@misc{used, crossref={ab2}}@misc{ab1}", "", &["@misc{used, crossref={AB1}}@misc{ab1}", "@misc{used, crossref={Smith2020a}}@misc{smith2020b}@misc{smith2020a}"]),
     ("unused-entry", "@misc{other}", "", &["@misc{used}"]),
+    ("unused-entry", "@misc{other, crossref={used}}", "", &["@misc{used, CrossRef={other}}@misc{other}"]),
     ("title-capitalization", "@misc{used, title={The DNA test}}", "@misc{used, title={The {DNA} test}}", &["@misc{used, title={The {DNA} Test}}"]),
     ("encoding-hints", "@misc{used, title={é}}", "", &["@misc{used, title={{\\'e}}}"]),
 ];

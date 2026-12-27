@@ -57,10 +57,8 @@ pub fn scan(text: &str) -> Scan {
     let bytes = text.as_bytes();
     let mut out = Scan { lines: line_starts(bytes), ..Scan::default() };
     // Few files have such fields, and reading all of them takes time.
-    let special = LINKS.iter().chain(&["ids"]).any(|name| {
-        let capital = format!("{}{}", name[..1].to_ascii_uppercase(), &name[1..]);
-        [*name, &capital, &name.to_ascii_uppercase()].iter().any(|name| memmem::find(bytes, name.as_bytes()).is_some())
-    });
+    let small = bytes.to_ascii_lowercase();
+    let special = LINKS.iter().chain(&["ids"]).any(|name| memmem::find(&small, name.as_bytes()).is_some());
     for item in items(bytes) {
         if !is_entry(&bytes[item.kind.0..item.kind.1]) {
             continue;
