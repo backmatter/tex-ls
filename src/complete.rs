@@ -4,6 +4,7 @@ use crate::hash::{HashedMap, hash};
 use crate::installed::Installed;
 use crate::known::{EntryType, Item, Nature, arguments, known};
 use crate::library::{NAMED, signature};
+use crate::moves::IMAGES;
 use crate::project::{File, FileId, FileKind, Project, Space};
 use crate::query::contains;
 use crate::rules::{RULES, is_fixed};
@@ -70,7 +71,6 @@ pub struct Answer<'a> {
     pub files: Option<Files>,
 }
 
-const IMAGES: &[&str] = &["pdf", "png", "jpg", "jpeg", "eps", "svg", "mps", "bmp"];
 const COLORS: &[&str] = &[
     "red",
     "green",

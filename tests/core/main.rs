@@ -895,14 +895,19 @@ fn code_stays_code_however_it_is_made() {
 #[test]
 fn files_are_looked_for_where_tex_looks() {
     let head = "\\documentclass{article}\\usepackage{graphicx}\\graphicspath{{img/}}\\begin{document}";
-    let main = format!("{head}\\input{{ch/a}}\\includegraphics{{plot}}\\includegraphics{{gone}}\\end{{document}}");
+    let main = format!(
+        "{head}\\input{{ch/a}}\\includegraphics{{plot}}\\includegraphics{{photo}}\\includegraphics{{gone}}\\end{{document}}"
+    );
     let mut made = project(&[
         ("/p/main.tex", &main),
         ("/p/ch/a.tex", "\\input{b}\\input{ch/b}\\includegraphics{near}\\includegraphics<1->[a]{example-image}"),
         ("/p/ch/b.tex", "b"),
     ]);
     assert_eq!(messages(&made).len(), 0, "nobody knows which files there are");
-    made.exists = Some(|path| ["/p/img/plot.pdf", "/p/ch/near.png"].iter().any(|there| path == Path::new(there)));
+    made.exists = Some(|path| {
+        let there = ["/p/img/plot.pdf", "/p/img/photo.bmp", "/p/ch/near.png"];
+        there.iter().any(|there| path == Path::new(there))
+    });
     let found = messages(&made);
     assert_eq!(found.len(), 3, "{found:?}");
     assert!(found.iter().any(|text| text.contains("there is no file `gone`")), "{found:?}");
