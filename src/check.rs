@@ -1,6 +1,6 @@
 //! Everything that is reported about a file. Checks of its text alone are in
 //! `rules.rs`; here are those that need the other files of its documents.
-use crate::bib::{self, Entry};
+use crate::bib::{self, Entry, Mention};
 use crate::config::Config;
 use crate::dtx;
 use crate::effects::Effects;
@@ -9,13 +9,14 @@ use crate::known::known;
 use crate::library::{Depth, Reach};
 use crate::mistakes;
 use crate::project::{File, FileId, FileKind, Project, Space, load_key};
+use crate::query::contains;
 use crate::rules::{self, Diagnostic, Fix, Page, RULES, Rule, find, report};
 use crate::scan::{Fact, Fault, Kind};
 use crate::silence::Silence;
 use crate::style;
 use crate::tokens::{Tokens, tokens};
 use memchr::memmem;
-use std::cell::OnceCell;
+use std::cell::{LazyCell, OnceCell};
 use std::collections::hash_map::Entry as Slot;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::hash::BuildHasherDefault;
@@ -940,31 +941,31 @@ impl Project {
         let runs = |rule: &str| find(rule).is_some_and(|rule| config.runs(rule));
         let titles = runs("title-capitalization");
         let encoding = runs("encoding-hints");
-        let (mut defined, mut used) = (Vec::new(), HashSet::new());
-        for entry in &entries {
-            let kind = part(entry.kind);
-            if kind.eq_ignore_ascii_case("string") {
-                defined.extend(entry.fields.iter().map(|field| field.name));
-            }
-            for field in &entry.fields {
-                for word in bib::names(part(field.correct(text))) {
-                    used.insert(part((field.value.0 + word.0, field.value.0 + word.1)).to_ascii_lowercase());
+        let strings = |text: &str, mentions: &[Mention], defined: bool| -> Vec<String> {
+            let found = mentions.iter().filter(|found| found.value.is_some() == defined);
+            found.map(|found| text[found.start..found.end].to_ascii_lowercase()).collect()
+        };
+        // Another file of the document can define a string before this one.
+        let others = || {
+            let files = self.siblings(id).into_iter().filter(|&other| other != id);
+            files.filter_map(|id| self.file(id)).filter(|file| file.kind == FileKind::Bib)
+        };
+        let theirs = LazyCell::new(|| -> HashSet<String> {
+            others().flat_map(|file| strings(&file.text, &bib::mentions(&file.text), true)).collect()
+        });
+        let mentions: Vec<Mention> = entries.iter().flat_map(|entry| entry.mentions(text)).collect();
+        if runs("unused-string") {
+            let used: HashSet<String> = strings(text, &mentions, false).into_iter().collect();
+            for found in mentions.iter().filter(|found| found.value.is_some()) {
+                let name = part((found.start, found.end));
+                if !used.contains(&name.to_ascii_lowercase()) && !others().any(|file| contains(&file.text, name)) {
+                    let range = place((found.start, found.end));
+                    out.push(report("unused-string", range, format!("nothing uses the string `{name}`")));
                 }
             }
         }
-        // Another file of the document can define a string before this one.
-        let siblings = |test: &dyn Fn(&File) -> bool| {
-            let files = self.siblings(id).into_iter().filter(|&other| other != id);
-            files.filter_map(|id| self.file(id)).filter(|file| file.kind == FileKind::Bib).any(test)
-        };
         let mut known_strings: HashSet<String> = known().strings.iter().map(|name| (*name).to_owned()).collect();
-        known_strings.extend(defined.iter().map(|&name| part(name).to_ascii_lowercase()));
-        for &name in &defined {
-            let lower = part(name).to_ascii_lowercase();
-            if !used.contains(&lower) && !siblings(&|file| file.text.to_ascii_lowercase().contains(&lower)) {
-                out.push(report("unused-string", place(name), format!("nothing uses the string `{}`", part(name))));
-            }
-        }
+        known_strings.extend(strings(text, &mentions, true));
         // What only one of the two programs accepts.
         let judged = self.documents(id).iter().any(|&document| self.documents[document as usize].has_class);
         let biblatex = self.uses_biblatex(id);
@@ -972,7 +973,7 @@ impl Project {
         let mut small: HashMap<String, (usize, usize)> = HashMap::new();
         for entry in &entries {
             let kind = part(entry.kind);
-            let special = ["string", "preamble", "comment"].iter().any(|name| kind.eq_ignore_ascii_case(name));
+            let special = !bib::is_entry(kind.as_bytes());
             // One that is never closed is reported already.
             if !special && entry.close < entry.to {
                 for mistake in bib::mistakes(text, entry).into_iter().filter(|mistake| bibtex || !mistake.old) {
@@ -1005,24 +1006,14 @@ impl Project {
                     Slot::Occupied(_) => {}
                 }
             }
-            for field in &entry.fields {
-                for word in bib::names(part(field.correct(text))) {
-                    let word = (field.value.0 + word.0, field.value.0 + word.1);
-                    let name = part(word);
-                    let lower = name.to_ascii_lowercase();
-                    let elsewhere = |file: &File| {
-                        let mut all = bib::entries(&file.text).into_iter();
-                        all.any(|entry| {
-                            let own = |range: (usize, usize)| &file.text[range.0..range.1];
-                            own(entry.kind).eq_ignore_ascii_case("string")
-                                && entry.fields.iter().any(|field| own(field.name).eq_ignore_ascii_case(name))
-                        })
-                    };
-                    if !known_strings.contains(&lower) && !siblings(&elsewhere) {
-                        out.push(report("undefined-string", place(word), format!("there is no string `{name}`")));
-                        // Once is enough for a name.
-                        known_strings.insert(lower);
-                    }
+            for found in entry.mentions(text).filter(|found| found.value.is_none()) {
+                let name = part((found.start, found.end));
+                let lower = name.to_ascii_lowercase();
+                if !known_strings.contains(&lower) && !theirs.contains(&lower) {
+                    let range = place((found.start, found.end));
+                    out.push(report("undefined-string", range, format!("there is no string `{name}`")));
+                    // Once is enough for a name.
+                    known_strings.insert(lower);
                 }
             }
             if entry.key.0 < entry.key.1 && entry.complete {
