@@ -111,9 +111,9 @@ const PARTS: &[&str] = &[
     "smallmatrix",
     "array",
 ];
-/// Lines between the rows of a table.
 const PRIME: &str = "a prime and `^` follow the same symbol";
 const PRIME_FIRST: &str = "put the prime first, as in `a'^b`";
+/// Lines between the rows of a table.
 const LINES: &[&str] = &["hline", "toprule", "midrule", "bottomrule", "cmidrule", "cline"];
 /// Commands that have read their argument before `\verb` can change how.
 const READERS: &[&str] = &[
@@ -225,8 +225,9 @@ impl<'a> Reader<'a> {
     }
 
     fn fixed(&mut self, code: &'static str, token: usize, message: impl Into<String>, new: &str) {
-        let found = self.add(code, token, message);
-        *found = found.clone().help(format!("write `{new}` for the character itself")).replace(new, false);
+        let token = &self.t.all[token];
+        let found = report(code, (token.start, token.end), message);
+        self.out.push(found.help(format!("write `{new}` for the character itself")).replace(new, false));
     }
 
     fn mark(&self, index: usize) -> Option<Mark> {
@@ -737,7 +738,7 @@ impl<'a> Reader<'a> {
     fn word(&mut self, index: usize) {
         let t = self.t;
         let name = t.word(index).expect("a word");
-        // A command that stands for `\\end{x}` is known by its other half.
+        // A command that stands for `\end{x}` is known by its other half.
         if name == "end" || t.all[index].mate != NONE {
             return;
         }
@@ -844,11 +845,12 @@ impl<'a> Reader<'a> {
             edits.extend(ends);
         }
         let message = format!("{shown} cannot stand in a frame without the option `fragile`");
-        let found = self.add("verb-in-argument", index, message);
-        *found = found.clone().edit("Make the frame fragile", edits, true);
+        let token = &self.t.all[index];
+        let found = report("verb-in-argument", (token.start, token.end), message);
+        self.out.push(found.edit("Make the frame fragile", edits, true));
     }
 
-    /// The settings behind `\\begin{frame}` and where they start, or would.
+    /// The settings behind `\begin{frame}` and where they start, or would.
     /// Slides such as `<1->` and `[<+->]` come first.
     fn frame_options(&self, frame: usize) -> Option<(Option<&'a str>, u32)> {
         let t = self.t;
@@ -1071,8 +1073,7 @@ impl<'a> Reader<'a> {
         let mut last = begin;
         let end = t.all[begin].mate as usize;
         let head = self.head(begin, name);
-        let inside: Vec<usize> = t.direct(head + 1, end).collect();
-        for index in inside {
+        for index in t.direct(head + 1, end) {
             let token = t.all[index];
             match token.mark {
                 Mark::Space | Mark::Line | Mark::Break | Mark::Comment => {
@@ -1088,13 +1089,10 @@ impl<'a> Reader<'a> {
                         if state == State::Cell && !token.is(CODE) {
                             let message = format!("`\\{word}` must come directly after the end of a row");
                             let place = t.all[last].end;
-                            let found = self.add("misplaced-table-command", index, message);
-                            let help = "end the row before with `\\\\`";
-                            *found = found.clone().help(help).edit(
-                                "End the row",
-                                vec![(place, place, " \\\\".to_owned())],
-                                true,
-                            );
+                            let edits = vec![(place, place, " \\\\".to_owned())];
+                            let found = report("misplaced-table-command", (token.start, token.end), message)
+                                .help("end the row before with `\\\\`");
+                            self.out.push(found.edit("End the row", edits, true));
                         }
                         state = State::Arguments;
                     } else if matches!(word, "tabularnewline" | "cr" | "crcr") {
@@ -1111,11 +1109,9 @@ impl<'a> Reader<'a> {
                         state = State::Unknown;
                     }
                 }
-                Mark::Open | Mark::Left if state == State::Arguments => {}
-                // `\\cmidrule(lr)`
+                Mark::Open | Mark::Left if state == State::Start => state = State::Unknown,
+                // `\cmidrule(lr)`
                 Mark::Text if state == State::Arguments && t.str(index).starts_with(['(', '[', '*', '<']) => {}
-                Mark::Open | Mark::Left if state == State::Unknown => {}
-                Mark::Open | Mark::Left => state = if state == State::Cell { State::Cell } else { State::Unknown },
                 Mark::Tab | Mark::Text | Mark::Math | Mark::Tie => state = State::Cell,
                 _ => {}
             }

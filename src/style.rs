@@ -114,7 +114,7 @@ impl<'a> Reader<'a> {
         if index == 0 || self.mark(index - 1) != Some(Mark::Script) || self.around.iter().any(special) {
             return;
         }
-        // `\\log_23` is the logarithm of 3.
+        // `\log_23` is the logarithm of 3.
         if index > 1 && matches!(t.word(index - 2), Some("log" | "lg")) {
             return;
         }
@@ -222,16 +222,9 @@ impl<'a> Reader<'a> {
             // `and ? a` shows the sign itself.
             let shown = matches!(sign, Some('?' | '!')) && self.text(index + 2).starts_with(char::is_lowercase);
             if let Some(sign) = sign.filter(|_| ends && !shown && self.goes_on(index)) {
-                let message = format!("the space before `{sign}` is printed");
-                self.add(
-                    "space-before-punctuation",
-                    place,
-                    &message,
-                    "Remove the space",
-                    vec![(place.0, place.1, String::new())],
-                );
+                self.printed_space(place, sign);
             } else if text.starts_with(')') && !text.starts_with("):") {
-                self.bracket_space(place, ')');
+                self.printed_space(place, ')');
             }
         }
         if text.ends_with('(')
@@ -240,11 +233,11 @@ impl<'a> Reader<'a> {
             && !matches!(self.mark(index + 2), Some(Mark::Comment) | None)
             && token.is(PROSE)
         {
-            self.bracket_space(place, '(');
+            self.printed_space(place, '(');
         }
     }
 
-    fn bracket_space(&mut self, place: (u32, u32), sign: char) {
+    fn printed_space(&mut self, place: (u32, u32), sign: char) {
         let side = if sign == '(' { "behind" } else { "before" };
         let message = format!("the space {side} `{sign}` is printed");
         self.add(
@@ -421,7 +414,7 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// `\\bar{i}`, where the dot stays below the bar.
+    /// `\bar{i}`, where the dot stays below the bar.
     fn accent(&mut self, index: usize, name: &str) {
         const ACCENTS: &[&str] = &["bar", "hat", "tilde", "vec", "dot", "ddot", "acute", "grave", "breve", "check"];
         let t = self.t;

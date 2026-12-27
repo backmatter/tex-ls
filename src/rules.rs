@@ -361,8 +361,8 @@ impl<'a> Checker<'a> {
     }
 
     fn fixed(&mut self, code: &'static str, token: usize, message: impl Into<String>, new: &str, safe: bool) {
-        let found = self.add(code, token, message);
-        *found = found.clone().replace(new, safe);
+        let token = &self.t.all[token];
+        self.out.push(report(code, (token.start, token.end), message).replace(new, safe));
     }
 
     fn mark(&self, index: usize) -> Option<Mark> {
@@ -441,12 +441,14 @@ impl<'a> Checker<'a> {
         let numbered = (open..close).any(|index| matches!(t.word(index), Some("eqno" | "leqno")));
         // In a line, such as in an `\mbox`, `$$` is an empty formula.
         let safe = self.around.iter().all(|around| is_page(around.owner));
-        let found = self.add("dollar-display-math", open, "`$$` is plain TeX; use `\\[` and `\\]`");
+        let place = (t.all[open].start, t.all[open].end);
+        let mut found = report("dollar-display-math", place, "`$$` is plain TeX; use `\\[` and `\\]`");
         if !numbered {
             let edits = [(open, "\\["), (close, "\\]")];
             let edits = edits.map(|(index, new)| (t.all[index].start, t.all[index].end, new.to_owned()));
-            *found = found.clone().edit("Replace with \\[ and \\]", edits.to_vec(), safe);
+            found = found.edit("Replace with \\[ and \\]", edits.to_vec(), safe);
         }
+        self.out.push(found);
     }
 
     fn leave(&mut self) {
@@ -689,10 +691,7 @@ impl<'a> Checker<'a> {
                 }
             }
             "tabular" | "tabular*" | "array" => self.columns(index, end),
-            _ if self.fixed_columns(index, name).is_some() => {
-                let (count, start) = self.fixed_columns(index, name).expect("just checked");
-                self.cells(start, end, count, name);
-            }
+            _ if let Some((count, start)) = self.fixed_columns(index, name) => self.cells(start, end, count, name),
             // Without the package, LaTeX reads on.
             "verbatim" | "verbatim*" | "comment" if (self.page.loads)("verbatim") || (self.page.loads)("comment") => {
                 let text = t.argument(end).and_then(|(_, close)| {
@@ -834,7 +833,7 @@ impl<'a> Checker<'a> {
         let Some(around) = self.around.last() else { return };
         let mark = self.mark(around.token);
         if mark == Some(Mark::Word) {
-            return self.blank_formula(index);
+            return self.blank_formula(index, around.owner);
         }
         // This one reads an empty line without an error.
         let settings = around.owner != "sisetup"
@@ -864,16 +863,21 @@ impl<'a> Checker<'a> {
             return;
         }
         if (settings || bracket) && !code && index < last {
-            let blank = self.t.str(index);
-            let new = format!("\n{}", &blank[blank.rfind(['\n', '\r']).map_or(0, |at| at + 1)..]);
-            let found = self.add("blank-line-in-keyval", index, "TeX stops at an empty line in a list of settings");
-            let edits = vec![(found.start, found.end, new)];
-            *found = found.clone().edit("Remove the empty line", edits, true);
+            self.joined("blank-line-in-keyval", index, "TeX stops at an empty line in a list of settings");
         }
     }
 
+    /// Reports an empty line that should be a usual line end.
+    fn joined(&mut self, code: &'static str, index: usize, message: impl Into<String>) {
+        let blank = self.t.str(index);
+        let new = format!("\n{}", &blank[blank.rfind(['\n', '\r']).map_or(0, |at| at + 1)..]);
+        let (start, end) = (self.t.all[index].start, self.t.all[index].end);
+        let found = report(code, (start, end), message);
+        self.out.push(found.edit("Remove the empty line", vec![(start, end, new)], true));
+    }
+
     /// An empty line in an environment that is a formula.
-    fn blank_formula(&mut self, index: usize) {
+    fn blank_formula(&mut self, index: usize, owner: &str) {
         // The others may have one between two rows.
         const FORMULAS: &[&str] = &[
             "equation",
@@ -891,16 +895,10 @@ impl<'a> Checker<'a> {
             "alignedat",
             "tikzcd",
         ];
-        let Some(around) = self.around.last() else { return };
-        let owner = around.owner;
         if !FORMULAS.contains(&owner.trim_end_matches('*')) || self.t.all[index].is(CODE) || (self.page.own)(owner) {
             return;
         }
-        let blank = self.t.str(index);
-        let new = format!("\n{}", &blank[blank.rfind(['\n', '\r']).map_or(0, |at| at + 1)..]);
-        let found = self.add("blank-line-in-formula", index, format!("TeX stops at an empty line in `{owner}`"));
-        let edits = vec![(found.start, found.end, new)];
-        *found = found.clone().edit("Remove the empty line", edits, true);
+        self.joined("blank-line-in-formula", index, format!("TeX stops at an empty line in `{owner}`"));
     }
 
     fn script(&mut self, open: usize) {
