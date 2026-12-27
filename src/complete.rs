@@ -216,6 +216,12 @@ fn rest_of_name(after: &str) -> usize {
     if next.starts_with(['}', ',', ']', '=']) { end } else { 0 }
 }
 
+/// What people fill in between `\begin{figure}` and `\end{figure}`, the file first.
+const FIGURE: &str =
+    "\\\\centering\n\t\\\\includegraphics[width=\\\\linewidth]{$1}\n\t\\\\caption{$2}\n\t\\\\label{fig:$3}$0";
+/// The caption is `${1}`, because an editor opens the list of names in a `{$1}`.
+const TABLE: &str = "\\\\centering\n\t\\\\caption{${1}}\n\t\\\\label{tab:$2}\n\t\\\\begin{tabular}{${3:lll}}\n\t\t\\\\hline\n\t\t$4 &  &  \\\\\\\\\n\t\t\\\\hline\n\t\\\\end{tabular}$0";
+
 const COUNTERS: &[&str] = &[
     "part",
     "chapter",
@@ -1182,9 +1188,14 @@ impl Project {
         let brace = if line.is_empty() { "\\}" } else { "" };
         for item in &mut out.items {
             let (nature, stops) = self.shape(id, &item.label);
-            let inner = if nature == Some(Nature::List) { "\\\\item " } else { "" };
+            let (stops, body) = match (nature, &*item.label) {
+                (Some(Nature::List), _) => (&*stops, "\\\\item $0"),
+                (_, "figure" | "figure*") => ("[tbp]", FIGURE),
+                (_, "table" | "table*") => ("[tbp]", TABLE),
+                _ => (&*stops, "$0"),
+            };
             let label = escape(&item.label);
-            item.snippet = Some(format!("{label}\\}}{stops}\n\t{inner}$0\n\\\\end{{{label}{brace}"));
+            item.snippet = Some(format!("{label}\\}}{stops}\n\t{body}\n\\\\end{{{label}{brace}"));
         }
     }
 

@@ -315,14 +315,12 @@ impl Project {
                     .or(month.then(|| format!("`{word}` is a month")))
             }
             _ => {
-                let (id, fact) = self.definitions(name.space, hash(word.as_bytes()), from).next()?;
-                let file = self.file(id)?;
-                let mut out = format!("`{}`", file.name(fact));
-                let about = self.described(file, fact);
-                if !about.is_empty() {
-                    out.push_str(&format!(" — {about}"));
-                }
-                if let Some(label) = self.number(id, fact.hash).filter(|label| !label.number.is_empty()) {
+                let about = self.about_name(name.space, hash(word.as_bytes()), from)?;
+                let mut out = about.shown();
+                let id = about.site?.file;
+                if let Some(label) =
+                    self.number(id, hash(about.name.as_bytes())).filter(|label| !label.number.is_empty())
+                {
                     out.push_str(&format!("\n\nNumber {} on page {} in the last build", label.number, label.page));
                 }
                 Some(out)

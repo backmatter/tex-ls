@@ -5,6 +5,7 @@
 //! does no IO and starts no threads. See `architecture.md`.
 #![forbid(unsafe_code)]
 
+pub mod about;
 pub mod answers;
 pub mod bib;
 pub mod browser;
@@ -31,6 +32,7 @@ mod mistakes;
 pub mod moves;
 pub mod project;
 pub mod query;
+pub mod rows;
 pub mod rules;
 pub mod scan;
 pub mod server;
@@ -41,3 +43,4 @@ pub mod text;
 pub mod tokens;
 pub mod uri;
 pub mod viewer;
+pub mod words;

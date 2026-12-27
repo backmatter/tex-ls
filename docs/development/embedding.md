@@ -66,6 +66,38 @@ because they may be in it.
 `tex-ls/discoveryNeeds` returns the files that documents load and that nobody has
 named yet: `{ "files": ["file:///paper/appendix.tex"] }`.
 
+## What a name refers to
+
+A hover is Markdown. A page that draws its own cards asks `tex-ls/about` with a
+position, or with the name of a label:
+
+```js
+ask("tex-ls/about", { textDocument: { uri }, position: { line: 8, character: 12 } });
+ask("tex-ls/about", { textDocument: { uri }, label: "fig:loss" });
+```
+
+```json
+{
+  "kind": "figure",
+  "name": "fig:loss",
+  "range": { "start": { "line": 8, "character": 9 }, "end": { "line": 8, "character": 17 } },
+  "location": { "uri": "file:///paper/results.tex", "range": {} },
+  "word": "Figure",
+  "title": "The loss of $f_\\R$ over time",
+  "macros": { "\\R": "\\mathbb{R}" },
+  "pictures": [{ "uri": "file:///paper/figures/loss.pdf", "page": 1 }]
+}
+```
+
+`kind` is `figure`, `table`, `section`, `equation`, `theorem`, `listing`, `algorithm`,
+`item`, `slide`, `entry`, `term`, `file`, `picture` or `label`. What is not known is
+left out, and `null` says that there is nothing. `title` and `text` are words without
+commands, with formulas between dollars, and `macros` are the commands of the
+project in them. `source` is the formula of an equation, or the first lines of a
+file or a program. An entry has `authors`, `year` and `venue`. A `table` has its first rows:
+`{ "header": [], "body": [[{ "text": "Ours", "columns": 1, "align": "left" }]], "rows": 83, "columns": 4 }`.
+Nothing of a picture is read, only where it is.
+
 ## What TeX wrote
 
 With the `.aux` and `.log` files of the last run, the numbers of labels are shown, and

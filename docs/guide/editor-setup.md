@@ -49,13 +49,14 @@ itself. A package that you install while it runs is noticed as well.
 - **Completion** knows what its place expects: commands, environments, labels,
   citations, packages and classes, their options, files, colors, glossary terms,
   the types, fields and strings of a bibliography, and the words behind `% !TeX` and
-  `% tex-ls`. A command of a package that
+  `% tex-ls`. A file is found by a part of its name, in subfolders as well. A command of a package that
   is not loaded adds the `\usepackage`. An environment brings its `\end`.
 - **Hover, signature help and definitions** cover your own commands and those of
   the installed packages, which are read as they are. The comment above a
   definition is shown with it. Colors and TikZ styles lead to their definition, and
   references find where they are used. A package shows what it says about itself and a
-  link to its documentation.
+  link to its documentation. A reference shows the caption, the first rows, the formula
+  or the first lines of what it refers to, and a citation its source.
 - **References, highlights and rename** follow a name through all files of its
   documents, through `xr`, `subfiles`, and commands of your own that wrap `\label`
   or `\ref`. A rename refuses a name that is taken, and one that LaTeX or a package
@@ -228,6 +229,9 @@ With formatting while typing (`textDocument/onTypeFormatting`), a new line in a 
 starts the next `\item`, one behind an `\item` without a text ends the list, and one
 behind a `\begin{...}` without its other half adds the `\end`. An `\end{...}` goes below
 its `\begin`.
+
+In an editor with snippets, choosing `figure` or `table` behind `\begin{` also writes
+the caption, the label, and the picture or the `tabular`, each with a place to fill in.
 
 An editor that knows the command `editor.action.triggerSuggest`, as VS Code does, can
 say so with `experimental.texSuggestArguments`. The completion of `\cite` then ends in
