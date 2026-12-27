@@ -347,7 +347,7 @@ impl Project {
         let name = file.str(fact);
         let mut out = match path {
             Some(path) => {
-                let purpose = crate::library::read_text(&path).and_then(|text| purpose(&text));
+                let purpose = crate::disk::read(&path).ok().and_then(|text| purpose(&text));
                 format!("{}`{}`", purpose.map_or(String::new(), |words| format!("{words}\n\n")), path.display())
             }
             None if !self.in_tex_live(fact.kind, name) => return None,

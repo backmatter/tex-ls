@@ -1,6 +1,7 @@
 //! Between the source and the PDF. Forward search starts a viewer. Inverse
 //! search is a viewer that starts `tex-ls inverse-search`, which finds the
 //! server of the project and lets the editor show the line.
+use crate::disk::variable;
 use std::hash::{BuildHasher, Hasher, RandomState};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
@@ -49,7 +50,6 @@ pub fn show(program: &str, arguments: &[String], source: &Path, pdf: &Path, line
 
 /// Where servers leave their addresses for this user.
 fn meeting(own: Option<PathBuf>) -> PathBuf {
-    let variable = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty()).map(PathBuf::from);
     let place = own.or_else(|| variable("TEX_LS_IPC_DIR"));
     place.or_else(|| Some(variable("XDG_RUNTIME_DIR")?.join("tex-ls"))).unwrap_or_else(|| {
         let user = variable("USER").or_else(|| variable("USERNAME")).unwrap_or_default();

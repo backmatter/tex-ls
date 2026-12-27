@@ -87,11 +87,16 @@ pub fn exists() -> Option<fn(&Path) -> bool> {
     std::env::var_os("TEXINPUTS").is_none_or(|paths| paths.is_empty()).then_some(|path: &Path| path.is_file())
 }
 
-fn modified(path: &Path) -> Option<SystemTime> {
+/// A path in an environment variable, unless that is empty.
+pub(crate) fn variable(name: &str) -> Option<PathBuf> {
+    std::env::var_os(name).filter(|value| !value.is_empty()).map(PathBuf::from)
+}
+
+pub(crate) fn modified(path: &Path) -> Option<SystemTime> {
     std::fs::metadata(path).ok()?.modified().ok()
 }
 
-fn read(path: &Path) -> std::io::Result<String> {
+pub(crate) fn read(path: &Path) -> std::io::Result<String> {
     let bytes = std::fs::read(path)?;
     // Offsets are 32 bits wide, and Latin-1 sources still need navigation.
     if bytes.len() >= u32::MAX as usize {
@@ -163,7 +168,6 @@ fn has_document(folder: &Path, inner: &Path) -> bool {
 
 /// The settings of a user for projects without their own.
 fn personal() -> Option<PathBuf> {
-    let variable = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty()).map(PathBuf::from);
     let folders = [
         variable("XDG_CONFIG_HOME"),
         std::env::home_dir().map(|home| home.join(".config")),
@@ -347,16 +351,16 @@ impl Disk {
     fn settled(&mut self, project: &mut Project, folder: &Path) -> Patterns {
         let mut patterns = Patterns::default();
         let mut above: Vec<&Path> = Vec::new();
+        // Without a repository, nothing says where a project starts.
+        let mut repository = None;
         for folder in folder.ancestors() {
             above.push(folder);
             if folder.join(".git").exists() {
+                repository = Some(folder);
                 break;
             }
         }
-        // Without a repository, nothing says where a project starts.
-        let bounded = above.last().is_some_and(|top| top.join(".git").exists());
-        if bounded {
-            let top = above[above.len() - 1];
+        if let Some(top) = repository {
             if let Ok(text) = std::fs::read_to_string(top.join(".git/info/exclude")) {
                 patterns.add(top, text.lines());
             }
@@ -376,11 +380,15 @@ impl Disk {
         };
         if let Some(config) = config {
             patterns.add(base, config.exclude.iter().map(String::as_str));
-            self.seen.insert(config.source.clone(), modified(&config.source));
-            let place = config.folder.clone();
-            project.configure(&place, Some(config));
+            self.adopt(project, config);
         }
         patterns
+    }
+
+    fn adopt(&mut self, project: &mut Project, config: Config) {
+        self.seen.insert(config.source.clone(), modified(&config.source));
+        let folder = config.folder.clone();
+        project.configure(&folder, Some(config));
     }
 
     /// Takes over what a search found, and returns the files that are new.
@@ -390,9 +398,7 @@ impl Disk {
             self.seen.insert(folder, time);
         }
         for config in found.configs {
-            self.seen.insert(config.source.clone(), modified(&config.source));
-            let folder = config.folder.clone();
-            project.configure(&folder, Some(config));
+            self.adopt(project, config);
         }
         let mut files = found.files;
         files.retain(|path| project.id(path).is_none());
