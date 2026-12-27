@@ -73,13 +73,10 @@ jobs:
             python3 scripts/package_release.py --source source --target "$target" --tag "$RELEASE_TAG"
           done
       - uses: voidzero-dev/setup-vp@v1.21.2
-        if: hashFiles('source/editors/vscode/pnpm-lock.yaml') != ''
         with:
-          node-version: '26'
           working-directory: source/editors/vscode
           cache: true
       - name: Package VS Code extension
-        if: hashFiles('source/editors/vscode/pnpm-lock.yaml') != ''
         working-directory: source/editors/vscode
         shell: bash
         env:
@@ -115,7 +112,12 @@ jobs:
           path: dist
           merge-multiple: true
       - name: Prepare installers and checksums
-        run: python3 scripts/prepare_release_assets.py "$RELEASE_TAG" dist
+        run: |
+          for file in install.sh install.ps1; do
+            sed "s/@TAG@/$RELEASE_TAG/g" "distribution/$file" > "dist/$file"
+          done
+          cd dist
+          sha256sum install.* tex-ls-* > SHA256SUMS
       - name: Upload to existing release
         run: |
           gh release view "$RELEASE_TAG"

@@ -48,7 +48,7 @@ fn key(bytes: &[u8], open: usize) -> Range {
     (start, end)
 }
 
-fn is_entry(kind: &[u8]) -> bool {
+pub fn is_entry(kind: &[u8]) -> bool {
     let special: [&[u8]; 3] = [b"comment", b"preamble", b"string"];
     !special.iter().any(|name| kind.eq_ignore_ascii_case(name))
 }
@@ -57,10 +57,8 @@ pub fn scan(text: &str) -> Scan {
     let bytes = text.as_bytes();
     let mut out = Scan { lines: line_starts(bytes), ..Scan::default() };
     // Few files have such fields, and reading all of them takes time.
-    let special = LINKS.iter().chain(&["ids"]).any(|name| {
-        let capital = format!("{}{}", name[..1].to_ascii_uppercase(), &name[1..]);
-        [*name, &capital, &name.to_ascii_uppercase()].iter().any(|name| memmem::find(bytes, name.as_bytes()).is_some())
-    });
+    let small = bytes.to_ascii_lowercase();
+    let special = LINKS.iter().chain(&["ids"]).any(|name| memmem::find(&small, name.as_bytes()).is_some());
     for item in items(bytes) {
         if !is_entry(&bytes[item.kind.0..item.kind.1]) {
             continue;
@@ -483,20 +481,21 @@ pub struct Mention {
     pub value: Option<Range>,
 }
 
-pub fn mentions(text: &str) -> Vec<Mention> {
-    let mut out = Vec::new();
-    for entry in entries(text) {
-        let defines = text[entry.kind.0..entry.kind.1].eq_ignore_ascii_case("string");
-        for field in &entry.fields {
-            if defines {
-                out.push(Mention { start: field.name.0, end: field.name.1, value: Some(field.value) });
-            }
-            let shift = field.value.0;
-            let used = names(&text[field.value.0..field.correct(text).1]);
-            out.extend(used.map(|(start, end)| Mention { start: shift + start, end: shift + end, value: None }));
-        }
+impl Entry {
+    pub fn mentions(&self, text: &str) -> impl Iterator<Item = Mention> {
+        let defines = text[self.kind.0..self.kind.1].eq_ignore_ascii_case("string");
+        self.fields.iter().flat_map(move |field| {
+            let (name, shift) = (field.name, field.value.0);
+            let defined = defines.then_some(Mention { start: name.0, end: name.1, value: Some(field.value) });
+            let used = names(&text[shift..field.correct(text).1]);
+            let used = used.map(move |(start, end)| Mention { start: shift + start, end: shift + end, value: None });
+            defined.into_iter().chain(used)
+        })
     }
-    out
+}
+
+pub fn mentions(text: &str) -> Vec<Mention> {
+    entries(text).iter().flat_map(|entry| entry.mentions(text)).collect()
 }
 
 /// Web addresses in the fields of entries, and where they are.

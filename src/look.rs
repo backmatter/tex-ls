@@ -209,7 +209,7 @@ impl Project {
                         listing::paint(language, &word[from..], token.start as usize + from, &mut push);
                     }
                 }
-                Mark::Raw if !word.contains(['\n', '\r']) => {
+                Mark::Raw => {
                     // The signs around it are not part of `\verb|text|`.
                     let framed = tokens.word(index.wrapping_sub(1)).is_some() && word.len() > 1;
                     let frame = if framed { word.chars().next().map_or(0, char::len_utf8) as u32 } else { 0 };
@@ -237,8 +237,7 @@ impl Project {
         let own = if raw.trim_start().starts_with(['[', '{']) { first } else { 0 };
         let head = &text[from..start + own];
         let name = listing::named(head).or_else(|| {
-            let mut files = self.siblings(id).into_iter().filter_map(|id| self.file(id));
-            files.find_map(|file| {
+            self.beside(id).find_map(|file| {
                 let at = memmem::rfind(file.text.as_bytes(), b"\\lstset{")?;
                 listing::option(file.text[at..].split("\n\n").next()?)
             })
@@ -276,8 +275,8 @@ impl Project {
                 out.push((heading.from, next.map_or(file.text.len() as u32, |fact| fact.from)));
             }
         }
-        out.push((0, file.text.len() as u32));
         out.retain(|(from, to)| *from <= at && at <= *to && from < to);
+        out.push((0, file.text.len() as u32));
         out.sort_unstable_by_key(|(from, to)| (to - from, *from));
         // Each one has to contain the one before.
         let mut kept: Vec<(u32, u32)> = Vec::new();

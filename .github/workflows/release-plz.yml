@@ -68,11 +68,16 @@ jobs:
           persist-credentials: false
           token: ${{ github.token }}
 
-      - name: Prepare release dependency resolution
+      # release-plz packages the last release. With `publish = false`, Cargo does
+      # not find tex-ls there for tex-ls-browser.
+      - name: Say where the last release of tex-ls is
         env:
           RELEASE_CARGO_HOME: ${{ runner.temp }}/release-cargo
         run: |
-          python3 scripts/prepare_release_resolution.py --output "$RELEASE_CARGO_HOME/config.toml"
+          tag=$(git describe --tags --abbrev=0 --match 'v*')
+          mkdir -p "$RELEASE_CARGO_HOME"
+          printf '[patch.crates-io]\ntex-ls = { git = "https://github.com/%s", tag = "%s" }\n' "$GITHUB_REPOSITORY" "$tag" > "$RELEASE_CARGO_HOME/config.toml"
+          # The action installs release-plz there.
           echo "$RELEASE_CARGO_HOME/bin" >> "$GITHUB_PATH"
 
       - name: Open or update release PR
@@ -95,9 +100,8 @@ jobs:
 
       - name: Synchronize bundled extension
         if: steps.release-pr.outputs.prs_created == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
+          # Cargo.lock still names the patch that release-plz needed.
           cargo update --workspace
           python3 scripts/sync_release_versions.py --write --changelog
           git add Cargo.lock editors/vscode/package.json editors/vscode/CHANGELOG.md
@@ -113,10 +117,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_PR_NUMBER: ${{ fromJSON(steps.release-pr.outputs.pr).number }}
-        run: |
-          if [[ "$(gh pr view "$RELEASE_PR_NUMBER" --json isDraft --jq .isDraft)" == true ]]; then
-            gh pr ready "$RELEASE_PR_NUMBER"
-          fi
+        run: gh pr ready "$RELEASE_PR_NUMBER"
 
       # Events from github.token do not start pull_request workflows.
       - name: Check the release PR

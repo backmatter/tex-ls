@@ -3,6 +3,7 @@
 //! with blanks where the other one is, so that every offset is one of the file.
 use crate::rules::{Diagnostic, report};
 use crate::scan::{Scan, Wrappers, scan, scan_short};
+use crate::text::is_escaped;
 
 pub struct Halves {
     /// The documentation, and the document that prints it.
@@ -94,8 +95,7 @@ pub fn halves(text: &str) -> Halves {
         let mut rest = line[margin..].to_owned();
         if is_text {
             let bytes = &line.as_bytes()[margin..];
-            let escaped = |at: usize| bytes[..at].iter().rev().take_while(|&&byte| byte == b'\\').count() % 2 == 1;
-            for at in memchr::memchr_iter(b'%', bytes).filter(|&at| !escaped(at)) {
+            for at in memchr::memchr_iter(b'%', bytes).filter(|&at| !is_escaped(bytes, at)) {
                 rest.replace_range(at..=at, " ");
             }
             if let Some(at) = rest.find("^^A") {

@@ -5,7 +5,11 @@ import { defineConfig } from "vite-plus";
 // Bundled packages ship without their own directories, so collect their license texts.
 const thirdPartyNotices = {
   name: "third-party-notices",
-  generateBundle(_: unknown, bundle: Record<string, { moduleIds?: string[] }>) {
+  generateBundle(
+    this: { emitFile(file: { type: "asset"; fileName: string; source: string }): unknown },
+    _: unknown,
+    bundle: Record<string, { moduleIds?: string[] }>,
+  ) {
     const packages = new Map<string, string>();
     for (const chunk of Object.values(bundle)) {
       for (const id of chunk.moduleIds ?? []) {
@@ -25,7 +29,7 @@ const thirdPartyNotices = {
     }
     const notices = [...packages].sort(([a], [b]) => a.localeCompare(b))
       .map(([name, text]) => `${name}\n\n${text}`).join(`\n\n${"-".repeat(72)}\n\n`);
-    (this as any).emitFile({
+    this.emitFile({
       type: "asset",
       fileName: "THIRD-PARTY-NOTICES.txt",
       source: `tex-ls VS Code extension: bundled dependency notices\n\n${notices}\n`,
@@ -38,11 +42,8 @@ export default defineConfig({
   pack: {
     entry: { extension: "src/extension.ts" },
     format: "cjs",
-    platform: "node",
     target: "node20",
-    outDir: "dist",
     fixedExtension: false,
-    dts: false,
     deps: {
       neverBundle: ["vscode"],
       onlyBundle: [

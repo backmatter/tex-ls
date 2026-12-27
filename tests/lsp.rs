@@ -1,4 +1,7 @@
 //! One session against the real binary, as an editor would run it.
+mod common;
+
+use common::Folder;
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -9,7 +12,7 @@ struct Client {
     child: Child,
     input: ChildStdin,
     messages: Receiver<Value>,
-    folder: std::path::PathBuf,
+    folder: Folder,
     shown: std::collections::BTreeMap<String, Vec<String>>,
     next: u32,
 }
@@ -36,21 +39,16 @@ impl Client {
     }
 
     fn with(name: &str, files: &[(&str, &str)], capabilities: Value, options: Value) -> Self {
-        let folder = std::env::temp_dir().join(format!("tex-ls-{name}-{}", std::process::id()));
-        for (path, text) in files {
-            let path = folder.join(path);
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(path, text).unwrap();
-        }
+        let folder = Folder::new(name, files);
+        let mut command = Command::new(env!("CARGO_BIN_EXE_tex-ls"));
+        command.env("TEX_LS_IPC_DIR", folder.join("ipc"));
+        Self::start(folder, command, capabilities, options)
+    }
+
+    fn start(folder: Folder, mut command: Command, capabilities: Value, options: Value) -> Self {
         // Without a TeX installation the result is the same on every machine.
-        let mut child = Command::new(env!("CARGO_BIN_EXE_tex-ls"))
-            .arg("lsp")
-            .env("PATH", "")
-            .env("TEX_LS_IPC_DIR", folder.join("ipc"))
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
+        command.arg("lsp").env("PATH", "").stdin(Stdio::piped()).stdout(Stdio::piped());
+        let mut child = command.spawn().unwrap();
         let input = child.stdin.take().unwrap();
         let mut output = BufReader::new(child.stdout.take().unwrap());
         let (sender, messages) = channel();
@@ -145,24 +143,44 @@ impl Client {
         self.ask("shutdown", Value::Null).unwrap();
         self.tell("exit", Value::Null);
         assert!(self.child.wait().unwrap().success());
-        std::fs::remove_dir_all(&self.folder).unwrap();
+    }
+}
+
+/// Windows deletes no folder that the server still uses.
+impl Drop for Client {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
     }
 }
 
 #[test]
 fn a_file_opened_without_a_project_brings_its_document() {
-    let mut client = Client::new("alone", FILES, json!({}));
-    client.ask("shutdown", Value::Null).unwrap();
-    client.tell("exit", Value::Null);
-    client.child.wait().unwrap();
-    let folder = client.folder.clone();
+    let folder = Folder::new("alone", FILES);
     let mut alone = Client::new("alone-home", &[], json!({}));
     let uri = texls::uri::to_uri(&folder.join("c/a.tex"));
     alone.tell("textDocument/didOpen", json!({"textDocument": {"uri": uri, "languageId": "latex", "version": 1, "text": FILES[1].1.replace("s:b", "s:c")}}));
     alone.wait("a.tex", &["1 there is no label `s:c`"]);
-    std::fs::remove_dir_all(folder).unwrap();
-    std::fs::create_dir_all(&alone.folder).unwrap();
     alone.close();
+}
+
+#[test]
+fn settings_of_a_file_outside_of_the_folders_can_change() {
+    let mut client = Client::new("outside-home", &[("other.tex", "")], json!({}));
+    let folder = Folder::new("outside", &[("tex-ls.toml", "")]);
+    let settings = folder.join("tex-ls.toml");
+    let text = "\\documentclass{article}\\begin{document}\n\\ref{x}\\end{document}\n";
+    let uri = texls::uri::to_uri(&folder.join("a.tex"));
+    client.tell(
+        "textDocument/didOpen",
+        json!({"textDocument": {"uri": uri, "languageId": "latex", "version": 1, "text": text}}),
+    );
+    client.wait("a.tex", &["1 there is no label `x`"]);
+    std::fs::write(&settings, "[lint]\nignore = [\"undefined-reference\"]\n").unwrap();
+    let change = json!({"uri": texls::uri::to_uri(&settings), "type": 2});
+    client.tell("workspace/didChangeWatchedFiles", json!({"changes": [change]}));
+    client.wait("a.tex", &[]);
+    client.close();
 }
 
 const FILES: &[(&str, &str)] = &[
@@ -232,13 +250,16 @@ fn a_session_answers_and_reports_files_that_are_not_open() {
 
 #[test]
 fn a_client_without_file_events_still_sees_changes_on_disk() {
-    let mut client = Client::new("disk", FILES, json!({}));
+    let files = [FILES, &[(".gitignore", "made/\n"), ("c/made/old.tex", "\\section{Old}\n")]].concat();
+    let mut client = Client::new("disk", &files, json!({}));
     let query = client.at("c/a.tex", 1, 11);
     assert_eq!(client.ask("textDocument/definition", query.clone()).unwrap().as_array().unwrap().len(), 1);
     std::fs::remove_file(client.folder.join("c/b.tex")).unwrap();
     std::thread::sleep(std::time::Duration::from_millis(1100));
     assert_eq!(client.ask("textDocument/definition", query).unwrap(), json!([]));
     client.wait("main.tex", &["4 there is no file `c/b`"]);
+    let hidden = client.ask("workspace/symbol", json!({"query": "Old"})).unwrap();
+    assert_eq!(hidden, json!([]), "the folder that changed has one that is left out");
     client.close();
 }
 
@@ -344,7 +365,7 @@ fn a_viewer_and_the_editor_find_each_other() {
     // The same folder by another name, and a file of somebody else.
     let link = client.folder.with_extension("link");
     let _ = std::fs::remove_file(&link);
-    std::os::unix::fs::symlink(&client.folder, &link).unwrap();
+    std::os::unix::fs::symlink(&*client.folder, &link).unwrap();
     assert!(inverse(&link.join("c/a.tex")));
     std::fs::remove_file(&link).unwrap();
     let other = client.folder.with_extension("tex");
@@ -352,6 +373,29 @@ fn a_viewer_and_the_editor_find_each_other() {
     assert!(!inverse(&other));
     std::fs::remove_file(&other).unwrap();
     client.close();
+}
+
+/// Everybody can write into the folder for temporary files.
+#[cfg(unix)]
+#[test]
+fn an_address_is_not_left_where_a_link_leads() {
+    let left = |is_link: bool| {
+        let folder = Folder::new("address", &[]);
+        let place = folder.join("tex-ls-me");
+        if is_link {
+            std::fs::create_dir(folder.join("other")).unwrap();
+            std::os::unix::fs::symlink(folder.join("other"), &place).unwrap();
+        }
+        let mut command = Command::new(env!("CARGO_BIN_EXE_tex-ls"));
+        command.env("TMPDIR", &*folder).env("USER", "me").env_remove("XDG_RUNTIME_DIR").env_remove("TEX_LS_IPC_DIR");
+        let client = json!({"window": {"showDocument": {"support": true}}});
+        let mut client = Client::start(folder, command, client, Value::Null);
+        client.ask("workspace/symbol", json!({"query": ""})).unwrap();
+        let files = std::fs::read_dir(place).unwrap().count();
+        client.close();
+        files
+    };
+    assert_eq!((left(false), left(true)), (1, 0));
 }
 
 #[test]
@@ -389,8 +433,7 @@ fn a_hint_in_the_file_names_its_document() {
         ),
         ("shared/text/part.tex", "% !TeX root = ../../paper/main\n\\ref{x}\\ref{y}\n"),
     ];
-    let project = Client::new("hint", files, json!({}));
-    let folder = project.folder.clone();
+    let folder = Folder::new("hint", files);
     let mut client = Client::new("hint-home", &[("other.tex", "")], json!({}));
     let uri = texls::uri::to_uri(&folder.join("shared/text/part.tex"));
     client.tell(
@@ -399,7 +442,6 @@ fn a_hint_in_the_file_names_its_document() {
     );
     client.wait("part.tex", &["1 there is no label `y`"]);
     client.close();
-    project.close();
 }
 
 #[test]

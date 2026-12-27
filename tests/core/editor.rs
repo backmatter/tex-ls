@@ -1,10 +1,11 @@
 //! What an editor asks for while someone writes, on files in memory. This is
 //! also the way in which a web page uses the server.
+use super::package;
 use serde_json::{Value, json};
 use std::path::Path;
 use texls::browser::Browser;
 use texls::build::{Build, bibliography, labels, messages};
-use texls::library::{KERNEL, Summary};
+use texls::library::KERNEL;
 
 struct Editor(Browser);
 
@@ -49,12 +50,10 @@ impl Editor {
         let project = &mut self.0.session.project;
         project.install(None);
         project.join();
-        let read =
-            |name: &str, text: &str| (name.to_owned(), Some(Summary::of(Path::new(&format!("/tex/{name}")), text)));
         project.learn(vec![
-            read(KERNEL, "\\def\\documentclass{}\\def\\section{}\\def\\textbf{}"),
-            read("article.cls", ""),
-            read("amsmath.sty", "% math\n\\newcommand{\\dfrac}[2]{}\n\\newenvironment{gather}{}{}"),
+            package(KERNEL, "\\def\\documentclass{}\\def\\section{}\\def\\textbf{}"),
+            package("article.cls", ""),
+            package("amsmath.sty", "% math\n\\newcommand{\\dfrac}[2]{}\n\\newenvironment{gather}{}{}"),
         ]);
     }
 
@@ -65,6 +64,20 @@ impl Editor {
 
     fn ask(&mut self, method: &str, params: Value) -> Value {
         self.try_ask(method, params).unwrap()
+    }
+
+    /// The kind and the text of each semantic token.
+    fn painted(&mut self, path: &str, text: &str) -> Vec<(&'static str, String)> {
+        let answer = self.about("semanticTokens/full", path, json!({}));
+        let legend = &self.0.session.client.legend.types;
+        let (mut line, mut column, mut out) = (0, 0, Vec::new());
+        for piece in answer["data"].as_array().unwrap().chunks(5) {
+            let [down, right, length, kind] = [0, 1, 2, 3].map(|index| piece[index].as_u64().unwrap() as usize);
+            (line, column) = (line + down, if down > 0 { right } else { column + right });
+            let shown = text.lines().nth(line).unwrap().chars().skip(column).take(length).collect();
+            out.push((legend[kind], shown));
+        }
+        out
     }
 
     fn open(&mut self, path: &str, text: &str) {
@@ -384,7 +397,7 @@ fn colors_are_sent_whole_and_then_as_changes() {
 
 #[test]
 fn the_outline_shows_what_the_settings_ask_for() {
-    let text = "\\newtheorem{theorem}{Theorem}\\begin{document}\\section{A}\\begin{figure}\\caption{Plot}\\end{figure}\\begin{theorem}[Main]\\end{theorem}\\begin{equation}\\label{e}\\end{equation}\\begin{itemize}\\item one\\end{itemize}\\begin{sidebar}\\end{sidebar}\\end{document}";
+    let text = "\\newtheorem{theorem}{Theorem}\\begin{document}\\section{A}\\begin{figure}\\caption{Plot}\\end{figure}\\begin{table}\\captionsetup{font=small}\\caption{Numbers}\\end{table}\\begin{figure}\\caption{\\captionfont Big}\\end{figure}\\begin{frame}<1->[fragile]{The \\textbf{x} case}\\end{frame}\\begin{theorem}[Main]\\end{theorem}\\begin{equation}\\label{e}\\end{equation}\\begin{itemize}\\item one\\end{itemize}\\begin{sidebar}\\end{sidebar}\\end{document}";
     fn names(symbols: &Value, out: &mut Vec<String>) {
         for symbol in symbols.as_array().unwrap() {
             out.push(
@@ -403,7 +416,12 @@ fn the_outline_shows_what_the_settings_ask_for() {
         out.join(" | ")
     };
     let usual = shown(Value::Null);
-    assert!(usual.contains("A | figure: Plot | Theorem: Main") && !usual.contains("one"), "{usual}");
+    assert!(
+        usual.contains(
+            "A | figure: Plot | table: Numbers | figure: \\captionfont Big | The \\textbf{x} case | Theorem: Main"
+        ) && !usual.contains("one"),
+        "{usual}"
+    );
     let less = shown(json!({"outline": {"floats": false, "theorems": false, "items": true}}));
     assert!(!less.contains("Plot") && !less.contains("Main") && less.contains("one"), "{less}");
     let named = shown(json!({"outline": {"environments": true, "environmentNames": {"sidebar": "Side note"}}}));
@@ -568,6 +586,16 @@ fn loads_follow_files_that_move() {
 }
 
 #[test]
+fn a_bibliography_outside_of_the_project_is_found() {
+    let mut editor = Editor::new();
+    editor.ask("tex-ls/registerFile", json!({"uri": uri("refs.bib")}));
+    editor.open("main.tex", "\\bibliography{refs}\n");
+    assert_eq!(editor.about("documentLink", "main.tex", json!({}))[0]["target"], uri("refs.bib"));
+    let place = json!({"position": {"line": 0, "character": 16}});
+    assert_eq!(editor.about("definition", "main.tex", place)[0]["uri"], uri("refs.bib"));
+}
+
+#[test]
 fn own_macros_load_files() {
     let mut editor = Editor::new();
     let head = "\\documentclass{article}\\usepackage{graphicx}\n\\newcommand{\\chap}[1]{\\input{parts/#1}}\n\\newcommand{\\pic}[2][5cm]{\\includegraphics[width=#1]{img/#2.png}}\n\\begin{document}\n";
@@ -601,8 +629,12 @@ fn fields_and_units_explain_themselves() {
     let mut editor = Editor::new();
     let hover = editor.here("hover", "a.bib", "@book{a, publ¦isher = {B}}\n");
     assert!(hover["contents"]["value"].as_str().unwrap().contains("publish"), "{hover}");
-    let head = "\\documentclass{article}\\usepackage{siunitx}\\DeclareSIUnit{\\turn}{tr}\\begin{document}";
-    for (text, some) in [("\\qty{3}{\\kilo\\met¦re}", "m"), ("\\qty{3}{\\tu¦rn}", "tr")] {
+    let head = "\\documentclass{article}\\usepackage{siunitx}\\DeclareSIUnit{\\turn}{tr}\n\\DeclareSIUnit\\atmosphere{\\text{atm}} % old\n\\begin{document}";
+    for (text, some) in [
+        ("\\qty{3}{\\kilo\\met¦re}", "m"),
+        ("\\qty{3}{\\tu¦rn}", "tr"),
+        ("\\qty{3}{\\atmo¦sphere}", "\\atmosphere{\\text{atm}}\n"),
+    ] {
         let hover = editor.here("hover", "main.tex", &format!("{head}{text}"));
         assert!(hover["contents"]["value"].as_str().unwrap_or_default().contains(some), "{text}: {hover}");
     }
@@ -690,6 +722,21 @@ fn a_document_without_a_file_works_like_any_other() {
 }
 
 #[test]
+fn documents_without_a_file_stay_apart() {
+    let mut editor = Editor::new();
+    let name = |number: u32| json!({"uri": format!("untitled:Untitled-{number}"), "languageId": "latex", "version": 1, "text": format!("\\section{{S{number}}}\n")});
+    let mut tell =
+        |method: &str, number| editor.ask(&format!("textDocument/{method}"), json!({"textDocument": name(number)}));
+    tell("didOpen", 1);
+    tell("didOpen", 2);
+    tell("didClose", 1);
+    tell("didOpen", 3);
+    for number in [2, 3] {
+        assert_eq!(tell("documentSymbol", number)[0]["name"], format!("S{number}"));
+    }
+}
+
+#[test]
 fn a_search_for_nothing_finds_everything() {
     let mut editor = Editor::new();
     editor.open("main.tex", &(0..400).map(|index| format!("\\section{{S{index}}}\n")).collect::<String>());
@@ -761,11 +808,20 @@ fn a_build_gives_numbers_and_messages() {
     let hover = editor.about("hover", "main.tex", json!({"position": {"line": 2, "character": 10}}));
     assert!(hover["contents"]["value"].as_str().unwrap().contains("Number 1.2 on page 7 in the last build"), "{hover}");
 
-    let found = editor.about("diagnostic", "main.tex", json!({}));
-    let from_tex =
-        found["items"].as_array().unwrap().iter().find(|item| item["source"] == "tex").expect("a message of TeX");
-    assert_eq!(from_tex["range"]["start"]["line"], 2);
-    assert!(from_tex["message"].as_str().unwrap().contains("Undefined control sequence"));
+    let from_tex = |editor: &mut Editor| {
+        let found = editor.about("diagnostic", "main.tex", json!({}));
+        let item = found["items"].as_array().unwrap().iter().find(|item| item["source"] == "tex").cloned();
+        let item = item.expect("a message of TeX");
+        assert_eq!(item["range"]["start"]["line"], 2);
+        assert!(item["message"].as_str().unwrap().contains("Undefined control sequence"));
+    };
+    from_tex(&mut editor);
+    // The text stays as TeX has read it if another file says what `\foo` is
+    // like, and if its window is closed.
+    editor.open("own.tex", "\\newcommand{\\foo}[1]{\\ref{#1}}\n");
+    from_tex(&mut editor);
+    editor.about("didClose", "main.tex", json!({}));
+    from_tex(&mut editor);
 }
 
 #[test]
@@ -901,23 +957,9 @@ fn text_is_painted_by_what_it_is() {
         editor.ask("tex-ls/registerFile", json!({"uri": uri(path)}));
     }
     editor.open("main.tex", text);
-    let legend = editor.0.session.client.legend.types.clone();
-    let data = editor.about("semanticTokens/full", "main.tex", json!({}));
-    let numbers: Vec<usize> =
-        data["data"].as_array().unwrap().iter().map(|number| number.as_u64().unwrap() as usize).collect();
-    let lines: Vec<&str> = text.split('\n').collect();
-    let (mut line, mut column) = (0, 0);
-    let mut of = |kind: &str| {
-        (line, column) = (0, 0);
-        let mut out = Vec::new();
-        for piece in numbers.chunks(5) {
-            column = if piece[0] > 0 { piece[1] } else { column + piece[1] };
-            line += piece[0];
-            if legend[piece[3]] == kind {
-                out.push(&lines[line][column..column + piece[2]]);
-            }
-        }
-        out
+    let painted = editor.painted("main.tex", text);
+    let of = |wanted: &str| {
+        painted.iter().filter(|(kind, _)| *kind == wanted).map(|(_, text)| text.as_str()).collect::<Vec<_>>()
     };
     assert_eq!(
         of("macro"),
@@ -988,17 +1030,9 @@ fn listings_have_the_colors_of_their_language() {
     let colors = |capabilities: &Value, text: &str| {
         let mut editor = Editor::with(Value::Null, capabilities.clone());
         editor.open("main.tex", text);
-        let answer = editor.about("semanticTokens/full", "main.tex", json!({}));
-        let legend = editor.0.session.client.legend.types.clone();
-        let (mut line, mut column, mut out) = (0, 0, Vec::new());
-        for piece in answer["data"].as_array().unwrap().chunks(5) {
-            let [down, right, length, kind] = [0, 1, 2, 3].map(|index| piece[index].as_u64().unwrap() as usize);
-            (line, column) = (line + down, if down > 0 { right } else { column + right });
-            let shown = text.lines().nth(line).unwrap().chars().skip(column).take(length).collect::<String>();
-            out.push((legend[kind], shown));
-        }
-        out.retain(|(kind, _)| matches!(*kind, "keyword" | "string" | "comment" | "number"));
-        out.into_iter().map(|(kind, text)| format!("{kind}: {text}")).collect::<Vec<_>>()
+        let mut painted = editor.painted("main.tex", text);
+        painted.retain(|(kind, _)| matches!(*kind, "keyword" | "string" | "comment" | "number"));
+        painted.into_iter().map(|(kind, text)| format!("{kind}: {text}")).collect::<Vec<_>>()
     };
     let python = "\\begin{lstlisting}[language=Python]\nif don't == f'a\\'b': # é\n  \"\"\"x\n  y\"\"\" 0x1f\n\\end{lstlisting}\n";
     let wanted =
@@ -1320,6 +1354,15 @@ fn a_selection_grows_by_whole_commands() {
         range = &range["parent"];
     }
     assert_eq!(shown, ["b", "{b}", "\\frac{b}{c}", "\\frac{b}{c} d", "all"]);
+
+    // Each position has an answer, even where nothing can be selected.
+    editor.open("empty.tex", "");
+    let start = json!({"line": 0, "character": 0});
+    let nothing = json!({"range": {"start": start, "end": start}});
+    let answer = editor.about("selectionRange", "empty.tex", json!({"positions": [start, start]}));
+    assert_eq!(answer, json!([nothing, nothing]));
+    let wrong = json!({"textDocument": {"uri": uri("a.tex")}, "positions": [start, {}]});
+    assert!(editor.try_ask("textDocument/selectionRange", wrong).is_err());
 }
 
 #[test]

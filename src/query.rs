@@ -6,6 +6,7 @@ use crate::hash::hash;
 use crate::known::{Nature, known};
 use crate::project::{File, FileId, FileKind, Project, Space};
 use crate::scan::{Fact, Kind, MADE};
+use crate::text::{group, is_escaped};
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::PoisonError;
@@ -115,17 +116,14 @@ fn caption(file: &File, begin: usize) -> Option<&str> {
         }
     }
     let body = file.text.get(start..end)?;
-    let mut rest = body[body.find("\\caption")? + 8..].trim_start_matches('*');
+    // And not `\captionsetup`.
+    let is_whole = |rest: &&str| !rest.starts_with(|next: char| next.is_ascii_alphabetic());
+    let mut after = body.match_indices("\\caption").map(|(at, name)| &body[at + name.len()..]);
+    let mut rest = after.find(is_whole)?.trim_start_matches('*');
     if rest.starts_with('[') {
         rest = &rest[rest.find(']')? + 1..];
     }
-    let rest = rest.trim_start().strip_prefix('{')?;
-    let mut depth = 1;
-    let close = rest.bytes().position(|byte| {
-        depth += i32::from(byte == b'{') - i32::from(byte == b'}');
-        depth == 0
-    });
-    close.map(|close| &rest[..close])
+    group(rest.trim_start()).map(|(caption, _)| caption)
 }
 
 /// Whether squashing would leave the text as it is.
@@ -388,7 +386,7 @@ impl Project {
             let ends = |end: usize| !file.text.as_bytes().get(end).is_some_and(u8::is_ascii_alphabetic);
             for (at, _) in file.text.match_indices(&format!("\\{word}")) {
                 let end = at + 1 + word.len();
-                if ends(end) && !file.text[..at].ends_with('\\') {
+                if ends(end) && !is_escaped(file.text.as_bytes(), at) {
                     sites.push(Site { file: id, start: at as u32 + 1, end: end as u32, definition: false });
                 }
             }
@@ -705,9 +703,16 @@ impl Project {
             return Some(title.as_str().into());
         }
         if name == "frame" {
-            let rest = file.text[begin.to as usize..].trim_start();
-            let title = rest.strip_prefix('{').and_then(|rest| rest.split('}').next());
-            return shown.frames.then(|| title.map_or("frame".into(), |title| squash(title, 120).into()));
+            // `\begin{frame}<1->[fragile]{Title}`
+            let mut rest = file.text[begin.to as usize..].trim_start();
+            while let Some(end) = match rest.as_bytes().first() {
+                Some(b'<') => rest.find('>'),
+                Some(b'[') => rest.find(']'),
+                _ => None,
+            } {
+                rest = rest[end + 1..].trim_start();
+            }
+            return shown.frames.then(|| group(rest).map_or("frame".into(), |(title, _)| squash(title, 120).into()));
         }
         if FLOATS.contains(&name) {
             return shown.floats.then(|| match caption(file, index) {
@@ -846,7 +851,6 @@ impl Project {
     }
 }
 
-/// Case-insensitive for ASCII, which is what keys and most titles are.
 /// What the definition of a term says behind its name: `{short}{long}`,
 /// `[short]{long}` or `{name=..,description=..}`.
 fn term(text: &str, name_end: usize) -> Vec<&str> {
@@ -903,6 +907,7 @@ fn term(text: &str, name_end: usize) -> Vec<&str> {
     out
 }
 
+/// Case-insensitive for ASCII, which is what keys and most titles are.
 pub(crate) fn contains(text: &str, word: &str) -> bool {
     let (text, word) = (text.as_bytes(), word.as_bytes());
     let Some(&first) = word.first() else {

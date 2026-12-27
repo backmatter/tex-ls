@@ -3,6 +3,7 @@
 //! them.
 use crate::{cases, check};
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use texls::config::Config;
@@ -43,29 +44,43 @@ fn compare(name: &str, text: &str) {
 fn page(intro: &str, bibliography: bool) -> String {
     let mut table = String::from("\n| Rule | Severity | Default | Fix |\n| --- | --- | --- | --- |\n");
     let mut rules = String::new();
-    let find = |id: &str| cases::all().find(|(_, _, (rule, ..))| *rule == id).unwrap();
-    let cases = RULES.iter().map(|rule| (rule, find(rule.id)));
-    for (rule, (path, [head, tail], (id, wrong, fixed, right))) in
-        cases.filter(|(_, (path, ..))| path.ends_with(".bib") == bibliography)
-    {
-        let found = check(path, &format!("{head}{wrong}{tail}"), &format!("[lint]\nselect = ['{id}']"));
-        let fix = found[0].fix.as_ref().map_or("", |fix| if fix.safe { "safe" } else { "unsafe" });
+    let language = if bibliography { "bibtex" } else { "tex" };
+    let block = |text: &str| format!("```{language}\n{}\n```\n", text.trim_end());
+    for rule in RULES {
+        let id = rule.id;
+        let cases = cases::all().filter(|(path, _, case)| case.0 == id && path.ends_with(".bib") == bibliography);
+        let mut fixes = BTreeSet::new();
+        let mut shown = Vec::new();
+        for (path, [head, tail], case) in cases {
+            let found =
+                check(path, &format!("{head}{}{tail}", case.1), &format!("[lint]\nselect = ['{id}']")).remove(0);
+            let fix = found.fix.as_ref().map_or("", |fix| if fix.safe { "safe" } else { "unsafe" });
+            // The first case, and the first one with a fix.
+            if shown.is_empty() || fixes.is_empty() && !fix.is_empty() {
+                let intro = if shown.is_empty() { "" } else { "\nThis is reported as well:\n" };
+                shown.push((intro, case, found, fix));
+            }
+            fixes.extend((!fix.is_empty()).then_some(fix));
+        }
+        if shown.is_empty() {
+            continue;
+        }
         let state = if rule.on { "on" } else { "off" };
         let severity = rule.severity.name();
-        writeln!(table, "| [`{id}`](#{id}) | {severity} | {state} | {fix} |").unwrap();
-        let language = if bibliography { "bibtex" } else { "tex" };
-        let block = |text: &str| format!("```{language}\n{}\n```\n", text.trim_end());
-        let help = if found[0].help.is_empty() { "" } else { "\\\n> help: " };
-        let message = format!("{}{help}{}", found[0].message, found[0].help);
-        write!(rules, "\n## `{id}`\n\n{}\n\n{}\n> {severity}: {message}\n", rule.about, block(wrong)).unwrap();
-        if !fixed.is_empty() {
-            let title =
-                if fix == "safe" { "The fix makes this of it" } else { "The fix, which is not safe, makes this of it" };
-            write!(rules, "\n{title}:\n\n{}", block(fixed)).unwrap();
-        }
-        let right: Vec<&str> = right.iter().map(|text| text.trim_end()).filter(|text| text != fixed).collect();
-        if !right.is_empty() {
-            write!(rules, "\nNothing is reported for:\n\n{}", block(&right.join("\n\n"))).unwrap();
+        let fixes = Vec::from_iter(fixes).join(", ");
+        writeln!(table, "| [`{id}`](#{id}) | {severity} | {state} | {fixes} |").unwrap();
+        write!(rules, "\n## `{id}`\n\n{}\n", rule.about).unwrap();
+        for (intro, (_, wrong, fixed, right), found, fix) in shown {
+            let help = if found.help.is_empty() { "" } else { "\\\n> help: " };
+            write!(rules, "{intro}\n{}\n> {severity}: {}{help}{}\n", block(wrong), found.message, found.help).unwrap();
+            if !fixed.is_empty() {
+                let safe = if fix == "safe" { "" } else { ", which is not safe," };
+                write!(rules, "\nThe fix{safe} makes this of it:\n\n{}", block(fixed)).unwrap();
+            }
+            if !right.is_empty() {
+                let right: Vec<&str> = right.iter().map(|text| text.trim_end()).collect();
+                write!(rules, "\nNothing is reported for:\n\n{}", block(&right.join("\n\n"))).unwrap();
+            }
         }
     }
     format!("{intro}{SETTINGS}{table}{rules}")
@@ -123,9 +138,20 @@ fn the_schema_knows_what_the_settings_know() {
     assert_eq!(config.mistakes, [], "{}", lines.join("\n"));
     // And every key that is accepted is one of them.
     let source = include_str!("../../src/config.rs");
-    let source = &source[..source.find("/// What `init` writes").unwrap()];
-    let words = source.lines().filter_map(|line| line.trim().strip_prefix('"')?.split_once("\" =>"));
-    for word in words.flat_map(|(words, _)| words.split("\" | \"")) {
-        assert!(text.contains(&format!("\"{word}\": {{")), "{word} is not in the schema");
+    let is_key = |word: &&str| !word.is_empty() && word.bytes().all(|byte| byte == b'-' || byte.is_ascii_lowercase());
+    let words: BTreeSet<&str> = source.split('"').filter(is_key).collect();
+    let mut tables = vec![(String::new(), &schema)];
+    while let Some((name, table)) = tables.pop() {
+        let inner = |key: &str| if name.is_empty() { key.to_owned() } else { format!("{name}.{key}") };
+        if table["additionalProperties"].is_object() {
+            tables.push((inner("own"), &table["additionalProperties"]));
+        }
+        let Some(keys) = table["properties"].as_object() else { continue };
+        tables.extend(keys.iter().map(|(key, part)| (inner(key), part)));
+        for word in &words {
+            let config = Config::parse(&format!("{}=0", inner(word)), PathBuf::from("/p"));
+            let known = !config.mistakes.iter().any(|(_, message)| message.starts_with("unknown key"));
+            assert_eq!(known, keys.contains_key(*word), "{}", inner(word));
+        }
     }
 }

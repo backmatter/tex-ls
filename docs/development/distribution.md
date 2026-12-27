@@ -25,7 +25,7 @@ the binary workflow, which publishes the draft automatically after all six platf
 builds pass and their assets and checksums are attached. For an existing tag and release:
 
 ```sh
-gh workflow run binaries.yml -f tag=v0.1.0
+gh workflow run binaries.yml -f tag=vVERSION
 ```
 
 Without a tag the workflow builds and tests the packages of the branch and publishes
@@ -40,7 +40,7 @@ Set `TEX_LS_NO_MODIFY_PATH=1` to leave persistent shell configuration unchanged.
 Check published installers on all six platforms:
 
 ```sh
-gh workflow run installers.yml -f tag=v0.1.0
+gh workflow run installers.yml -f tag=vVERSION
 ```
 
 Run `python3 scripts/test_installers.py` on Unix for checksum-failure, platform
@@ -56,7 +56,6 @@ its smoke tests, the binary workflow packages that
 executable in a VSIX for `linux-x64`, `linux-arm64`, `darwin-x64`, `darwin-arm64`,
 `win32-x64`, or `win32-arm64`. Packaging checks the server version against the
 `texLsServerVersion` field and includes the MIT license.
-Tags that predate the extension skip this packaging step.
 
 VSIX files join the existing release assets and checksum manifest. Publishing the
 stable GitHub release automatically dispatches the Publish VS Code extension workflow, which

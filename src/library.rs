@@ -3,6 +3,7 @@
 //! of all words. A command whose word occurs in none of them is certainly
 //! unknown, however strange the ways are in which packages define commands.
 use crate::commands::{Role, table};
+use crate::disk;
 use crate::hash::{Identity, ShortSet, hash};
 use crate::installed::Installed;
 use crate::known::known;
@@ -54,12 +55,6 @@ fn is_format(path: &Path) -> bool {
         || matches!(name, PROGRAMMING | "hyphen.cfg" | "luababel.def" | "xebabel.def" | "tuenc.def")
 }
 
-/// Old files are in Latin-1.
-pub(crate) fn read_text(path: &Path) -> Option<String> {
-    let latin = |bytes: Vec<u8>| bytes.iter().map(|&byte| byte as char).collect();
-    Some(String::from_utf8(std::fs::read(path).ok()?).unwrap_or_else(|error| latin(error.into_bytes())))
-}
-
 type Part = (u32, u32);
 
 pub struct Definition {
@@ -100,6 +95,7 @@ impl Dynamic {
 }
 
 /// One installed file.
+#[derive(Default)]
 pub struct Summary {
     pub depth: Depth,
     pub path: PathBuf,
@@ -143,23 +139,11 @@ impl Summary {
     }
 
     pub fn read(path: &Path) -> Option<Self> {
-        Some(Self::of(path, &read_text(path)?))
+        Some(Self::of(path, &disk::read(path).ok()?))
     }
 
     pub fn empty(path: &Path, depth: Depth) -> Self {
-        Self {
-            depth,
-            path: path.to_owned(),
-            strings: String::new(),
-            definitions: Vec::new(),
-            options: Vec::new(),
-            words: Vec::new(),
-            whole: Vec::new(),
-            defined: Vec::new(),
-            loads: Vec::new(),
-            dynamic: Dynamic::default(),
-            beside: Vec::new(),
-        }
+        Self { depth, path: path.to_owned(), ..Self::default() }
     }
 
     /// A file that is not here, from its part of the [`crate::catalog`].
@@ -250,7 +234,7 @@ impl Summary {
         {
             return None;
         }
-        let text = read_text(&self.path)?;
+        let text = disk::read(&self.path).ok()?;
         let mut copied = None;
         for at in memmem::find_iter(text.as_bytes(), &format!("\\{word}")) {
             let after = &text[at + 1 + word.len()..];

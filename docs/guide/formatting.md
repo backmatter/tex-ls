@@ -29,7 +29,7 @@ tex-ls format --wrap sentence paper.tex  # a line for each sentence
 
 The [configuration](../reference/configuration.md#format) has the same settings
 under `[format]`, and options of the command line take precedence. `tex-ls init`
-writes a file that shows them all.
+writes a file with the common ones.
 
 ## What it does not touch
 

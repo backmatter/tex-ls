@@ -1,7 +1,10 @@
+#[path = "../common/mod.rs"]
+mod common;
 mod editor;
 mod exclude;
 mod format;
 
+use common::Folder;
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use texls::config::Wrap;
@@ -40,6 +43,11 @@ fn project(files: &[(&str, &str)]) -> Project {
     }
     project.join();
     project
+}
+
+/// What `learn` gets for a file of an installation.
+fn package(name: &str, text: &str) -> (String, Option<Summary>) {
+    (name.to_owned(), Some(Summary::of(Path::new(&format!("/tex/{name}")), text)))
 }
 
 fn messages(project: &Project) -> Vec<String> {
@@ -107,6 +115,14 @@ fn one_mistake_gives_one_report() {
     assert_eq!(faults("x{\\begin{a}}\\end{a}"), [(Fault::ExtraBrace, "}")]);
     assert_eq!(faults("\\verb|a| \\verb+b\n+"), [(Fault::OpenVerb, "+")]);
     assert_eq!(faults("\\let\\v\\verb\n\\cs{verb} {\\verb} \\string\\verb+ \\newcommand{\\w}{\\verb+}"), []);
+}
+
+#[test]
+fn long_names_with_accents_are_read_as_well() {
+    let long = "é".repeat(200);
+    let text = format!("\\usepackage{{amsmath}}\\csname {long}\\endcsname\\usepackage{{amsmath}}");
+    let found = messages(&project(&[("/p/main.tex", &text)]));
+    assert_eq!(found, ["main.tex:450 `amsmath` is loaded twice"]);
 }
 
 #[test]
@@ -263,8 +279,11 @@ fn a_rename_reaches_every_use_and_refuses_collisions() {
     assert_eq!(made.references(&word[0]).len(), 2, "`\\nn` is another macro");
     // A bibliography can use it as well, and nobody can rename what LaTeX uses.
     let text = "\\documentclass{article}\\newcommand{\\jrnl}{J}\\renewcommand{\\arraystretch}{2}\\bibliography{b}";
-    let made = project(&[("/p/main.tex", text), ("/p/b.bib", "@article{a, journal = {\\jrnl}, note = {\\jrnls}}")]);
-    assert_eq!(made.rename(&made.name_of("\\jrnl")[0], "\\new").unwrap().len(), 2);
+    let made = project(&[
+        ("/p/main.tex", text),
+        ("/p/b.bib", "@article{a, journal = {\\jrnl}, note = {\\jrnls}, title = {a\\\\\\jrnl}}"),
+    ]);
+    assert_eq!(made.rename(&made.name_of("\\jrnl")[0], "\\new").unwrap().len(), 3);
     assert!(made.rename(&made.name_of("\\arraystretch")[0], "\\new").is_err());
 }
 
@@ -467,6 +486,7 @@ fn edits_leave_the_same_state_as_a_fresh_start() {
             let mut found: Vec<_> = project
                 .diagnostics(id)
                 .into_iter()
+                .filter(|item| !matches!(item.code, "duplicate-label" | "duplicate-entry"))
                 .map(|item| (item.start, item.end, item.code, item.message))
                 .collect();
             found.sort();
@@ -475,14 +495,7 @@ fn edits_leave_the_same_state_as_a_fresh_start() {
         for path in texts.keys() {
             let (a, b) = (live.id(Path::new(path)).unwrap(), fresh.id(Path::new(path)).unwrap());
             assert_eq!(shown[&a], live.diagnostics(a), "{path} changed without notice: {texts:#?}");
-            let code = |found: &Vec<(u32, u32, &'static str, String)>| {
-                found
-                    .iter()
-                    .filter(|item| item.2 != "duplicate-label" && item.2 != "duplicate-entry")
-                    .cloned()
-                    .collect::<Vec<_>>()
-            };
-            assert_eq!(code(&strip(&live, a)), code(&strip(&fresh, b)), "{path}: {texts:#?}");
+            assert_eq!(strip(&live, a), strip(&fresh, b), "{path}: {texts:#?}");
         }
     }
 }
@@ -668,11 +681,9 @@ fn tokens_know_what_surrounds_them() {
 #[test]
 fn a_package_that_is_installed_later_is_noticed() {
     use texls::installed::{Installed, Search};
-    let folder = std::env::temp_dir().join(format!("tex-ls-tree-{}", std::process::id()));
-    std::fs::create_dir_all(folder.join("tex/latex")).unwrap();
-    std::fs::write(folder.join("tex/latex/article.cls"), "").unwrap();
-    std::fs::write(folder.join("tex/latex/one.sty"), "\\newcommand{\\one}{}").unwrap();
-    let search = Search { roots: vec![folder.clone()], ask: false, only: true, ..Search::default() };
+    let files = [("tex/latex/article.cls", ""), ("tex/latex/one.sty", "\\newcommand{\\one}{}")];
+    let folder = Folder::new("tree", &files);
+    let search = Search { roots: vec![folder.to_path_buf()], ask: false, only: true, ..Search::default() };
     let mut project = project(&[("/p/a.tex", "\\documentclass{article}\\usepackage{one,two}\\two\n")]);
     let learn = |project: &mut Project| {
         project.install(Installed::find(&search));
@@ -690,22 +701,21 @@ fn a_package_that_is_installed_later_is_noticed() {
     assert_eq!(messages(&project), [""; 0]);
     let id = project.id(Path::new("/p/a.tex")).unwrap();
     assert!(project.reaches(id).any(|reach| reach.find("two", false).is_some()));
-    std::fs::remove_dir_all(folder).unwrap();
 }
 
 #[test]
 fn a_package_says_what_it_is_and_whether_it_is_here() {
     use texls::installed::{Installed, Search};
-    let folder = std::env::temp_dir().join(format!("tex-ls-about-{}", std::process::id()));
-    std::fs::create_dir_all(&folder).unwrap();
-    let write = |name: &str, text: &str| std::fs::write(folder.join(name), text).unwrap();
-    write("article.cls", "\\ProvidesClass{article}\n    [2025/01/22 v1.4n\n Standard class]\n");
-    write("array.sty", "% \\x\n\\ProvidesPackage{array}\n  [2025/09/25 v2.6n Tables (FMi)]\n");
-    write("fontspec.sty", "\\ProvidesExplPackage{fontspec}%\n  {2025/09/29}{2.9g}{Fonts for LuaLaTeX}\n");
-    write("graphicx.sty", "\\ProvidesPackage{graphicx}[\\filedate\\space(Some One)]\n");
+    let files = [
+        ("article.cls", "\\ProvidesClass{article}\n    [2025/01/22 v1.4n\n Standard class]\n"),
+        ("array.sty", "% \\x\n\\ProvidesPackage{array}\n  [2025/09/25 v2.6n Tables (FMi)]\n"),
+        ("fontspec.sty", "\\ProvidesExplPackage{fontspec}%\n  {2025/09/29}{2.9g}{Fonts for LuaLaTeX}\n"),
+        ("graphicx.sty", "\\ProvidesPackage{graphicx}[\\filedate\\space(Some One)]\n"),
+    ];
+    let folder = Folder::new("about", &files);
     let text = "\\documentclass{article}\n\\usepackage{array,fontspec,graphicx,booktabs,own-thing}\n";
     let mut project = project(&[("/p/a.tex", text)]);
-    let search = Search { roots: vec![folder.clone()], ask: false, only: true, ..Search::default() };
+    let search = Search { roots: vec![folder.to_path_buf()], ask: false, only: true, ..Search::default() };
     project.install(Installed::find(&search));
     project.join();
     let about = |name: &str| project.hover(0, text.find(name).unwrap()).map(|(about, ..)| about);
@@ -726,7 +736,6 @@ fn a_package_says_what_it_is_and_whether_it_is_here() {
     };
     assert_eq!(names("arra")[0], "array");
     assert_eq!(names("bookt")[0], "booktabs");
-    std::fs::remove_dir_all(folder).unwrap();
 }
 
 /// The documentation is behind `%` and the code is not, and neither is judged
@@ -830,26 +839,19 @@ fn definitions_are_found_however_they_are_made() {
 
 #[test]
 fn a_package_keeps_its_inner_commands_for_who_asks() {
-    use texls::library::Summary;
     let text = "\\ProvidesPackage{own}\n\\def\\own@inner#1{#1}\n\\cs_new:Npn \\own_do:n #1 {}\n\\newcommand\\open{\\own@inner x}\n";
-    let folder = std::env::temp_dir().join(format!("tex-ls-inner-{}", std::process::id()));
-    std::fs::create_dir_all(&folder).unwrap();
-    std::fs::write(folder.join("own.sty"), text).unwrap();
+    let folder = Folder::new("inner", &[("own.sty", text)]);
     let summary = Summary::read(&folder.join("own.sty")).unwrap();
     let line = |word: &str| summary.inner(word).map(|(line, _)| line);
     assert_eq!([line("own@inner"), line("own_do:n"), line("own@"), line("open@")], [Some(1), Some(2), None, None]);
-    std::fs::remove_dir_all(folder).unwrap();
 }
 
 #[test]
 fn folders_of_a_window_do_not_see_the_trees_of_each_other() {
     use texls::installed::{Installed, Search};
-    let folder = std::env::temp_dir().join(format!("tex-ls-trees-{}", std::process::id()));
+    let files = [("one/same.sty", ""), ("one/first.sty", ""), ("two/same.sty", ""), ("all/common.sty", "")];
+    let folder = Folder::new("trees", &files);
     let folders = ["one", "two", "all"].map(|name| folder.join(name));
-    for (root, names) in folders.iter().zip([&["same.sty", "first.sty"][..], &["same.sty"], &["common.sty"]]) {
-        std::fs::create_dir_all(root).unwrap();
-        names.iter().for_each(|name| std::fs::write(root.join(name), "").unwrap());
-    }
     let owners = folders[..2].to_vec();
     let search = Search { enabled: true, roots: folders.to_vec(), ask: false, only: true, owners };
     let installed = Installed::find(&search).unwrap();
@@ -858,7 +860,6 @@ fn folders_of_a_window_do_not_see_the_trees_of_each_other() {
     assert_eq!(paths("same.sty"), [Some(one.join("same.sty")), Some(two.join("same.sty")), None]);
     assert_eq!(paths("first.sty"), [Some(one.join("first.sty")), None, None]);
     assert!(paths("common.sty").iter().all(|path| *path == Some(all.join("common.sty"))));
-    std::fs::remove_dir_all(folder).unwrap();
 }
 
 #[test]
@@ -895,14 +896,19 @@ fn code_stays_code_however_it_is_made() {
 #[test]
 fn files_are_looked_for_where_tex_looks() {
     let head = "\\documentclass{article}\\usepackage{graphicx}\\graphicspath{{img/}}\\begin{document}";
-    let main = format!("{head}\\input{{ch/a}}\\includegraphics{{plot}}\\includegraphics{{gone}}\\end{{document}}");
+    let main = format!(
+        "{head}\\input{{ch/a}}\\includegraphics{{plot}}\\includegraphics{{photo}}\\includegraphics{{gone}}\\end{{document}}"
+    );
     let mut made = project(&[
         ("/p/main.tex", &main),
         ("/p/ch/a.tex", "\\input{b}\\input{ch/b}\\includegraphics{near}\\includegraphics<1->[a]{example-image}"),
         ("/p/ch/b.tex", "b"),
     ]);
     assert_eq!(messages(&made).len(), 0, "nobody knows which files there are");
-    made.exists = Some(|path| ["/p/img/plot.pdf", "/p/ch/near.png"].iter().any(|there| path == Path::new(there)));
+    made.exists = Some(|path| {
+        let there = ["/p/img/plot.pdf", "/p/img/photo.bmp", "/p/ch/near.png"];
+        there.iter().any(|there| path == Path::new(there))
+    });
     let found = messages(&made);
     assert_eq!(found.len(), 3, "{found:?}");
     assert!(found.iter().any(|text| text.contains("there is no file `gone`")), "{found:?}");
@@ -934,11 +940,10 @@ fn files_of_own_macros_are_looked_for_as_well() {
 fn a_definition_is_the_one_people_mean() {
     let mut made = project(&[("/p/a.tex", "\\documentclass{article}\\usepackage{links}\n")]);
     made.install(None);
-    let read = |name: &str, text: &str| (name.to_owned(), Some(Summary::of(Path::new(&format!("/tex/{name}")), text)));
     made.learn(vec![
-        read(KERNEL, "\\def\\ref{}\n\\def\\itemize{}\n"),
-        read("article.cls", "\n\\newcommand\\newblock{\\hskip 1em}\n"),
-        read("links.sty", "\\let\\ref\\relax\n"),
+        package(KERNEL, "\\def\\ref{}\n\\def\\itemize{}\n"),
+        package("article.cls", "\n\\newcommand\\newblock{\\hskip 1em}\n"),
+        package("links.sty", "\\let\\ref\\relax\n"),
     ]);
     made.join();
     let site = |word: &str, environment: bool| {
@@ -956,19 +961,17 @@ fn a_definition_is_the_one_people_mean() {
 fn a_name_in_a_package_is_not_always_a_definition() {
     let uses =
         "\\begin{align}\\end{align}\\begin{landscape}\\end{landscape}\\toggletrue{a}\\titleformat{a}{b}{c}{d}{e}";
-    let said = |package: &str| {
+    let said = |tensor: &str| {
         let text =
             format!("\\documentclass{{article}}\\usepackage{{tensor}}\\begin{{document}}{uses}\\end{{document}}\n");
         let mut made = project(&[("/p/a.tex", &text)]);
         made.install(None);
-        let read =
-            |name: &str, text: &str| (name.to_owned(), Some(Summary::of(Path::new(&format!("/tex/{name}")), text)));
         made.learn(vec![
-            read(KERNEL, "\\def\\ref{}\\def\\title{}\\newenvironment{document}{}{}\n"),
-            read("article.cls", "\\DeclareOption{landscape}{}\n"),
-            read("tensor.sty", package),
-            read("etoolbox.sty", "\\newrobustcmd*{\\toggletrue}[1]{}\n"),
-            read(PROGRAMMING, ""),
+            package(KERNEL, "\\def\\ref{}\\def\\title{}\\newenvironment{document}{}{}\n"),
+            package("article.cls", "\\DeclareOption{landscape}{}\n"),
+            package("tensor.sty", tensor),
+            package("etoolbox.sty", "\\newrobustcmd*{\\toggletrue}[1]{}\n"),
+            package(PROGRAMMING, ""),
         ]);
         made.join();
         let found = messages(&made);

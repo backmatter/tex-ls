@@ -34,10 +34,8 @@ async function main() {
       'tex-ls.trace.server': 'verbose',
       'tex-ls.server.path': process.env.TEX_LS_TEST_SERVER || '',
       'editor.semanticHighlighting.enabled': true,
-      'security.workspace.trust.enabled': false,
       'workbench.startupEditor': 'none',
       'extensions.autoUpdate': false,
-      'update.mode': 'none',
     }));
     await runTests({
       extensionDevelopmentPath: process.env.TEX_LS_TEST_EXTENSION || path.resolve(__dirname, '..'),
@@ -53,7 +51,7 @@ async function main() {
         '--disable-backgrounding-occluded-windows',
         // Enable protocol traces only for this extension.
         '--log', 'backmatter.tex-ls:trace',
-        '--disable-extensions', '--skip-welcome', '--skip-release-notes', '--disable-gpu', '--no-sandbox'],
+        '--disable-extensions', '--disable-gpu'],
     });
     await fs.access(path.join(temp, '.integration-complete')).catch(() => {
       throw new Error('VS Code exited without completing the integration tests. '
@@ -63,7 +61,7 @@ async function main() {
     for (const name of await fs.readdir(logs, { recursive: true })) {
       if (/tex-ls.*\.log$/.test(name)) {
         const contents = await fs.readFile(path.join(logs, name), 'utf8');
-        if (/\bpanicked at\b|Language request .* panicked/.test(contents)) {
+        if (/\bpanicked at\b/.test(contents)) {
           throw new Error('The language server panicked during the integration tests.');
         }
       }

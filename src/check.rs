@@ -1,6 +1,6 @@
 //! Everything that is reported about a file. Checks of its text alone are in
 //! `rules.rs`; here are those that need the other files of its documents.
-use crate::bib::{self, Entry};
+use crate::bib::{self, Entry, Mention};
 use crate::config::Config;
 use crate::dtx;
 use crate::effects::Effects;
@@ -8,14 +8,15 @@ use crate::hash::{Identity, hash};
 use crate::known::known;
 use crate::library::{Depth, Reach};
 use crate::mistakes;
-use crate::project::{File, FileId, FileKind, Project, Space, load_key, normal};
+use crate::project::{File, FileId, FileKind, Project, Space, load_key};
+use crate::query::contains;
 use crate::rules::{self, Diagnostic, Fix, Page, RULES, Rule, find, report};
 use crate::scan::{Fact, Fault, Kind};
 use crate::silence::Silence;
 use crate::style;
 use crate::tokens::{Tokens, tokens};
 use memchr::memmem;
-use std::cell::OnceCell;
+use std::cell::{LazyCell, OnceCell};
 use std::collections::hash_map::Entry as Slot;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::hash::BuildHasherDefault;
@@ -99,13 +100,6 @@ impl Project {
                 let habits = self.habits(id);
                 let loads = |package: &str| self.loads(id, package);
                 let effects = Effects::new(self, id);
-                let effect = |name: &str| effects.command(name);
-                let nature = |name: &str| effects.environment(name);
-                let prints = |name: &str| effects.prints(name);
-                let has_bracket = |name: &str| effects.has_bracket(name);
-                let remade = |name: &str| effects.is_remade(name);
-                let column = |letter: char| effects.has_column(letter);
-                let mentions = |word: &str| effects.mentions(word);
                 let extension = file.path.extension().and_then(|end| end.to_str());
                 let page = Page {
                     tokens: &self.tokens(file),
@@ -113,13 +107,7 @@ impl Project {
                     package: extension.filter(|end| matches!(*end, "sty" | "cls")).unwrap_or_default(),
                     own: &own,
                     loads: &loads,
-                    effect: &effect,
-                    nature: &nature,
-                    remade: &remade,
-                    prints: &prints,
-                    has_bracket: &has_bracket,
-                    column: &column,
-                    mentions: &mentions,
+                    effects: &effects,
                     catcodes: effects.changes_characters(),
                     whole: effects.sees_all(),
                     quotes: habits.quotes,
@@ -210,8 +198,7 @@ impl Project {
     pub(crate) fn uses_biblatex(&self, id: FileId) -> bool {
         let name = hash(b"biblatex");
         let is_load = |fact: &Fact| fact.kind == Kind::Package && fact.hash == name;
-        self.loads(id, "biblatex")
-            || self.siblings(id).iter().any(|&id| self.file(id).is_some_and(|file| file.scan.facts.iter().any(is_load)))
+        self.loads(id, "biblatex") || self.beside(id).any(|file| file.scan.facts.iter().any(is_load))
     }
 
     fn structure(&self, id: FileId, file: &File, out: &mut Vec<Diagnostic>) {
@@ -421,8 +408,7 @@ impl Project {
         if file.kind != FileKind::Document || documents.is_empty() || !documents.iter().all(judged) {
             return None;
         }
-        let mut files = self.siblings(id).into_iter().filter_map(|id| self.file(id));
-        if files.any(|file| file.signs().hides_places) || self.is_own("includegraphics", id) {
+        if self.beside(id).any(|file| file.signs().hides_places) || self.is_own("includegraphics", id) {
             return None;
         }
         let mut out: Vec<&Path> = Vec::new();
@@ -457,15 +443,8 @@ impl Project {
             return None;
         }
         let own = file.path.parent()?;
-        let endings: &[&str] = if fact.kind == Kind::Bib { &["", ".bib"] } else { &["", ".tex"] };
-        let ways = |place: &Path| -> Vec<std::path::PathBuf> {
-            endings.iter().map(|ending| normal(&place.join(format!("{name}{ending}")))).collect()
-        };
         let there = |path: &Path| self.id(path).is_some() || self.is_there(path, exists);
-        let found = match loaded {
-            true => places.iter().any(|place| ways(place).iter().any(|path| there(path))),
-            false => self.paths_from(places.to_vec(), id, name, fact.kind).any(|path| there(&path)),
-        };
+        let found = self.paths_from(places.to_vec(), id, name, fact.kind).any(|path| there(&path));
         let installed = || {
             let installed = self.installed()?;
             let mut endings = crate::moves::PICTURES.iter().chain(&[".tex", ".bib"]);
@@ -474,10 +453,7 @@ impl Project {
         if found || !name.contains('/') && installed().is_some() {
             return None;
         }
-        let beside = match loaded {
-            true => ways(own).into_iter().find(|path| there(path)),
-            false => self.paths_from(vec![own], id, name, fact.kind).find(|path| there(path)),
-        };
+        let beside = self.paths_from(vec![own], id, name, fact.kind).find(|path| there(path));
         let Some(beside) = beside else {
             return (!loaded).then(|| report("file-not-found", range(fact), format!("there is no file `{name}`")));
         };
@@ -577,8 +553,7 @@ impl Project {
                 }
                 Kind::Gloss if terms => {
                     let exist = *terms_exist.get_or_insert_with(|| {
-                        let mut files = self.siblings(id).into_iter().filter_map(|id| self.file(id));
-                        files.any(|file| file.scan.facts.iter().any(|fact| fact.kind == Kind::Term))
+                        self.beside(id).any(|file| file.scan.facts.iter().any(|fact| fact.kind == Kind::Term))
                     });
                     if !exist {
                         continue;
@@ -629,8 +604,7 @@ impl Project {
             // A class can write a label to the file that TeX reads next time.
             let written = || {
                 let label = format!("\\newlabel{{{name}}}");
-                let mut files = self.siblings(id).into_iter().filter_map(|id| self.file(id));
-                files.any(|file| file.kind == FileKind::Package && file.text.contains(&label))
+                self.beside(id).any(|file| file.kind == FileKind::Package && file.text.contains(&label))
             };
             if space == Space::Label && written() {
                 continue;
@@ -657,17 +631,16 @@ impl Project {
 
     /// What the documents of a file refer to.
     fn used(&self, id: FileId) -> Used {
-        let files = || self.siblings(id).into_iter().filter_map(|id| self.file(id));
         // Another document can use a name behind a prefix.
         let linked = self.documents(id).iter().any(|&document| self.reached_from(document).next().is_some());
-        let names = if linked { HashSet::default() } else { files().flat_map(File::used).copied().collect() };
-        Used { names, linked, all_entries: linked || files().any(|file| file.signs().cites_all) }
+        let names = if linked { HashSet::default() } else { self.beside(id).flat_map(File::used).copied().collect() };
+        Used { names, linked, all_entries: linked || self.beside(id).any(|file| file.signs().cites_all) }
     }
 
     /// The defined name that is closest to a misspelled one.
     fn nearest(&self, space: Space, name: &str, from: FileId) -> Option<String> {
         let mut best = Nearest::new(name);
-        for file in self.siblings(from).into_iter().filter_map(|id| self.file(id)) {
+        for file in self.beside(from) {
             let defines = |fact: &&Fact| Space::defined_by(fact.kind) == Some(space);
             for fact in file.scan.facts.iter().filter(defines) {
                 best.offer(&file.name(fact));
@@ -778,16 +751,11 @@ impl Project {
             return None;
         }
         // The caller knows the place.
-        let place = (0, 1);
+        let found = report("undefined-environment", (0, 1), format!("there is no environment `{name}`"));
         if let Some(package) = package {
-            return Some(self.needs(
-                id,
-                report("undefined-environment", place, format!("there is no environment `{name}`")),
-                package,
-            ));
+            return Some(self.needs(id, found, package));
         }
-        let near = if guess { self.nearest_environment(name, id) } else { None };
-        let found = report("undefined-environment", place, format!("there is no environment `{name}`"));
+        let near = if guess { self.nearest_defined(name, true, id) } else { None };
         Some(match near {
             Some(near) => found.help(format!("did you mean `{near}`?")).replace(near, false),
             None => found,
@@ -809,7 +777,7 @@ impl Project {
 
     fn unknown_command(&self, id: FileId, word: &str, guess: bool) -> Option<Diagnostic> {
         let key = hash(word.as_bytes());
-        let mut packages = known().commands(key).map(|item| item.package).peekable();
+        let mut packages = known().commands(key).map(|item| item.package);
         if self.defining(Space::Macro, key, id).next().is_some()
             || self.wrappers().contains_key(&key)
             || known().commands(key).any(|item| self.loads(id, item.package))
@@ -820,7 +788,7 @@ impl Project {
         // The caller knows the place.
         let found = report("undefined-command", (0, 1), format!("`\\{word}` is not defined"));
         let Some(package) = packages.next() else {
-            let near = if guess { self.nearest_command(word, id) } else { None };
+            let near = if guess { self.nearest_defined(word, false, id) } else { None };
             if let Some(near) = near {
                 return Some(found.help(format!("did you mean `\\{near}`?")).replace(format!("\\{near}"), false));
             }
@@ -910,8 +878,7 @@ impl Project {
         if self.reaches(id).any(made) {
             return true;
         }
-        let files = self.siblings(id).into_iter().filter_map(|id| self.file(id));
-        files.filter(|file| file.kind != FileKind::Bib).any(|file| {
+        self.beside(id).filter(|file| file.kind != FileKind::Bib).any(|file| {
             let mut makes = file.makes.lock().unwrap_or_else(PoisonError::into_inner);
             *makes
                 .entry(hash(word.as_bytes()))
@@ -919,36 +886,22 @@ impl Project {
         })
     }
 
-    fn nearest_environment(&self, name: &str, id: FileId) -> Option<String> {
+    /// The command or environment that is closest to a misspelled one, also of
+    /// packages.
+    fn nearest_defined(&self, name: &str, environment: bool, id: FileId) -> Option<String> {
+        let kind = if environment { Kind::EnvDef } else { Kind::Macro };
         let mut best = Nearest::new(name);
-        for file in self.siblings(id).into_iter().filter_map(|id| self.file(id)) {
-            for fact in file.scan.facts.iter().filter(|fact| fact.kind == Kind::EnvDef) {
+        for file in self.beside(id) {
+            for fact in file.scan.facts.iter().filter(|fact| fact.kind == kind) {
                 best.offer(&file.name(fact));
             }
         }
-        for item in known().items.iter().filter(|item| item.nature.is_some() && self.loads(id, item.package)) {
+        let known = known().items.iter().filter(|item| item.nature.is_some() == environment);
+        for item in known.filter(|item| self.loads(id, item.package)) {
             best.offer(item.name);
         }
         for file in self.reaches(id).flat_map(|reach| &reach.files) {
-            for item in file.definitions.iter().filter(|item| item.environment) {
-                best.offer(file.name(item));
-            }
-        }
-        best.found
-    }
-
-    fn nearest_command(&self, word: &str, id: FileId) -> Option<String> {
-        let mut best = Nearest::new(word);
-        for file in self.siblings(id).into_iter().filter_map(|id| self.file(id)) {
-            for fact in file.scan.facts.iter().filter(|fact| fact.kind == Kind::Macro) {
-                best.offer(file.str(fact));
-            }
-        }
-        for item in known().items.iter().filter(|item| item.nature.is_none() && self.loads(id, item.package)) {
-            best.offer(item.name);
-        }
-        for file in self.reaches(id).flat_map(|reach| &reach.files) {
-            for item in file.definitions.iter().filter(|item| !item.environment) {
+            for item in file.definitions.iter().filter(|item| item.environment == environment) {
                 best.offer(file.name(item));
             }
         }
@@ -963,31 +916,31 @@ impl Project {
         let runs = |rule: &str| find(rule).is_some_and(|rule| config.runs(rule));
         let titles = runs("title-capitalization");
         let encoding = runs("encoding-hints");
-        let (mut defined, mut used) = (Vec::new(), HashSet::new());
-        for entry in &entries {
-            let kind = part(entry.kind);
-            if kind.eq_ignore_ascii_case("string") {
-                defined.extend(entry.fields.iter().map(|field| field.name));
-            }
-            for field in &entry.fields {
-                for word in bib::names(part(field.correct(text))) {
-                    used.insert(part((field.value.0 + word.0, field.value.0 + word.1)).to_ascii_lowercase());
+        let strings = |text: &str, mentions: &[Mention], defined: bool| -> Vec<String> {
+            let found = mentions.iter().filter(|found| found.value.is_some() == defined);
+            found.map(|found| text[found.start..found.end].to_ascii_lowercase()).collect()
+        };
+        // Another file of the document can define a string before this one.
+        let others = || {
+            let files = self.siblings(id).into_iter().filter(|&other| other != id);
+            files.filter_map(|id| self.file(id)).filter(|file| file.kind == FileKind::Bib)
+        };
+        let theirs = LazyCell::new(|| -> HashSet<String> {
+            others().flat_map(|file| strings(&file.text, &bib::mentions(&file.text), true)).collect()
+        });
+        let mentions: Vec<Mention> = entries.iter().flat_map(|entry| entry.mentions(text)).collect();
+        if runs("unused-string") {
+            let used: HashSet<String> = strings(text, &mentions, false).into_iter().collect();
+            for found in mentions.iter().filter(|found| found.value.is_some()) {
+                let name = part((found.start, found.end));
+                if !used.contains(&name.to_ascii_lowercase()) && !others().any(|file| contains(&file.text, name)) {
+                    let range = place((found.start, found.end));
+                    out.push(report("unused-string", range, format!("nothing uses the string `{name}`")));
                 }
             }
         }
-        // Another file of the document can define a string before this one.
-        let siblings = |test: &dyn Fn(&File) -> bool| {
-            let files = self.siblings(id).into_iter().filter(|&other| other != id);
-            files.filter_map(|id| self.file(id)).filter(|file| file.kind == FileKind::Bib).any(test)
-        };
         let mut known_strings: HashSet<String> = known().strings.iter().map(|name| (*name).to_owned()).collect();
-        known_strings.extend(defined.iter().map(|&name| part(name).to_ascii_lowercase()));
-        for &name in &defined {
-            let lower = part(name).to_ascii_lowercase();
-            if !used.contains(&lower) && !siblings(&|file| file.text.to_ascii_lowercase().contains(&lower)) {
-                out.push(report("unused-string", place(name), format!("nothing uses the string `{}`", part(name))));
-            }
-        }
+        known_strings.extend(strings(text, &mentions, true));
         // What only one of the two programs accepts.
         let judged = self.documents(id).iter().any(|&document| self.documents[document as usize].has_class);
         let biblatex = self.uses_biblatex(id);
@@ -995,7 +948,7 @@ impl Project {
         let mut small: HashMap<String, (usize, usize)> = HashMap::new();
         for entry in &entries {
             let kind = part(entry.kind);
-            let special = ["string", "preamble", "comment"].iter().any(|name| kind.eq_ignore_ascii_case(name));
+            let special = !bib::is_entry(kind.as_bytes());
             // One that is never closed is reported already.
             if !special && entry.close < entry.to {
                 for mistake in bib::mistakes(text, entry).into_iter().filter(|mistake| bibtex || !mistake.old) {
@@ -1028,24 +981,14 @@ impl Project {
                     Slot::Occupied(_) => {}
                 }
             }
-            for field in &entry.fields {
-                for word in bib::names(part(field.correct(text))) {
-                    let word = (field.value.0 + word.0, field.value.0 + word.1);
-                    let name = part(word);
-                    let lower = name.to_ascii_lowercase();
-                    let elsewhere = |file: &File| {
-                        let mut all = bib::entries(&file.text).into_iter();
-                        all.any(|entry| {
-                            let own = |range: (usize, usize)| &file.text[range.0..range.1];
-                            own(entry.kind).eq_ignore_ascii_case("string")
-                                && entry.fields.iter().any(|field| own(field.name).eq_ignore_ascii_case(name))
-                        })
-                    };
-                    if !known_strings.contains(&lower) && !siblings(&elsewhere) {
-                        out.push(report("undefined-string", place(word), format!("there is no string `{name}`")));
-                        // Once is enough for a name.
-                        known_strings.insert(lower);
-                    }
+            for found in entry.mentions(text).filter(|found| found.value.is_none()) {
+                let name = part((found.start, found.end));
+                let lower = name.to_ascii_lowercase();
+                if !known_strings.contains(&lower) && !theirs.contains(&lower) {
+                    let range = place((found.start, found.end));
+                    out.push(report("undefined-string", range, format!("there is no string `{name}`")));
+                    // Once is enough for a name.
+                    known_strings.insert(lower);
                 }
             }
             if entry.key.0 < entry.key.1 && entry.complete {
@@ -1124,9 +1067,12 @@ impl Project {
                         let document = &self.documents[document as usize];
                         document.has_class && document.whole(Space::Entry)
                     });
+                    // BibTeX does not tell capitals from small letters.
+                    let is_it =
+                        |file: &File, fact: &Fact| fact.kind == Kind::Entry && file.str(fact).eq_ignore_ascii_case(key);
+                    let has_it = |file: &File| file.scan.facts.iter().any(|fact| is_it(file, fact));
                     let known = self.defining(Space::Entry, hash(key.as_bytes()), id).next().is_some()
-                        // BibTeX does not tell capitals from small letters.
-                        || self.nearest(Space::Entry, key, id).is_some_and(|near| near.eq_ignore_ascii_case(key));
+                        || self.beside(id).any(has_it);
                     if judged && !key.is_empty() && !known {
                         let range = (start as u32, (start + key.len()) as u32);
                         out.push(report("undefined-entry", range, format!("the bibliography has no entry `{key}`")));
@@ -1230,10 +1176,9 @@ fn capitals(title: &str, shift: usize, out: &mut Vec<Diagnostic>) {
             continue;
         }
         let word = title.get(start..at).unwrap_or_default();
-        let upper = word.bytes().filter(u8::is_ascii_uppercase).count();
         let inner = word.bytes().skip(1).any(|byte| byte.is_ascii_uppercase());
         let name = word.starts_with("Mc") || word.starts_with("Mac") || word.starts_with("De");
-        if depth == 0 && inner && upper > 0 && !name && !title[..start].ends_with('\\') {
+        if depth == 0 && inner && !name && !title[..start].ends_with('\\') {
             let range = ((shift + start) as u32, (shift + at) as u32);
             let found = report("title-capitalization", range, format!("some styles print `{word}` in small letters"));
             out.push(found.replace(format!("{{{word}}}"), false));
@@ -1272,15 +1217,12 @@ impl<'a> Nearest<'a> {
 
 pub fn closest<'a>(name: &str, names: impl Iterator<Item = &'a str>) -> Option<&'a str> {
     let mut search = Nearest::new(name);
-    let mut found = None;
-    for other in names {
+    let is_closer = |other: &&str| {
         let limit = search.limit;
         search.offer(other);
-        if search.limit < limit || limit > 0 && search.found.as_deref() == Some(other) {
-            found = Some(other);
-        }
-    }
-    found
+        search.limit < limit
+    };
+    names.filter(is_closer).last()
 }
 
 /// Edits between two names, counting a swap of neighbours as one, or `None`

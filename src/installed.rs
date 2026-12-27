@@ -1,5 +1,6 @@
 //! What the TeX installation provides, read from its own file name databases.
 use crate::catalog;
+use crate::disk::{modified, variable};
 use crate::hash::hash;
 use crate::library::{Depth, Summary};
 use memchr::memchr_iter;
@@ -88,7 +89,6 @@ fn answers() -> Option<[String; 3]> {
         std::env::vars_os().filter(|(name, _)| name == "HOME" || name.to_string_lossy().starts_with("TEXMF")).collect();
     variables.sort_unstable();
     key.push_str(&format!("{variables:?}"));
-    let variable = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty()).map(PathBuf::from);
     let cache = variable("XDG_CACHE_HOME")
         .or_else(|| variable("LOCALAPPDATA"))
         .or_else(|| Some(std::env::home_dir()?.join(".cache")));
@@ -118,10 +118,6 @@ fn answers() -> Option<[String; 3]> {
         }
     }
     Some(found)
-}
-
-fn modified(path: &Path) -> Option<SystemTime> {
-    std::fs::metadata(path).ok()?.modified().ok()
 }
 
 /// Where TeX is when nobody may be asked.
@@ -263,11 +259,8 @@ impl Installed {
             if let [b'.', b'/', name @ .., b':'] = line {
                 // Everything else is documentation, fonts and sources.
                 let loaded = name.starts_with(b"tex/") || name.starts_with(b"bibtex/");
-                path = std::str::from_utf8(name).unwrap_or_default();
+                path = if loaded { std::str::from_utf8(name).unwrap_or_default() } else { "" };
                 folder = None;
-                if !loaded {
-                    path = "";
-                }
             } else if !path.is_empty()
                 && memchr::memrchr(b'.', line).is_some_and(|dot| line.len() - dot <= 5)
                 && let Ok(name) = std::str::from_utf8(line)

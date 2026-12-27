@@ -8,7 +8,7 @@ use crate::effects::Effect;
 use crate::hash::hash;
 use crate::known::{Nature, known};
 use crate::rules::{Diagnostic, Page, read_columns, report};
-use crate::tokens::{CODE, KEEP, MATH, Mark, NAME, NONE, PROSE, Tokens};
+use crate::tokens::{CODE, KEEP, MATH, Mark, NAME, NONE, Tokens};
 
 /// Commands that need braces to be a script, with the number of their arguments.
 const BARE: &[(&str, usize)] = &[
@@ -111,9 +111,9 @@ const PARTS: &[&str] = &[
     "smallmatrix",
     "array",
 ];
-/// Lines between the rows of a table.
 const PRIME: &str = "a prime and `^` follow the same symbol";
 const PRIME_FIRST: &str = "put the prime first, as in `a'^b`";
+/// Lines between the rows of a table.
 const LINES: &[&str] = &["hline", "toprule", "midrule", "bottomrule", "cmidrule", "cline"];
 /// Commands that have read their argument before `\verb` can change how.
 const READERS: &[&str] = &[
@@ -225,8 +225,9 @@ impl<'a> Reader<'a> {
     }
 
     fn fixed(&mut self, code: &'static str, token: usize, message: impl Into<String>, new: &str) {
-        let found = self.add(code, token, message);
-        *found = found.clone().help(format!("write `{new}` for the character itself")).replace(new, false);
+        let token = &self.t.all[token];
+        let found = report(code, (token.start, token.end), message);
+        self.out.push(found.help(format!("write `{new}` for the character itself")).replace(new, false));
     }
 
     fn mark(&self, index: usize) -> Option<Mark> {
@@ -240,8 +241,7 @@ impl<'a> Reader<'a> {
     /// Whether TeX certainly sets running text at a token.
     fn is_text(&self, index: usize) -> bool {
         let token = &self.t.all[index];
-        token.is(PROSE)
-            && !token.is(CODE | KEEP | NAME | MATH)
+        token.is_prose()
             && self.certain()
             && (self.chapter
                 || self
@@ -312,7 +312,7 @@ impl<'a> Reader<'a> {
                 self.enter(Sort::Argument, owner, index, true);
             }
             _ => {
-                let doubt = (self.page.own)(owner) || (self.page.effect)(owner) != Effect::None;
+                let doubt = (self.page.own)(owner) || self.page.effects.command(owner) != Effect::None;
                 self.enter(Sort::Argument, owner, index, doubt);
             }
         }
@@ -336,7 +336,7 @@ impl<'a> Reader<'a> {
         if DISPLAYS.contains(&base) || PARTS.contains(&base) {
             self.misplaced(index, name, base);
         }
-        let Some(nature) = (self.page.nature)(name) else {
+        let Some(nature) = self.page.effects.environment(name) else {
             return self.enter(Sort::Text, name, index, true);
         };
         let sort = match nature {
@@ -371,7 +371,7 @@ impl<'a> Reader<'a> {
     /// The last token of `\begin{x}` with its arguments.
     fn head(&self, begin: usize, name: &str) -> usize {
         let needed = known().environments(hash(name.as_bytes())).next();
-        let needed = needed.map_or(0, |item| item.arguments.iter().filter(|argument| !argument.optional).count());
+        let needed = needed.map_or(0, |item| item.needed().count());
         let mut left = needed + 1;
         let mut last = begin;
         for (open, close) in self.t.groups(begin) {
@@ -402,7 +402,7 @@ impl<'a> Reader<'a> {
             Some(_) => t.argument(word)?.1,
             None => {
                 let item = known().commands(hash(name.as_bytes())).next()?;
-                let braces = item.arguments.iter().any(|argument| !argument.optional);
+                let braces = item.needed().next().is_some();
                 if braces { t.argument(word)?.1 } else { t.groups(word).next()?.1 }
             }
         };
@@ -433,7 +433,7 @@ impl<'a> Reader<'a> {
         let Some((open, close)) = self.t.argument(index) else { return };
         let place = (self.t.all[open].end, self.t.all[close].start);
         if PARTS.contains(&base) {
-            if self.is_text(index) && (self.page.nature)(name).is_some() {
+            if self.is_text(index) && self.page.effects.environment(name).is_some() {
                 let found = report("math-outside-math-mode", place, format!("`{name}` only works in a formula"));
                 self.out.push(found.help("put it between `\\[` and `\\]`"));
             }
@@ -737,7 +737,7 @@ impl<'a> Reader<'a> {
     fn word(&mut self, index: usize) {
         let t = self.t;
         let name = t.word(index).expect("a word");
-        // A command that stands for `\\end{x}` is known by its other half.
+        // A command that stands for `\end{x}` is known by its other half.
         if name == "end" || t.all[index].mate != NONE {
             return;
         }
@@ -772,7 +772,7 @@ impl<'a> Reader<'a> {
             self.out.push(found);
             return;
         }
-        let effect = (self.page.effect)(name);
+        let effect = self.page.effects.command(name);
         match (effect, self.levels.last_mut()) {
             (Effect::None, _) => {}
             (Effect::Rest, Some(level)) => level.doubt = true,
@@ -784,7 +784,7 @@ impl<'a> Reader<'a> {
         let items = || known().commands(hash(name.as_bytes()));
         items().all(|item| item.math)
             && items().any(|item| (self.page.loads)(item.package))
-            && !(self.page.remade)(name)
+            && !self.page.effects.is_remade(name)
     }
 
     fn item(&mut self, index: usize) {
@@ -800,7 +800,8 @@ impl<'a> Reader<'a> {
         // The last two do not say themselves what is counted.
         const PLAIN: &[&str] = &["center", "minipage", "flushleft", "flushright", "quote", "subfigure", "subtable"];
         let fits = |level: &Level| level.sort == Sort::Document || PLAIN.contains(&level.name);
-        let set = ["@captype", "captionsetup{type", "captionsetup{ type"].iter().any(|sign| (self.page.mentions)(sign));
+        let set =
+            ["@captype", "captionsetup{type", "captionsetup{ type"].iter().any(|sign| self.page.effects.mentions(sign));
         if self.levels.iter().all(fits)
             && self.is_text(index)
             && !set
@@ -814,7 +815,7 @@ impl<'a> Reader<'a> {
 
     /// `\verb` or a listing in something that TeX has read already.
     fn verbatim(&mut self, index: usize, name: &str) {
-        if (self.page.own)(name) || (self.page.mentions)("VerbatimFootnotes") || (self.page.loads)("cprotect") {
+        if (self.page.own)(name) || self.page.effects.mentions("VerbatimFootnotes") || (self.page.loads)("cprotect") {
             return;
         }
         let shown = if name == "verb" { "`\\verb`".to_owned() } else { format!("`{name}`") };
@@ -843,11 +844,12 @@ impl<'a> Reader<'a> {
             edits.extend(ends);
         }
         let message = format!("{shown} cannot stand in a frame without the option `fragile`");
-        let found = self.add("verb-in-argument", index, message);
-        *found = found.clone().edit("Make the frame fragile", edits, true);
+        let token = &self.t.all[index];
+        let found = report("verb-in-argument", (token.start, token.end), message);
+        self.out.push(found.edit("Make the frame fragile", edits, true));
     }
 
-    /// The settings behind `\\begin{frame}` and where they start, or would.
+    /// The settings behind `\begin{frame}` and where they start, or would.
     /// Slides such as `<1->` and `[<+->]` come first.
     fn frame_options(&self, frame: usize) -> Option<(Option<&'a str>, u32)> {
         let t = self.t;
@@ -1026,7 +1028,7 @@ impl<'a> Reader<'a> {
                     let place = (start + at as u32, start + (at + letter.len_utf8()) as u32);
                     let array = matches!(letter, 'm' | 'b' | 'w' | 'W' | '>' | '<' | '!');
                     if array {
-                        if !(self.page.loads)("array") && !(self.page.column)(letter) {
+                        if !(self.page.loads)("array") && !self.page.effects.has_column(letter) {
                             let mut found =
                                 report("unknown-column-type", place, format!("there is no column type `{letter}`"))
                                     .help("the package `array` defines it: add `\\usepackage{array}`");
@@ -1035,7 +1037,7 @@ impl<'a> Reader<'a> {
                             self.out.push(found);
                             return;
                         }
-                    } else if !(self.page.column)(letter) {
+                    } else if !self.page.effects.has_column(letter) {
                         if letter == 'X' && (self.page.loads)("tabularx") {
                             let found =
                                 report("unknown-column-type", place, format!("`{name}` has no column type `X`"));
@@ -1070,8 +1072,7 @@ impl<'a> Reader<'a> {
         let mut last = begin;
         let end = t.all[begin].mate as usize;
         let head = self.head(begin, name);
-        let inside: Vec<usize> = t.direct(head + 1, end).collect();
-        for index in inside {
+        for index in t.direct(head + 1, end) {
             let token = t.all[index];
             match token.mark {
                 Mark::Space | Mark::Line | Mark::Break | Mark::Comment => {
@@ -1087,13 +1088,10 @@ impl<'a> Reader<'a> {
                         if state == State::Cell && !token.is(CODE) {
                             let message = format!("`\\{word}` must come directly after the end of a row");
                             let place = t.all[last].end;
-                            let found = self.add("misplaced-table-command", index, message);
-                            let help = "end the row before with `\\\\`";
-                            *found = found.clone().help(help).edit(
-                                "End the row",
-                                vec![(place, place, " \\\\".to_owned())],
-                                true,
-                            );
+                            let edits = vec![(place, place, " \\\\".to_owned())];
+                            let found = report("misplaced-table-command", (token.start, token.end), message)
+                                .help("end the row before with `\\\\`");
+                            self.out.push(found.edit("End the row", edits, true));
                         }
                         state = State::Arguments;
                     } else if matches!(word, "tabularnewline" | "cr" | "crcr") {
@@ -1110,11 +1108,9 @@ impl<'a> Reader<'a> {
                         state = State::Unknown;
                     }
                 }
-                Mark::Open | Mark::Left if state == State::Arguments => {}
-                // `\\cmidrule(lr)`
+                Mark::Open | Mark::Left if state == State::Start => state = State::Unknown,
+                // `\cmidrule(lr)`
                 Mark::Text if state == State::Arguments && t.str(index).starts_with(['(', '[', '*', '<']) => {}
-                Mark::Open | Mark::Left if state == State::Unknown => {}
-                Mark::Open | Mark::Left => state = if state == State::Cell { State::Cell } else { State::Unknown },
                 Mark::Tab | Mark::Text | Mark::Math | Mark::Tie => state = State::Cell,
                 _ => {}
             }

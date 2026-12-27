@@ -14,6 +14,7 @@ args.add_argument("--places", type=int, default=60), args.add_argument("--match"
 args.add_argument("--seconds", type=float, default=4, help="for the questions about places, for each server and project")
 args.add_argument("--every", type=int, default=1, help="only every Nth project"), args.add_argument("--start", type=int, default=0)
 args = args.parse_args()
+kinds = args.kinds.split(",")
 WORD = re.compile(r"\\(?:[A-Za-z@]+)|(?<=[{,\[])[A-Za-z][\w:.\-/]+(?=[},\]=])")
 ABILITIES = {
     "workspace": {"workspaceFolders": True, "symbol": {}},
@@ -34,15 +35,6 @@ def titles(symbols):
     for symbol in symbols or []:
         yield symbol["name"]
         yield from titles(symbol.get("children"))
-
-
-def settle(server):
-    """Waits until a server has read everything. Some never stop entirely."""
-    end, last = time.time() + 6, -100.0
-    while time.time() < end and (now := server.cpu()) - last > 15:
-        last = now
-        while server.message(0.25)[1] is not None and time.time() < end:
-            pass
 
 
 def ask(server, kind, uri, line, column):
@@ -80,32 +72,38 @@ def compare(folder):
             seen.add(place[3])
             chosen.append(place)
     opened = sorted({place[0] for place in chosen}, key=str)
-    servers = [Server(binary, folder) for binary in (args.ours, args.other)]
-    answers = []
-    for server in servers:
-        server.ask("initialize", {"processId": None, "rootUri": folder.as_uri(), "workspaceFolders": [{"uri": folder.as_uri(), "name": "p"}], "capabilities": ABILITIES})
-        server.tell("initialized", {})
-        for path in opened:
-            server.tell("textDocument/didOpen", {"textDocument": {"uri": path.as_uri(), "languageId": "bibtex" if path.suffix == ".bib" else "latex", "version": 1, "text": texts[path]}})
-    for server in servers:
-        settle(server)
-        mine, limit = {}, time.time() + args.seconds
-        for path, line, column, word in chosen:
-            for kind in args.kinds.split(","):
-                if kind not in ("outline", "link") and time.time() < limit:
-                    mine[path, line, column, word, kind] = ask(server, kind, path.as_uri(), line, column)
-        for path in opened if "outline" in args.kinds else []:
-            document = {"textDocument": {"uri": path.as_uri()}}
-            for title in titles(server.ask("textDocument/documentSymbol", document)[1]):
-                mine[path, 0, 0, title, "outline"] = 1
-            text = texts[path].split("\n")
-            for link in server.ask("textDocument/documentLink", document)[1] or []:
-                start, end = link["range"]["start"], link["range"]["end"]
-                mine[path, start["line"], start["character"], text[start["line"]][start["character"]:end["character"]], "link"] = 1
-        if args.match:
-            print(server.name, len(mine), f"{time.time() - limit + args.seconds:.1f}s")
-        answers.append(mine)
-        server.stop()
+    servers, answers = [], []
+    try:
+        for binary in (args.ours, args.other):
+            servers.append(Server(binary, folder))
+        for server in servers:
+            server.ask("initialize", {"processId": None, "rootUri": folder.as_uri(), "workspaceFolders": [{"uri": folder.as_uri(), "name": "p"}], "capabilities": ABILITIES})
+            server.tell("initialized", {})
+            for path in opened:
+                server.tell("textDocument/didOpen", {"textDocument": {"uri": path.as_uri(), "languageId": "bibtex" if path.suffix == ".bib" else "latex", "version": 1, "text": texts[path]}})
+        for server in servers:
+            server.quiet(6, 0.25, 15)
+            mine, limit = {}, time.time() + args.seconds
+            for path, line, column, word in chosen:
+                for kind in kinds:
+                    if kind not in ("outline", "link") and time.time() < limit:
+                        mine[path, line, column, word, kind] = ask(server, kind, path.as_uri(), line, column)
+            for path in opened:
+                document = {"textDocument": {"uri": path.as_uri()}}
+                if "outline" in kinds:
+                    for title in titles(server.ask("textDocument/documentSymbol", document)[1]):
+                        mine[path, 0, 0, title, "outline"] = 1
+                if "link" in kinds:
+                    text = texts[path].split("\n")
+                    for link in server.ask("textDocument/documentLink", document)[1] or []:
+                        start, end = link["range"]["start"], link["range"]["end"]
+                        mine[path, start["line"], start["character"], text[start["line"]][start["character"]:end["character"]], "link"] = 1
+            if args.match:
+                print(server.name, len(mine), f"{time.time() - limit + args.seconds:.1f}s")
+            answers.append(mine)
+    finally:
+        for server in servers:
+            server.stop()
     ours, other = answers
     for key in {**other, **ours}:
         path, line, column, word, kind = key
