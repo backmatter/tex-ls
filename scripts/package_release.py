@@ -1,6 +1,5 @@
 """Smoke-test and archive a native release executable."""
 import argparse
-import hashlib
 import json
 import pathlib
 import shutil
@@ -13,7 +12,6 @@ parser = argparse.ArgumentParser()
 parser.add_argument('--source', type=pathlib.Path, required=True)
 parser.add_argument('--target', required=True)
 parser.add_argument('--tag', required=True)
-parser.add_argument('--output', type=pathlib.Path, default=pathlib.Path('dist'))
 args = parser.parse_args()
 name = 'tex-ls.exe' if 'windows' in args.target else 'tex-ls'
 binary = args.source / 'target' / args.target / 'release' / name
@@ -49,9 +47,10 @@ with tempfile.TemporaryDirectory() as directory:
     paper.unlink()
     shutil.copy2(binary, stage / name)
     shutil.copy2(args.source / 'LICENSE', stage / 'LICENSE')
-    args.output.mkdir(parents=True, exist_ok=True)
+    output = pathlib.Path('dist')
+    output.mkdir(exist_ok=True)
     suffix = '.zip' if 'windows' in args.target else '.tar.gz'
-    archive = args.output / f'tex-ls-{args.target}{suffix}'
+    archive = output / f'tex-ls-{args.target}{suffix}'
     if suffix == '.zip':
         with zipfile.ZipFile(archive, 'w', zipfile.ZIP_DEFLATED) as target:
             for file in sorted(stage.iterdir()):
@@ -60,5 +59,3 @@ with tempfile.TemporaryDirectory() as directory:
         with tarfile.open(archive, 'w:gz') as target:
             for file in sorted(stage.iterdir()):
                 target.add(file, arcname=file.name)
-    digest = hashlib.sha256(archive.read_bytes()).hexdigest()
-    print(f'{digest}  {archive.name}')

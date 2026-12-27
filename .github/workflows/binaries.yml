@@ -115,7 +115,12 @@ jobs:
           path: dist
           merge-multiple: true
       - name: Prepare installers and checksums
-        run: python3 scripts/prepare_release_assets.py "$RELEASE_TAG" dist
+        run: |
+          for file in install.sh install.ps1; do
+            sed "s/@TAG@/$RELEASE_TAG/g" "distribution/$file" > "dist/$file"
+          done
+          cd dist
+          sha256sum install.* tex-ls-* > SHA256SUMS
       - name: Upload to existing release
         run: |
           gh release view "$RELEASE_TAG"
