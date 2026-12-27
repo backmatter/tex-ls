@@ -405,8 +405,13 @@ impl Scanner<'_> {
     }
 
     fn push(&mut self, kind: Kind, name: Range, whole: Range, level: u8) {
+        self.push_as(kind, hash(&self.text[name.0..name.1]), name, whole, level);
+    }
+
+    /// The same for a name that is not written like this in the text.
+    fn push_as(&mut self, kind: Kind, hash: u64, name: Range, whole: Range, level: u8) {
         self.out.facts.push(Fact {
-            hash: hash(&self.text[name.0..name.1]),
+            hash,
             start: name.0 as u32,
             end: name.1 as u32,
             from: whole.0 as u32,
@@ -422,9 +427,8 @@ impl Scanner<'_> {
     }
 
     fn make_as(&mut self, kind: Kind, name: String, near: Range, whole: Range) {
-        self.push(kind, near, whole, MADE);
         let made = hash(name.as_bytes());
-        self.out.facts.last_mut().expect("just pushed").hash = made;
+        self.push_as(kind, made, near, whole, MADE);
         self.out.made.push((near.0 as u32, made, name));
     }
 
@@ -659,11 +663,7 @@ impl Scanner<'_> {
                 continue;
             }
             if self.literal(name) {
-                let inner = String::from_utf8_lossy(&self.text[name.0..name.1]);
-                let whole = format!("{}{inner}{}", wrapper.prefix, wrapper.suffix);
-                self.push(wrapper.kind, name, (from, after), 0);
-                self.out.facts.last_mut().expect("just pushed").hash = hash(whole.as_bytes());
-                self.out.affixes.push((name.0 as u32, wrapper.prefix.clone(), wrapper.suffix.clone()));
+                self.push_wrapped(wrapper, name, (from, after), 0);
             } else if self.learn(wrapper.kind, name, 0, wrapper.list) {
                 let outer = self.out.wrappers.last_mut().expect("just learned");
                 outer.prefix.insert_str(0, &wrapper.prefix);
@@ -671,6 +671,16 @@ impl Scanner<'_> {
             } else {
                 self.doubt(wrapper.kind);
             }
+        }
+    }
+
+    /// Notes a name with what its macro puts around it.
+    fn push_wrapped(&mut self, wrapper: &Wrapper, name: Range, whole: Range, level: u8) {
+        let inner = String::from_utf8_lossy(&self.text[name.0..name.1]);
+        let made = format!("{}{inner}{}", wrapper.prefix, wrapper.suffix);
+        self.push_as(wrapper.kind, hash(made.as_bytes()), name, whole, level);
+        if made.len() > name.1 - name.0 {
+            self.out.affixes.push((name.0 as u32, wrapper.prefix.clone(), wrapper.suffix.clone()));
         }
     }
 
@@ -682,14 +692,7 @@ impl Scanner<'_> {
         let name = argument.map(|(inside, after)| (self.trim(inside), after)).filter(|(name, _)| name.0 < name.1);
         if let Some((name, after)) = name.filter(|_| single) {
             if self.literal(name) && !self.text[name.0..name.1].contains(&b'%') {
-                let inner = String::from_utf8_lossy(&self.text[name.0..name.1]);
-                let whole = format!("{}{inner}{}", wrapper.prefix, wrapper.suffix);
-                self.push(wrapper.kind, name, (from, after), wrapper.level);
-                self.out.facts.last_mut().expect("just pushed").hash = hash(whole.as_bytes());
-                if whole.len() > name.1 - name.0 {
-                    self.out.affixes.push((name.0 as u32, wrapper.prefix.clone(), wrapper.suffix.clone()));
-                }
-                return;
+                return self.push_wrapped(wrapper, name, (from, after), wrapper.level);
             }
             if self.learn(wrapper.kind, name, wrapper.level, false) {
                 let outer = self.out.wrappers.last_mut().expect("just learned");
