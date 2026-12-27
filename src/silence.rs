@@ -48,16 +48,9 @@ fn order(text: &str, start: usize, end: usize) -> Option<Order<'_>> {
     let mut words = rest.split([' ', '\t', ',']).filter(|word| !word.is_empty());
     let what = words.next().unwrap_or_default();
     let rules: Vec<&str> = words.collect();
+    // Naming a rule is only about that rule.
     let format = format && (rules.is_empty() || !lint);
-    Some(Order {
-        start: start as u32,
-        end: end as u32,
-        what,
-        rules,
-        lint,
-        // Naming a rule is only about that rule.
-        format,
-    })
+    Some(Order { start: start as u32, end: end as u32, what, rules, lint, format })
 }
 
 impl Silence {

@@ -343,10 +343,10 @@ fn owner(text: &str, open: usize) -> Option<Place<'_>> {
     })
 }
 
-/// Collects completions with what decides their order.
 /// Distance from the start, class, how often this file and others use it, length.
 type Rank = (u8, u8, Reverse<u32>, u16, usize);
 
+/// Collects completions with what decides their order.
 struct List<'a> {
     typed: &'a str,
     items: Vec<(Rank, Completion<'a>)>,
@@ -441,8 +441,24 @@ fn comment(line: &str) -> Option<usize> {
     memchr::memchr_iter(b'%', bytes).find(|&at| !is_escaped(bytes, at))
 }
 
+/// The innermost environment around a place.
+fn open_at(file: &File, at: usize) -> Option<&Fact> {
+    let mut open: Vec<&Fact> = Vec::new();
+    for fact in file.scan.facts.iter().take_while(|fact| (fact.start as usize) < at) {
+        match fact.kind {
+            Kind::Begin if fact.level == 0 => open.push(fact),
+            Kind::End if fact.level == 0 => {
+                let same = open.iter().rposition(|begin| begin.hash == fact.hash);
+                open.truncate(same.unwrap_or(open.len()));
+            }
+            _ => {}
+        }
+    }
+    open.pop()
+}
+
 impl Project {
-    /// Candidates for the cursor. `ending` is what ends a line in snippets.
+    /// Candidates for the cursor, at most `limit` of them.
     pub fn complete(&self, id: FileId, offset: usize, limit: usize) -> Answer<'_> {
         let mut out = Answer { start: offset, end: offset, last: offset, items: Vec::new(), files: None };
         let Some(file) = self.file(id) else {
@@ -480,8 +496,7 @@ impl Project {
         }
         let word = before.bytes().rev().take_while(|byte| byte.is_ascii_alphabetic() || *byte == b'@').count();
         let word = offset - word;
-        let slashes = before[..word].bytes().rev().take_while(|&byte| byte == b'\\').count();
-        if slashes % 2 == 1 {
+        if is_escaped(before.as_bytes(), word) {
             out.start = word;
             let letter = |letter: char| letter.is_ascii_alphabetic() || letter == '@';
             out.last = offset + after.len() - after.trim_start_matches(letter).len();
@@ -697,6 +712,7 @@ impl Project {
                 let endings: &[&str] = if place.command == "includestandalone" { &["tex", "pdf"] } else { &[] };
                 (out.start, out.files) = (whole, files(endings, !endings.is_empty()));
             }
+            Some(Role::Count(groups)) if place.groups < usize::from(groups) => self.counters(id, &mut list),
             Some(Role::Only) => out.files = files(&["tex"], true),
             _ => match place.command {
                 "minted" | "mint" | "mintinline" | "inputminted" | "newminted" | "newmintinline"
@@ -747,13 +763,6 @@ impl Project {
                     if first || matches!(place.command, "fcolorbox" | "colorlet") =>
                 {
                     out.start = self.colors(id, start, &mut list);
-                }
-                "setcounter" | "addtocounter" | "stepcounter" | "refstepcounter" | "value" | "arabic" | "roman"
-                | "Roman" | "alph" | "Alph" | "fnsymbol" | "usecounter" | "counterwithin" | "counterwithout"
-                | "numberwithin"
-                    if first || matches!(place.command, "counterwithin" | "counterwithout" | "numberwithin") =>
-                {
-                    self.counters(id, &mut list);
                 }
                 "selectlanguage" | "foreignlanguage" | "setdefaultlanguage" | "setmainlanguage"
                 | "setotherlanguage"
@@ -825,18 +834,7 @@ impl Project {
             return None;
         }
         // What is open here, and whether something was said in it already.
-        let mut open: Vec<&Fact> = Vec::new();
-        for fact in file.scan.facts.iter().take_while(|fact| (fact.start as usize) < at) {
-            match fact.kind {
-                Kind::Begin if fact.level == 0 => open.push(fact),
-                Kind::End if fact.level == 0 => {
-                    let same = open.iter().rposition(|begin| begin.hash == fact.hash);
-                    open.truncate(same.unwrap_or(open.len()));
-                }
-                _ => {}
-            }
-        }
-        let begin = open.last()?;
+        let begin = open_at(file, at)?;
         let name = file.str(begin);
         let is_list = self.shape(id, name).0 == Some(Nature::List) && name != "thebibliography";
         if begin.start as usize >= start {
@@ -1014,20 +1012,11 @@ impl Project {
             found.truncate(limit);
         }
         found.sort_unstable_by_key(|(rank, ..)| *rank);
-        let inner = |name: &str| {
-            let name = name.strip_prefix(prefix).and_then(|name| name.strip_suffix(suffix));
-            name.map(str::len)
-        };
+        let inner = |name: &str| prefix.len()..name.len() - suffix.len();
         let items = found.into_iter().map(|(_, file, fact)| {
             let label = match file.name(fact) {
-                Cow::Borrowed(name) => {
-                    let length = inner(name).unwrap_or(name.len());
-                    Cow::Borrowed(&name[name.len() - length - suffix.len()..name.len() - suffix.len()])
-                }
-                Cow::Owned(name) => {
-                    let length = inner(&name).unwrap_or(name.len());
-                    Cow::Owned(name[name.len() - length - suffix.len()..name.len() - suffix.len()].to_owned())
-                }
+                Cow::Borrowed(name) => Cow::Borrowed(&name[inner(name)]),
+                Cow::Owned(name) => Cow::Owned(name[inner(&name)].to_owned()),
             };
             Completion {
                 label,
@@ -1149,18 +1138,9 @@ impl Project {
         let mut list = List::new(typed).by_usage(&known().usage.environments);
         if role == Some(Role::End) {
             // Only one name closes what is open.
-            let mut open: Vec<&Fact> = Vec::new();
-            for fact in file.scan.facts.iter().take_while(|fact| (fact.start as usize) < out.start) {
-                match fact.kind {
-                    Kind::Begin if fact.level == 0 => open.push(fact),
-                    Kind::End if fact.level == 0 => {
-                        let same = open.iter().rposition(|begin| begin.hash == fact.hash);
-                        open.truncate(same.unwrap_or(open.len()));
-                    }
-                    _ => {}
-                }
-            }
-            if let Some(name) = open.last().map(|fact| file.str(fact)).filter(|name| name.starts_with(typed)) {
+            if let Some(name) =
+                open_at(file, out.start).map(|fact| file.str(fact)).filter(|name| name.starts_with(typed))
+            {
                 list.add(0, name, Sort::Environment, Source::None);
                 out.items = list.finish(limit);
                 return;
@@ -1204,12 +1184,9 @@ impl Project {
         let brace = if line.is_empty() { "\\}" } else { "" };
         for item in &mut out.items {
             let (nature, stops) = self.shape(id, &item.label);
-            let (inner, last) = match nature {
-                Some(Nature::List) => ("\\\\item ", ""),
-                _ => ("", ""),
-            };
+            let inner = if nature == Some(Nature::List) { "\\\\item " } else { "" };
             let label = escape(&item.label);
-            item.snippet = Some(format!("{label}\\}}{stops}\n\t{inner}$0{last}\n\\\\end{{{label}{brace}"));
+            item.snippet = Some(format!("{label}\\}}{stops}\n\t{inner}$0\n\\\\end{{{label}{brace}"));
         }
     }
 
@@ -1422,9 +1399,8 @@ impl Project {
         let start = offset - word;
         let typed = &text[start..offset];
         out.start = start;
-        let slashes = |at: usize| text[..at].bytes().rev().take_while(|&byte| byte == b'\\').count();
         let command = offset - text[..offset].bytes().rev().take_while(u8::is_ascii_alphabetic).count();
-        if slashes(command) % 2 == 1 {
+        if is_escaped(text.as_bytes(), command) {
             out.start = command;
             out.items =
                 self.commands(id, file, offset, (&text[..command - 1], &text[command..offset], &text[offset..]), limit);
@@ -1514,12 +1490,10 @@ impl Project {
             for file in
                 self.siblings(id).into_iter().filter_map(|id| self.file(id)).filter(|file| file.kind == FileKind::Bib)
             {
-                let own = |(from, to): (usize, usize)| &file.text[from..to];
-                for entry in crate::bib::entries(&file.text) {
-                    if own(entry.kind).eq_ignore_ascii_case("string") {
-                        for field in &entry.fields {
-                            list.add(0, own(field.name), Sort::Value, Source::Text(own(field.value).into()));
-                        }
+                for found in crate::bib::mentions(&file.text) {
+                    if let Some((from, to)) = found.value {
+                        let name = &file.text[found.start..found.end];
+                        list.add(0, name, Sort::Value, Source::Text(file.text[from..to].into()));
                     }
                 }
             }

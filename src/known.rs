@@ -268,7 +268,6 @@ fn usage(table: &str) -> Usage {
 
 fn latex(table: &'static str, out: &mut Known) {
     let mut package = "";
-    let mut packages = Vec::new();
     let mut add = |item: Item| {
         let map = match item.nature {
             Some(_) => &mut out.environments,
@@ -285,7 +284,8 @@ fn latex(table: &'static str, out: &mut Known) {
                     package = class;
                     out.classes.push(class);
                 }
-                None => packages.push(package),
+                None if !package.is_empty() => out.packages.push(package),
+                None => {}
             }
         } else if let Some(symbols) = line.strip_prefix("= ").or(line.strip_prefix("$ ")) {
             let math = line.starts_with('$');
@@ -328,8 +328,6 @@ fn latex(table: &'static str, out: &mut Known) {
             });
         }
     }
-    packages.retain(|name| !name.is_empty());
-    out.packages = packages;
     // `align*` is as foreign as `align`, and every environment is a command.
     let name = |item: &Item| hash(item.name.trim_end_matches('*').as_bytes()) as u32;
     let own: ShortSet = out.items.iter().filter(|item| item.package.is_empty()).map(name).collect();
@@ -349,7 +347,7 @@ fn settings(table: &'static str, out: &mut Known) {
             }
             None => rest,
         };
-        // `\\ ` is a blank inside of a name.
+        // `\ ` is a blank inside of a name.
         let rest = rest.replace("\\ ", "\0");
         let keys = rest.split(' ').map(|word| {
             let word = word.replace('\0', " ");
