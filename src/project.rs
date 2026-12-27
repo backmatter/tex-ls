@@ -1047,6 +1047,7 @@ impl Project {
             Kind::Graphics => PICTURES,
             Kind::Library => &PICTURES[..1],
             Kind::Listing => &["", ".tex", ".pdf"],
+            Kind::Bib => &["", ".bib"],
             _ => &["", ".tex"],
         };
         let mut folders = vec![""];

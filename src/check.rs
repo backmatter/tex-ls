@@ -8,7 +8,7 @@ use crate::hash::{Identity, hash};
 use crate::known::known;
 use crate::library::{Depth, Reach};
 use crate::mistakes;
-use crate::project::{File, FileId, FileKind, Project, Space, load_key, normal};
+use crate::project::{File, FileId, FileKind, Project, Space, load_key};
 use crate::rules::{self, Diagnostic, Fix, Page, RULES, Rule, find, report};
 use crate::scan::{Fact, Fault, Kind};
 use crate::silence::Silence;
@@ -457,15 +457,8 @@ impl Project {
             return None;
         }
         let own = file.path.parent()?;
-        let endings: &[&str] = if fact.kind == Kind::Bib { &["", ".bib"] } else { &["", ".tex"] };
-        let ways = |place: &Path| -> Vec<std::path::PathBuf> {
-            endings.iter().map(|ending| normal(&place.join(format!("{name}{ending}")))).collect()
-        };
         let there = |path: &Path| self.id(path).is_some() || self.is_there(path, exists);
-        let found = match loaded {
-            true => places.iter().any(|place| ways(place).iter().any(|path| there(path))),
-            false => self.paths_from(places.to_vec(), id, name, fact.kind).any(|path| there(&path)),
-        };
+        let found = self.paths_from(places.to_vec(), id, name, fact.kind).any(|path| there(&path));
         let installed = || {
             let installed = self.installed()?;
             let mut endings = crate::moves::PICTURES.iter().chain(&[".tex", ".bib"]);
@@ -474,10 +467,7 @@ impl Project {
         if found || !name.contains('/') && installed().is_some() {
             return None;
         }
-        let beside = match loaded {
-            true => ways(own).into_iter().find(|path| there(path)),
-            false => self.paths_from(vec![own], id, name, fact.kind).find(|path| there(path)),
-        };
+        let beside = self.paths_from(vec![own], id, name, fact.kind).find(|path| there(path));
         let Some(beside) = beside else {
             return (!loaded).then(|| report("file-not-found", range(fact), format!("there is no file `{name}`")));
         };

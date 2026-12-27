@@ -568,6 +568,16 @@ fn loads_follow_files_that_move() {
 }
 
 #[test]
+fn a_bibliography_outside_of_the_project_is_found() {
+    let mut editor = Editor::new();
+    editor.ask("tex-ls/registerFile", json!({"uri": uri("refs.bib")}));
+    editor.open("main.tex", "\\bibliography{refs}\n");
+    assert_eq!(editor.about("documentLink", "main.tex", json!({}))[0]["target"], uri("refs.bib"));
+    let place = json!({"position": {"line": 0, "character": 16}});
+    assert_eq!(editor.about("definition", "main.tex", place)[0]["uri"], uri("refs.bib"));
+}
+
+#[test]
 fn own_macros_load_files() {
     let mut editor = Editor::new();
     let head = "\\documentclass{article}\\usepackage{graphicx}\n\\newcommand{\\chap}[1]{\\input{parts/#1}}\n\\newcommand{\\pic}[2][5cm]{\\includegraphics[width=#1]{img/#2.png}}\n\\begin{document}\n";
