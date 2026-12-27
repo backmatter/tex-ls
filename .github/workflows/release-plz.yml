@@ -100,9 +100,8 @@ jobs:
 
       - name: Synchronize bundled extension
         if: steps.release-pr.outputs.prs_created == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
+          # Cargo.lock still names the patch that release-plz needed.
           cargo update --workspace
           python3 scripts/sync_release_versions.py --write --changelog
           git add Cargo.lock editors/vscode/package.json editors/vscode/CHANGELOG.md
@@ -118,10 +117,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_PR_NUMBER: ${{ fromJSON(steps.release-pr.outputs.pr).number }}
-        run: |
-          if [[ "$(gh pr view "$RELEASE_PR_NUMBER" --json isDraft --jq .isDraft)" == true ]]; then
-            gh pr ready "$RELEASE_PR_NUMBER"
-          fi
+        run: gh pr ready "$RELEASE_PR_NUMBER"
 
       # Events from github.token do not start pull_request workflows.
       - name: Check the release PR
