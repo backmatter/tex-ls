@@ -238,6 +238,8 @@ pub struct Session<H: Host> {
     /// Documents without a file, such as `untitled:Untitled-1`, and the paths
     /// that stand for them.
     unsaved: HashMap<String, PathBuf>,
+    /// How many of them there have been, so that no two share a path.
+    numbered: usize,
     /// The file and line of the last position that was sent.
     near: Cell<(FileId, usize)>,
     /// The last highlighting of each open file, to send only what changed.
@@ -261,6 +263,7 @@ impl<H: Host> Session<H> {
             wishes: Wishes::default(),
             shutdown: false,
             unsaved: HashMap::new(),
+            numbered: 0,
             near: Cell::default(),
             painted: RefCell::default(),
             reported: RefCell::default(),
@@ -358,7 +361,8 @@ impl<H: Host> Session<H> {
                     Some(path) => path,
                     None => {
                         let ending = if document["languageId"] == "bibtex" { "bib" } else { "tex" };
-                        let path = PathBuf::from(format!("/untitled/{}/text.{ending}", self.unsaved.len()));
+                        let path = PathBuf::from(format!("/untitled/{}/text.{ending}", self.numbered));
+                        self.numbered += 1;
                         self.unsaved.entry(uri.to_owned()).or_insert(path).clone()
                     }
                 };

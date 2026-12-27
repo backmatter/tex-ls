@@ -690,6 +690,21 @@ fn a_document_without_a_file_works_like_any_other() {
 }
 
 #[test]
+fn documents_without_a_file_stay_apart() {
+    let mut editor = Editor::new();
+    let name = |number: u32| json!({"uri": format!("untitled:Untitled-{number}"), "languageId": "latex", "version": 1, "text": format!("\\section{{S{number}}}\n")});
+    let mut tell =
+        |method: &str, number| editor.ask(&format!("textDocument/{method}"), json!({"textDocument": name(number)}));
+    tell("didOpen", 1);
+    tell("didOpen", 2);
+    tell("didClose", 1);
+    tell("didOpen", 3);
+    for number in [2, 3] {
+        assert_eq!(tell("documentSymbol", number)[0]["name"], format!("S{number}"));
+    }
+}
+
+#[test]
 fn a_search_for_nothing_finds_everything() {
     let mut editor = Editor::new();
     editor.open("main.tex", &(0..400).map(|index| format!("\\section{{S{index}}}\n")).collect::<String>());
