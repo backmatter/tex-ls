@@ -31,7 +31,8 @@ the next list opens by itself.
 
 `\[`, `$` and `\left(` get their other half. **Enter** in a list starts the next
 `\item`, and **Enter** again ends the list. **Enter** behind a `\begin{...}` that has
-no `\end` yet adds it. Change the name in `\begin`, and `\end` follows.
+no `\end` yet adds it. `\begin{figure}` and `\begin{table}` come with places for the
+picture, the caption and the label. Change the name in `\begin`, and `\end` follows.
 
 ### Mistakes, with a fix
 

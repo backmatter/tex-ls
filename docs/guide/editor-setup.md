@@ -230,6 +230,9 @@ starts the next `\item`, one behind an `\item` without a text ends the list, and
 behind a `\begin{...}` without its other half adds the `\end`. An `\end{...}` goes below
 its `\begin`.
 
+In an editor with snippets, choosing `figure` or `table` behind `\begin{` also writes
+the caption, the label, and the picture or the `tabular`, each with a place to fill in.
+
 An editor that knows the command `editor.action.triggerSuggest`, as VS Code does, can
 say so with `experimental.texSuggestArguments`. The completion of `\cite` then ends in
 empty braces and opens the list of keys.

@@ -1284,6 +1284,25 @@ fn a_completion_replaces_the_name_that_it_is_in() {
 }
 
 #[test]
+fn a_figure_and_a_table_come_with_what_people_fill_in() {
+    let mut editor = Editor::new();
+    let figure = "\\begin{figure\\}[tbp]\n\t\\\\centering\n\t\\\\includegraphics[width=\\\\linewidth]{$1}\n\t\\\\caption{$2}\n\t\\\\label{fig:$3}$0\n\\\\end{figure";
+    assert_eq!(completed(&mut editor, "a.tex", "\\begin{figu¦", "figure"), format!("{figure}\\}}"));
+    assert_eq!(completed(&mut editor, "a.tex", "\\begin{figu¦}", "figure"), format!("{figure}}}"));
+    let table = completed(&mut editor, "a.tex", "\\begin{tab¦", "table*");
+    assert!(
+        table.starts_with("\\begin{table*\\}[tbp]\n\t\\\\centering\n\t\\\\caption{${1}}\n\t\\\\label{tab:$2}\n"),
+        "{table}"
+    );
+    assert!(table.contains("\\\\begin{tabular}{${3:lll}}") && table.ends_with("$0\n\\\\end{table*\\}"), "{table}");
+    // Only the name, where an end is there already or the editor has no stops to fill in.
+    let closed = "\\begin{figure}\n\\end{figure}";
+    assert_eq!(completed(&mut editor, "a.tex", &closed.replacen("gure", "gu¦re", 1), "figure"), closed);
+    let mut plain = Editor::with(Value::Null, json!({}));
+    assert_eq!(completed(&mut plain, "a.tex", "\\begin{figu¦}", "figure"), "\\begin{figure}");
+}
+
+#[test]
 fn only_a_name_is_offered_where_only_a_name_belongs() {
     let mut editor = Editor::new();
     let mut made = |text: &str| completed(&mut editor, "a.tex", text, "section");
