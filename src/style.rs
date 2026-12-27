@@ -67,7 +67,7 @@ impl<'a> Reader<'a> {
         while self.around.last().is_some_and(|around| around.end <= index) {
             self.around.pop();
         }
-        let prose = is_prose(&token) && !self.around.iter().any(|around| around.typed);
+        let prose = token.is_prose() && !self.around.iter().any(|around| around.typed);
         match token.mark {
             Mark::Break => self.paragraph(),
             Mark::Open | Mark::Left if token.mate != NONE && token.mate as usize > index => {
@@ -114,7 +114,7 @@ impl<'a> Reader<'a> {
         if index == 0 || self.mark(index - 1) != Some(Mark::Script) || self.around.iter().any(special) {
             return;
         }
-        // `\\log_23` is the logarithm of 3.
+        // `\log_23` is the logarithm of 3.
         if index > 1 && matches!(t.word(index - 2), Some("log" | "lg")) {
             return;
         }
@@ -146,7 +146,7 @@ impl<'a> Reader<'a> {
         let text = t.str(last);
         let follows = matches!(self.mark(close + 1), Some(Mark::Space | Mark::Line | Mark::Break));
         let alone = last == open + 1 && text.len() == 1;
-        if !follows || alone || text.ends_with("..") || !is_prose(&self.outside(open)) {
+        if !follows || alone || text.ends_with("..") || !self.outside(open).is_prose() {
             return;
         }
         let (at, end) = (t.all[last].end - 1, t.all[close].end);
@@ -169,7 +169,7 @@ impl<'a> Reader<'a> {
         }
         let Some(sign) = self.text(next).chars().next().filter(|sign| ",.;:".contains(*sign)) else { return };
         let token = t.all[next];
-        if !is_prose(&token) || self.text(next).starts_with("..") {
+        if !token.is_prose() || self.text(next).starts_with("..") {
             return;
         }
         let place = (token.start, token.start + 1);
@@ -195,11 +195,11 @@ impl<'a> Reader<'a> {
         let token = t.all[index];
         let space = |at: Option<usize>| {
             let found = t.all.get(at?)?;
-            (found.mark == Mark::Space && is_prose(found)).then_some((found.start, found.end))
+            (found.mark == Mark::Space && found.is_prose()).then_some((found.start, found.end))
         };
         // The end of a line is a space as well.
         let line = index.checked_sub(1).map(|before| &t.all[before]);
-        let line = line.filter(|line| line.mark == Mark::Line && is_prose(line) && text.starts_with([',', '.']));
+        let line = line.filter(|line| line.mark == Mark::Line && line.is_prose() && text.starts_with([',', '.']));
         let before = space(index.checked_sub(1)).or(line.map(|line| (line.start, line.end)));
         let after_word = index > 1 && {
             let last = t.all[index - 2];
@@ -222,16 +222,9 @@ impl<'a> Reader<'a> {
             // `and ? a` shows the sign itself.
             let shown = matches!(sign, Some('?' | '!')) && self.text(index + 2).starts_with(char::is_lowercase);
             if let Some(sign) = sign.filter(|_| ends && !shown && self.goes_on(index)) {
-                let message = format!("the space before `{sign}` is printed");
-                self.add(
-                    "space-before-punctuation",
-                    place,
-                    &message,
-                    "Remove the space",
-                    vec![(place.0, place.1, String::new())],
-                );
+                self.printed_space(place, sign);
             } else if text.starts_with(')') && !text.starts_with("):") {
-                self.bracket_space(place, ')');
+                self.printed_space(place, ')');
             }
         }
         if text.ends_with('(')
@@ -240,11 +233,11 @@ impl<'a> Reader<'a> {
             && !matches!(self.mark(index + 2), Some(Mark::Comment) | None)
             && token.is(PROSE)
         {
-            self.bracket_space(place, '(');
+            self.printed_space(place, '(');
         }
     }
 
-    fn bracket_space(&mut self, place: (u32, u32), sign: char) {
+    fn printed_space(&mut self, place: (u32, u32), sign: char) {
         let side = if sign == '(' { "behind" } else { "before" };
         let message = format!("the space {side} `{sign}` is printed");
         self.add(
@@ -375,7 +368,7 @@ impl<'a> Reader<'a> {
             bracket.sign == ')' && (short || before.ends_with([':', ';', '-']))
         };
         let [bracket] = &brackets[..] else { return };
-        if bracket.sign == '[' || bracket.sign == ']' || is_number(bracket) || !is_prose(&self.t.all[bracket.token]) {
+        if bracket.sign == '[' || bracket.sign == ']' || is_number(bracket) || !self.t.all[bracket.token].is_prose() {
             return;
         }
         let what = if bracket.sign == '(' { "is not closed" } else { "closes nothing" };
@@ -407,12 +400,12 @@ impl<'a> Reader<'a> {
             return;
         }
         // It can print anything.
-        self.hidden |= (self.page.has_bracket)(name);
+        self.hidden |= self.page.effects.has_bracket(name);
         let follows = self.text(index + 2).starts_with(char::is_alphanumeric) && t.all[index + 2].is(PROSE);
         if prose
             && follows
             && matches!(self.mark(index + 1), Some(Mark::Space | Mark::Line))
-            && (self.page.prints)(name)
+            && self.page.effects.prints(name)
         {
             let token = t.all[index];
             let message = format!("TeX drops the space behind `\\{name}`");
@@ -421,7 +414,7 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// `\\bar{i}`, where the dot stays below the bar.
+    /// `\bar{i}`, where the dot stays below the bar.
     fn accent(&mut self, index: usize, name: &str) {
         const ACCENTS: &[&str] = &["bar", "hat", "tilde", "vec", "dot", "ddot", "acute", "grave", "breve", "check"];
         let t = self.t;
@@ -443,7 +436,7 @@ impl<'a> Reader<'a> {
     fn environment(&mut self, index: usize, word: &str) {
         let t = self.t;
         let Some(name) = t.environment(index) else { return };
-        let nature = (self.page.nature)(name);
+        let nature = self.page.effects.environment(name);
         // Rows and pictures have their own rules.
         match nature {
             Some(Nature::Math | Nature::Align) => {}
@@ -468,7 +461,3 @@ impl<'a> Reader<'a> {
 
 /// What replaces a part of the text.
 type Edit = (u32, u32, String);
-
-fn is_prose(token: &Token) -> bool {
-    token.is(PROSE) && !token.is(CODE | KEEP | NAME | MATH)
-}

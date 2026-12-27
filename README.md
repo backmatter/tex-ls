@@ -87,8 +87,9 @@ tex-ls rename old new --write # rename it everywhere
 `tex-ls --help` lists the rest. Every result has a form for programs: `--json`,
 or `--output github` for the lines of a pull request.
 
-It needs no configuration. `tex-ls init` writes a `tex-ls.toml` that shows every
-setting. See the [configuration reference](docs/reference/configuration.md).
+It needs no configuration. `tex-ls init` writes a `tex-ls.toml` with the common
+settings, all commented out. See the
+[configuration reference](docs/reference/configuration.md).
 
 ## For agents
 

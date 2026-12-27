@@ -14,13 +14,7 @@ fn edited(path: &str, text: &str, config: &str, part: &Part) -> Result<String, S
     project.set(path, text.to_owned(), scan, None);
     project.join();
     let id = project.id(path).unwrap();
-    let mut edits = project.format(id, None, part)?;
-    edits.sort_by_key(|edit| edit.0);
-    let mut out = text.to_owned();
-    for (start, end, new) in edits.iter().rev() {
-        out.replace_range(*start as usize..*end as usize, new);
-    }
-    Ok(out)
+    Ok(texls::text::apply(text, &project.format(id, None, part)?))
 }
 
 /// Formats a text, and checks that doing it again changes nothing.
@@ -105,6 +99,8 @@ fn tables_line_up_if_they_fit() {
         "",
         "\\begin{align}\n  a   &=b   \\\\\n  ccc &=d+e\n\\end{align}\n",
     );
+    // A row that gets a line of its own can start with an empty cell.
+    becomes("\\begin{align*}a&=b\\\\&c\\end{align*}\n", "", "\\begin{align*}\n  a &=b \\\\\n    &c\\end{align*}\n");
     // What follows a wide title lines up, if that fits.
     let table = |width: usize| {
         let title = "T".repeat(width);
@@ -165,6 +161,9 @@ fn text_is_wrapped_in_the_way_that_was_asked_for() {
     );
     // A line with nothing but commands is no text.
     becomes("\\maketitle\n\\noindent\nWord\nword\n", &mode("reflow"), "\\maketitle\n\\noindent\nWord word\n");
+    // Code within a line is a part of the text.
+    let code = "a\n\\lstinline[b=c]|d| \\lstinline{e}\nf\n";
+    becomes(code, &mode("reflow"), "a \\lstinline[b=c]|d|\n\\lstinline{e} f\n");
 }
 
 #[test]
@@ -222,6 +221,11 @@ fn entries_have_one_field_in_each_line() {
     let once = edited("/p/a.bib", text, "", &Part::All).unwrap();
     assert_eq!(once, wanted);
     assert_eq!(edited("/p/a.bib", &once, "", &Part::All).unwrap(), wanted);
+    // Only blanks change, also around a comma that should not be there.
+    assert_eq!(edited("/p/a.bib", "@string{ ,x={y}}\n", "", &Part::All).unwrap(), "@string{,x = {y}}\n");
+    // The blanks behind an entry that is not closed do not grow.
+    let open = "@string{x = {y}\n\n@book{a,\n  title = {A},\n}\n";
+    assert_eq!(edited("/p/a.bib", open, "", &Part::All).unwrap(), open);
 }
 
 #[test]

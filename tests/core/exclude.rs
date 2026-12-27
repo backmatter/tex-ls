@@ -1,14 +1,13 @@
 //! Git decides what a pattern means, so it is asked. Windows cannot have some
 //! of the names.
 #![cfg(unix)]
+use super::common::Folder;
 use std::io::Write;
-use std::path::Path;
 use std::process::{Command, Stdio};
 use texls::exclude::Patterns;
 
 #[test]
 fn patterns_mean_what_they_mean_to_git() {
-    let folder = std::env::temp_dir().join(format!("tex-ls-exclude-{}", std::process::id()));
     let paths = [
         "a.tex",
         "b.tex",
@@ -71,14 +70,10 @@ fn patterns_mean_what_they_mean_to_git() {
         "**",
         "a**x",
     ];
-    for path in paths {
-        let path = folder.join(path);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, "").unwrap();
-    }
+    let folder = Folder::new("exclude", &paths.map(|path| (path, "")));
     let git = |arguments: &[&str], input: &str| {
         let mut command = Command::new("git");
-        command.current_dir(&folder).args(["-c", "core.quotepath=false", "-c", "core.excludesFile="]).args(arguments);
+        command.current_dir(&*folder).args(["-c", "core.quotepath=false", "-c", "core.excludesFile="]).args(arguments);
         let mut child = command.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().ok()?;
         child.stdin.take()?.write_all(input.as_bytes()).ok()?;
         Some(String::from_utf8(child.wait_with_output().ok()?.stdout).unwrap())
@@ -93,12 +88,16 @@ fn patterns_mean_what_they_mean_to_git() {
         let hidden = git(&["check-ignore", "-z", "--no-index", "--stdin"], &(paths.join("\0") + "\0")).unwrap();
         let mut ours = Patterns::default();
         ours.read(&folder);
-        let ours: Vec<&str> = paths.into_iter().filter(|path| ours.hides_file(&folder.join(Path::new(path)))).collect();
+        // Like the walk over a project, which does not enter a hidden folder.
+        let hides = |path: &&str| {
+            path.match_indices('/').any(|(end, _)| ours.hides(&folder.join(&path[..end]), true))
+                || ours.hides(&folder.join(path), false)
+        };
+        let ours: Vec<&str> = paths.into_iter().filter(hides).collect();
         let git: Vec<&str> = hidden.split_terminator('\0').collect();
         if ours != git {
             wrong.push(format!("{lines:?}: {ours:?}, but git says {git:?}"));
         }
     }
-    std::fs::remove_dir_all(&folder).unwrap();
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }

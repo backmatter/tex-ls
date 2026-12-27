@@ -21,7 +21,9 @@ display, so `env -u DISPLAY -u WAYLAND_DISPLAY vp run test:integration` leaves y
 screen alone. `VSCODE_EXECUTABLE_PATH` selects an existing
 VS Code Electron executable, such as `/usr/share/code/code`, rather than the
 `bin/code` or `/usr/bin/code` launcher. Otherwise the test downloads VS Code. `VSCODE_TEST_VERSION`
-selects a version, defaulting to stable.
+selects a version, defaulting to stable. `TEX_LS_TEST_EXTENSION` names another folder
+with the extension, such as an unpacked VSIX. Without `TEX_LS_TEST_SERVER`, its
+bundled server runs.
 
 `vp run build` bundles the client and its runtime dependencies into `dist/extension.js`
 with `vp pack`; only `vscode` stays external. The bundle build also writes

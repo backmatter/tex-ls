@@ -18,14 +18,14 @@ applies the others as well.
 | [`unclosed-verb`](#unclosed-verb) | error | on |  |
 | [`unclosed-conditional`](#unclosed-conditional) | error | on |  |
 | [`only-in-preamble`](#only-in-preamble) | error | on |  |
-| [`file-not-found`](#file-not-found) | error | on |  |
+| [`file-not-found`](#file-not-found) | error | on | unsafe |
 | [`package-not-found`](#package-not-found) | warning | on | unsafe |
 | [`class-not-found`](#class-not-found) | warning | on | unsafe |
 | [`duplicate-label`](#duplicate-label) | warning | on |  |
 | [`undefined-reference`](#undefined-reference) | warning | on | unsafe |
 | [`unreferenced-label`](#unreferenced-label) | hint | off |  |
-| [`undefined-citation`](#undefined-citation) | warning | on |  |
-| [`undefined-term`](#undefined-term) | warning | on |  |
+| [`undefined-citation`](#undefined-citation) | warning | on | unsafe |
+| [`undefined-term`](#undefined-term) | warning | on | unsafe |
 | [`undefined-command`](#undefined-command) | warning | on | unsafe |
 | [`undefined-environment`](#undefined-environment) | warning | on | unsafe |
 | [`duplicate-package`](#duplicate-package) | warning | on |  |
@@ -43,13 +43,13 @@ applies the others as well.
 | [`math-outside-math-mode`](#math-outside-math-mode) | error | on | unsafe |
 | [`misplaced-ampersand`](#misplaced-ampersand) | error | on | unsafe |
 | [`misplaced-parameter`](#misplaced-parameter) | error | on | unsafe |
-| [`missing-left-brace`](#missing-left-brace) | error | on | safe |
+| [`missing-left-brace`](#missing-left-brace) | error | on | safe, unsafe |
 | [`double-script`](#double-script) | error | on |  |
 | [`math-mode-mismatch`](#math-mode-mismatch) | error | on |  |
 | [`missing-item`](#missing-item) | error | on |  |
 | [`caption-outside-float`](#caption-outside-float) | error | on |  |
-| [`verb-in-argument`](#verb-in-argument) | error | on |  |
-| [`unknown-column-type`](#unknown-column-type) | error | on |  |
+| [`verb-in-argument`](#verb-in-argument) | error | on | safe |
+| [`unknown-column-type`](#unknown-column-type) | error | on | safe |
 | [`misplaced-table-command`](#misplaced-table-command) | error | on | safe |
 | [`no-line-to-end`](#no-line-to-end) | error | on |  |
 | [`label-before-caption`](#label-before-caption) | warning | on | unsafe |
@@ -132,6 +132,14 @@ The fix, which is not safe, makes this of it:
 
 ```tex
 \begin{a}\end{a}
+```
+
+Nothing is reported for:
+
+```tex
+\begin{a}\verb|\end{b}|\end{a}
+
+\newcommand{\eb}{\end{b}}
 ```
 
 ## `unclosed-environment`
@@ -225,6 +233,23 @@ Nothing is reported for:
 \IfFileExists{gone}{\input{gone}}{}
 ```
 
+This is reported as well:
+
+```tex
+% chapters/one.tex
+\input{two}
+```
+
+> error: there is no file `two` in the folder of `main.tex`\
+> help: TeX looks in the folder of the main file, and this one is in the folder of the chapter
+
+The fix, which is not safe, makes this of it:
+
+```tex
+% chapters/one.tex
+\input{chapters/two}
+```
+
 ## `package-not-found`
 
 A package that is neither in the project nor installed.
@@ -263,6 +288,15 @@ The fix, which is not safe, makes this of it:
 
 ```tex
 \documentclass{article}\begin{document}\end{document}
+```
+
+Nothing is reported for:
+
+```tex
+% \documentclass{artcle}
+\documentclass{article}\begin{document}\end{document}
+
+\IfFileExists{artcle.cls}{\documentclass{artcle}}{\documentclass{article}}\begin{document}\end{document}
 ```
 
 ## `duplicate-label`
@@ -328,16 +362,21 @@ Nothing is reported for:
 A citation of a key that no bibliography of the document has.
 
 ```tex
-\cite{a}
+\bibitem{knuth}\cite{knuht}
 ```
 
-> warning: the bibliography has no entry `a`
+> warning: the bibliography has no entry `knuht`\
+> help: did you mean `knuth`?
+
+The fix, which is not safe, makes this of it:
+
+```tex
+\bibitem{knuth}\cite{knuth}
+```
 
 Nothing is reported for:
 
 ```tex
-\bibitem{a}\cite{a}
-
 \nocite{*}
 ```
 
@@ -346,16 +385,21 @@ Nothing is reported for:
 A term or acronym that is used and not defined.
 
 ```tex
-\newacronym{ab}{A}{b}\gls{ac}
+\newacronym{html}{A}{b}\gls{htlm}
 ```
 
-> warning: there is no term `ac`
+> warning: there is no term `htlm`\
+> help: did you mean `html`?
+
+The fix, which is not safe, makes this of it:
+
+```tex
+\newacronym{html}{A}{b}\gls{html}
+```
 
 Nothing is reported for:
 
 ```tex
-\newacronym{ab}{A}{b}\gls{ab}
-
 \gls{x}
 ```
 
@@ -894,6 +938,32 @@ Nothing is reported for:
 \begin{minipage}{1cm}\verb|a|\end{minipage}
 ```
 
+This is reported as well:
+
+```tex
+\begin{frame}{a}
+\verb|a|
+\end{frame}
+```
+
+> error: `\verb` cannot stand in a frame without the option `fragile`
+
+The fix makes this of it:
+
+```tex
+\begin{frame}[fragile]{a}
+\verb|a|
+\end{frame}
+```
+
+Nothing is reported for:
+
+```tex
+\begin{frame}<1->[t,fragile]
+\verb|a|
+\end{frame}
+```
+
 ## `unknown-column-type`
 
 A letter in the columns of a table that is no type of column, or needs the package `array`.
@@ -913,6 +983,28 @@ Nothing is reported for:
 \begin{tabular}{l@{ z }l}a&b\end{tabular}
 
 \begin{tabular}{\own}a&b\end{tabular}
+```
+
+This is reported as well:
+
+```tex
+\documentclass{article}
+\begin{document}
+\begin{tabular}{m{1cm}}a\end{tabular}
+\end{document}
+```
+
+> error: there is no column type `m`\
+> help: the package `array` defines it: add `\usepackage{array}`
+
+The fix makes this of it:
+
+```tex
+\documentclass{article}
+\usepackage{array}
+\begin{document}
+\begin{tabular}{m{1cm}}a\end{tabular}
+\end{document}
 ```
 
 ## `misplaced-table-command`
@@ -978,6 +1070,14 @@ The fix, which is not safe, makes this of it:
 
 ```tex
 \begin{figure}\caption{b}\label{a}\end{figure}
+```
+
+Nothing is reported for:
+
+```tex
+\begin{figure}\caption{a}\label{a}\caption{b}\label{b}\end{figure}
+
+\begin{enumerate}\item a\label{a}\item b\end{enumerate}
 ```
 
 ## `verbatim-trailing-text`
@@ -1341,6 +1441,16 @@ The fix, which is not safe, makes this of it:
 
 ```tex
 word\footnote{a}
+```
+
+Nothing is reported for:
+
+```tex
+word \textbf{a}
+
+word
+
+\footnote{a}
 ```
 
 ## `abbreviation-spacing`

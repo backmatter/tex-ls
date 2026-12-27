@@ -1,10 +1,12 @@
 //! What can be reported, and the checks that look at the text of one file.
 //! Checks that need other files are in `check.rs`.
-use crate::effects::Effect;
+use crate::effects::Effects;
 use crate::known::{Nature, known};
 use crate::project::FileId;
-use crate::scan::{Kind, Scan};
+use crate::scan::{Fact, Kind, Scan};
+use crate::text::group;
 use crate::tokens::{CODE, KEEP, MATH, Mark, NAME, NONE, PROSE, Tokens};
+use std::cell::LazyCell;
 use std::collections::HashMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -252,21 +254,7 @@ pub struct Page<'a> {
     pub own: &'a dyn Fn(&str) -> bool,
     /// Whether the document loads a package.
     pub loads: &'a dyn Fn(&str) -> bool,
-    /// What a command does to the text behind it.
-    pub effect: &'a dyn Fn(&str) -> Effect,
-    /// What is in an environment, or `None` if nobody can tell.
-    pub nature: &'a dyn Fn(&str) -> Option<Nature>,
-    /// Whether a package may have changed a command.
-    pub remade: &'a dyn Fn(&str) -> bool,
-    /// Whether a letter can be a type of column.
-    pub column: &'a dyn Fn(char) -> bool,
-    /// Whether a command of the project prints something and ends with it, so
-    /// that a space behind it is missing.
-    pub prints: &'a dyn Fn(&str) -> bool,
-    /// Whether a command of the project may print a bracket.
-    pub has_bracket: &'a dyn Fn(&str) -> bool,
-    /// Whether a word is anywhere in the documents of this file.
-    pub mentions: &'a dyn Fn(&str) -> bool,
+    pub(crate) effects: &'a Effects<'a>,
     /// Characters such as `_` can have another meaning.
     pub catcodes: bool,
     /// Everything that the document loads is known.
@@ -373,8 +361,8 @@ impl<'a> Checker<'a> {
     }
 
     fn fixed(&mut self, code: &'static str, token: usize, message: impl Into<String>, new: &str, safe: bool) {
-        let found = self.add(code, token, message);
-        *found = found.clone().replace(new, safe);
+        let token = &self.t.all[token];
+        self.out.push(report(code, (token.start, token.end), message).replace(new, safe));
     }
 
     fn mark(&self, index: usize) -> Option<Mark> {
@@ -393,7 +381,7 @@ impl<'a> Checker<'a> {
             while self.around.last().is_some_and(|around| around.end <= index) {
                 self.leave();
             }
-            let prose = token.is(PROSE) && !token.is(CODE | KEEP | NAME | MATH);
+            let prose = token.is_prose();
             match token.mark {
                 Mark::Word => self.word(index, prose),
                 Mark::Symbol if t.str(index) == "\\@" && !token.is(CODE) => {
@@ -453,12 +441,14 @@ impl<'a> Checker<'a> {
         let numbered = (open..close).any(|index| matches!(t.word(index), Some("eqno" | "leqno")));
         // In a line, such as in an `\mbox`, `$$` is an empty formula.
         let safe = self.around.iter().all(|around| is_page(around.owner));
-        let found = self.add("dollar-display-math", open, "`$$` is plain TeX; use `\\[` and `\\]`");
+        let place = (t.all[open].start, t.all[open].end);
+        let mut found = report("dollar-display-math", place, "`$$` is plain TeX; use `\\[` and `\\]`");
         if !numbered {
             let edits = [(open, "\\["), (close, "\\]")];
             let edits = edits.map(|(index, new)| (t.all[index].start, t.all[index].end, new.to_owned()));
-            *found = found.clone().edit("Replace with \\[ and \\]", edits.to_vec(), safe);
+            found = found.edit("Replace with \\[ and \\]", edits.to_vec(), safe);
         }
+        self.out.push(found);
     }
 
     fn leave(&mut self) {
@@ -597,16 +587,12 @@ impl<'a> Checker<'a> {
         let mut items =
             known().commands(crate::hash::hash(name.as_bytes())).filter(|item| (self.page.loads)(item.package));
         let Some(item) = items.next() else { return };
-        // Packages disagree about some names.
-        let same = |other: &crate::known::Item| {
-            let count = |item: &crate::known::Item| item.arguments.iter().filter(|argument| !argument.optional).count();
-            count(other) == count(item)
-        };
-        let required = item.arguments.iter().filter(|argument| !argument.optional).count();
+        let required = item.needed().count();
         // The arguments of `physics` are in braces and can still be left out.
         if required == 0
             || item.package == "physics"
-            || !items.all(same)
+            // Packages disagree about some names.
+            || !items.all(|other| other.needed().count() == required)
             || (self.page.own)(name)
             || self.t.is_named(index)
         {
@@ -647,12 +633,7 @@ impl<'a> Checker<'a> {
             }
         }
         if found < required {
-            let missing = item
-                .arguments
-                .iter()
-                .filter(|argument| !argument.optional)
-                .nth(found)
-                .map_or("", |argument| argument.name);
+            let missing = item.needed().nth(found).map_or("", |argument| argument.name);
             self.add("missing-required-argument", index, format!("`\\{name}` needs its argument `{{{missing}}}`"));
         }
     }
@@ -701,10 +682,7 @@ impl<'a> Checker<'a> {
                 }
             }
             "tabular" | "tabular*" | "array" => self.columns(index, end),
-            _ if self.fixed_columns(index, name).is_some() => {
-                let (count, start) = self.fixed_columns(index, name).expect("just checked");
-                self.cells(start, end, count, name);
-            }
+            _ if let Some((count, start)) = self.fixed_columns(index, name) => self.cells(start, end, count, name),
             // Without the package, LaTeX reads on.
             "verbatim" | "verbatim*" | "comment" if (self.page.loads)("verbatim") || (self.page.loads)("comment") => {
                 let text = t.argument(end).and_then(|(_, close)| {
@@ -746,10 +724,9 @@ impl<'a> Checker<'a> {
                             _ => place,
                         };
                         let new = format!("\\label{{{}}}", t.between((open, close)));
-                        let new = if number == "item" { format!("{new} ") } else { new };
+                        let new = if number == "item" { format!(" {new}") } else { new };
                         let after = t.all[after].end;
-                        let gap = u32::from(number == "item");
-                        let edits = vec![(from, t.all[close].end, String::new()), (after + gap, after + gap, new)];
+                        let edits = vec![(from, t.all[close].end, String::new()), (after, after, new)];
                         found = found.edit(&format!("Move behind the {what}"), edits, false);
                     }
                     self.out.push(found);
@@ -797,7 +774,7 @@ impl<'a> Checker<'a> {
         let mut message = format!("this row has more cells than the table has columns, which are {count}");
         let mut help = "remove an `&`, add a column where the table begins, or end the row before with `\\\\`";
         if name.contains("matrix") {
-            if (self.page.mentions)("MaxMatrixCols") {
+            if self.page.effects.mentions("MaxMatrixCols") {
                 return;
             }
             message = format!("this row has more than {count} cells");
@@ -847,13 +824,13 @@ impl<'a> Checker<'a> {
         let Some(around) = self.around.last() else { return };
         let mark = self.mark(around.token);
         if mark == Some(Mark::Word) {
-            return self.blank_formula(index);
+            return self.blank_formula(index, around.owner);
         }
         // This one reads an empty line without an error.
         let settings = around.owner != "sisetup"
             && mark == Some(Mark::Open)
             && known().commands(crate::hash::hash(around.owner.as_bytes())).next().is_some_and(|item| {
-                let mut needed = item.arguments.iter().filter(|argument| !argument.optional);
+                let mut needed = item.needed();
                 needed.next().is_some_and(|argument| argument.name == "options") && needed.next().is_none()
             });
         let bracket = mark == Some(Mark::Left);
@@ -877,16 +854,21 @@ impl<'a> Checker<'a> {
             return;
         }
         if (settings || bracket) && !code && index < last {
-            let blank = self.t.str(index);
-            let new = format!("\n{}", &blank[blank.rfind(['\n', '\r']).map_or(0, |at| at + 1)..]);
-            let found = self.add("blank-line-in-keyval", index, "TeX stops at an empty line in a list of settings");
-            let edits = vec![(found.start, found.end, new)];
-            *found = found.clone().edit("Remove the empty line", edits, true);
+            self.joined("blank-line-in-keyval", index, "TeX stops at an empty line in a list of settings");
         }
     }
 
+    /// Reports an empty line that should be a usual line end.
+    fn joined(&mut self, code: &'static str, index: usize, message: impl Into<String>) {
+        let blank = self.t.str(index);
+        let new = format!("\n{}", &blank[blank.rfind(['\n', '\r']).map_or(0, |at| at + 1)..]);
+        let (start, end) = (self.t.all[index].start, self.t.all[index].end);
+        let found = report(code, (start, end), message);
+        self.out.push(found.edit("Remove the empty line", vec![(start, end, new)], true));
+    }
+
     /// An empty line in an environment that is a formula.
-    fn blank_formula(&mut self, index: usize) {
+    fn blank_formula(&mut self, index: usize, owner: &str) {
         // The others may have one between two rows.
         const FORMULAS: &[&str] = &[
             "equation",
@@ -904,16 +886,10 @@ impl<'a> Checker<'a> {
             "alignedat",
             "tikzcd",
         ];
-        let Some(around) = self.around.last() else { return };
-        let owner = around.owner;
         if !FORMULAS.contains(&owner.trim_end_matches('*')) || self.t.all[index].is(CODE) || (self.page.own)(owner) {
             return;
         }
-        let blank = self.t.str(index);
-        let new = format!("\n{}", &blank[blank.rfind(['\n', '\r']).map_or(0, |at| at + 1)..]);
-        let found = self.add("blank-line-in-formula", index, format!("TeX stops at an empty line in `{owner}`"));
-        let edits = vec![(found.start, found.end, new)];
-        *found = found.clone().edit("Remove the empty line", edits, true);
+        self.joined("blank-line-in-formula", index, format!("TeX stops at an empty line in `{owner}`"));
     }
 
     fn script(&mut self, open: usize) {
@@ -1113,16 +1089,16 @@ impl<'a> Checker<'a> {
             return;
         }
         let mut at = 0;
-        for word in text.split(|letter: char| !letter.is_ascii_alphabetic()) {
+        let other = |letter: char| !letter.is_ascii_alphabetic();
+        for piece in text.split_inclusive(other) {
+            let word = piece.trim_end_matches(other);
             if (2..=6).contains(&word.len()) && OPERATORS.contains(&word) {
                 let start = token.start + at as u32;
                 let end = start + word.len() as u32;
                 let message = format!("`{word}` prints as a product of letters; use `\\{word}`");
-                let glued = text[at + word.len()..].starts_with(|next: char| next.is_ascii_alphabetic());
-                let new = if glued { format!("\\{word} ") } else { format!("\\{word}") };
-                self.out.push(report("math-operator-name", (start, end), message).replace(new, false));
+                self.out.push(report("math-operator-name", (start, end), message).replace(format!("\\{word}"), false));
             }
-            at += word.len() + 1;
+            at += piece.len();
         }
     }
 }
@@ -1203,19 +1179,19 @@ pub(crate) fn read_columns(spec: &str) -> Option<(usize, usize)> {
             'l' | 'c' | 'r' | 'X' => count += 1,
             'p' | 'm' | 'b' | 'w' | 'W' => {
                 count += 1;
-                rest = after_group(rest)?.1;
+                rest = group(rest.trim_start())?.1;
                 if matches!(letter, 'w' | 'W') {
-                    rest = after_group(rest)?.1;
+                    rest = group(rest.trim_start())?.1;
                 }
             }
-            '@' | '!' | '>' => rest = after_group(rest)?.1,
+            '@' | '!' | '>' => rest = group(rest.trim_start())?.1,
             '<' => {
-                rest = after_group(rest)?.1;
+                rest = group(rest.trim_start())?.1;
                 end = spec.len() - rest.len();
             }
             '*' => {
-                let (times, after) = after_group(rest)?;
-                let (columns, after) = after_group(after)?;
+                let (times, after) = group(rest.trim_start())?;
+                let (columns, after) = group(after.trim_start())?;
                 count += times.trim().parse::<usize>().ok()?.min(1000) * read_columns(columns)?.0;
                 rest = after;
             }
@@ -1226,20 +1202,6 @@ pub(crate) fn read_columns(spec: &str) -> Option<(usize, usize)> {
         }
     }
     Some((count, end))
-}
-
-fn after_group(text: &str) -> Option<(&str, &str)> {
-    let inner = text.trim_start().strip_prefix('{')?;
-    let mut depth = 0usize;
-    for (at, byte) in inner.bytes().enumerate() {
-        match byte {
-            b'{' => depth += 1,
-            b'}' if depth == 0 => return Some((&inner[..at], &inner[at + 1..])),
-            b'}' => depth -= 1,
-            _ => {}
-        }
-    }
-    None
 }
 
 /// Checks that need the headings of one file.
@@ -1263,33 +1225,76 @@ pub fn headings(scan: &Scan) -> Vec<Diagnostic> {
     out
 }
 
-/// Packages that one file loads twice, apart from those in conditions.
+/// Where conditions are. Only one of two loads may happen there.
+fn conditions(text: &str, scan: &Scan) -> Vec<(usize, usize)> {
+    let (mut open, mut out) = (Vec::new(), Vec::new());
+    let (mut names, mut last) = (0, 0);
+    for (&at, &len) in scan.uses.at.iter().zip(&scan.uses.len) {
+        let (from, end) = (at as usize, at as usize + 1 + usize::from(len));
+        let word = text.get(from + 1..end).unwrap_or_default();
+        // `\newif\ifa` and `\let\ifa=\ifb` only name them.
+        // The name behind `\csname` can start inside of that word.
+        let is_name = names > 0
+            && text
+                .get(last..from)
+                .is_some_and(|between| between.bytes().all(|byte| byte == b'=' || byte.is_ascii_whitespace()));
+        names = match word {
+            _ if is_name => names - 1,
+            "newif" => 1,
+            "let" => 2,
+            _ => 0,
+        };
+        last = end;
+        if is_name || word == "iff" {
+            continue;
+        }
+        if word == "fi" {
+            out.extend(open.pop().map(|(start, _)| (start, from)));
+        } else if word.starts_with("if") {
+            open.push((from, end));
+        }
+    }
+    // `\iftoggle{a}{b}{c}` has arguments and no `\fi`. Inside of another
+    // condition it takes that `\fi`, and the rest of the file stays in doubt.
+    open.retain(|&(_, end)| !text[end..].trim_start().starts_with('{'));
+    out.extend(open.into_iter().map(|(from, _)| (from, text.len())));
+    out
+}
+
+/// Whether braces are open at the end of a text.
+fn is_open(text: &str) -> bool {
+    let (mut depth, mut escaped, mut comment) = (0i32, false, false);
+    for byte in text.bytes() {
+        match byte {
+            _ if comment => comment = byte != b'\n',
+            _ if escaped => escaped = false,
+            b'\\' => escaped = true,
+            b'%' => comment = true,
+            b'{' => depth += 1,
+            b'}' => depth -= 1,
+            _ => {}
+        }
+    }
+    depth > 0
+}
+
+/// Packages that one file loads twice, apart from those in conditions, in
+/// definitions and in the arguments of commands.
 pub fn packages(text: &str, scan: &Scan) -> Vec<Diagnostic> {
     let mut out = Vec::new();
-    let mut seen: HashMap<u64, bool> = HashMap::new();
-    let conditional = |at: u32| {
-        // Between `\if..` and `\fi`, only one of two loads may happen.
-        let before = scan.uses.at.partition_point(|&use_at| use_at < at);
-        let mut depth = 0i32;
-        for index in 0..before {
-            let start = scan.uses.at[index] as usize + 1;
-            let word = &text[start..start + scan.uses.len[index] as usize];
-            if word == "fi" {
-                depth -= 1;
-            } else if word.starts_with("if") && word != "ifthenelse" && word != "iff" {
-                depth += 1;
-            }
-        }
-        depth > 0
+    let mut seen: HashMap<u64, &Fact> = HashMap::new();
+    let conditions = LazyCell::new(|| conditions(text, scan));
+    let certain = |fact: &Fact| {
+        let at = fact.from as usize;
+        !conditions.iter().any(|&(from, to)| from < at && at < to) && !is_open(&text[..at])
     };
     for fact in scan.facts.iter().filter(|fact| fact.kind == Kind::Package) {
-        if seen.contains_key(&fact.hash) && !conditional(fact.start) && !seen[&fact.hash] {
+        let first = *seen.entry(fact.hash).or_insert(fact);
+        if first.start != fact.start && certain(first) && certain(fact) {
             let name = &text[fact.start as usize..fact.end as usize];
             let message = format!("`{name}` is loaded twice");
             out.push(report("duplicate-package", (fact.start, fact.end), message));
         }
-        let inside = conditional(fact.start);
-        seen.entry(fact.hash).or_insert(inside);
     }
     out
 }

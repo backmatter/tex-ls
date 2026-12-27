@@ -7,7 +7,7 @@ use crate::help::Target;
 use crate::json::Json;
 use crate::look::{BOLD, ITALIC, Painted, colors, html};
 use crate::project::{FileId, FileKind, Project, Space, normal};
-use crate::query::{Name, Site, Symbol};
+use crate::query::{Site, Symbol};
 use crate::rows::{Align, Cell};
 use crate::rules::{self, Diagnostic, Severity};
 use crate::scan::Kind;
@@ -167,26 +167,23 @@ impl<H: Host> Session<H> {
             "tex-ls/about" => Self::about,
             "textDocument/signatureHelp" => Self::signature,
             "textDocument/prepareRename" => |session, id, at, _, out| {
-                session.named(id, at, out, |name, out| match session.project.definition(name).is_empty() {
-                    true => out.null(),
-                    false => session.range(out, id, name.start, name.end),
-                });
+                let name = session.project.name_at(id, at);
+                match name.filter(|name| !session.project.definition(name).is_empty()) {
+                    Some(name) => session.range(out, id, name.start, name.end),
+                    None => out.null(),
+                }
                 Ok(())
             },
             "textDocument/rename" => Self::rename,
-            "textDocument/formatting" => |session, id, _, params, out| session.format(id, params, out, |_| Part::All),
+            "textDocument/formatting" => |session, id, _, params, out| session.format(id, params, out, Part::All),
             "textDocument/rangeFormatting" => |session, id, _, params, out| {
-                session.format(id, params, out, |params| session.part(id, &params["range"]))
+                let lines = session.span(id, &params["range"]).into_iter().collect();
+                session.format(id, params, out, Part::Lines(lines))
             },
             "textDocument/rangesFormatting" => |session, id, _, params, out| {
-                session.format(id, params, out, |params| {
-                    let ranges = params["ranges"].as_array().into_iter().flatten();
-                    let ranges = ranges.filter_map(|range| match session.part(id, range) {
-                        Part::Lines(lines) => lines.into_iter().next(),
-                        _ => None,
-                    });
-                    Part::Lines(ranges.collect())
-                })
+                let ranges = params["ranges"].as_array().into_iter().flatten();
+                let lines = ranges.filter_map(|range| session.span(id, range)).collect();
+                session.format(id, params, out, Part::Lines(lines))
             },
             "textDocument/onTypeFormatting" => |session, id, at, params, out| {
                 if params["ch"] == "\n" {
@@ -194,7 +191,7 @@ impl<H: Host> Session<H> {
                     out.list(&edits, |out, (start, end, new)| session.edit(out, id, (*start, *end), new));
                     return Ok(());
                 }
-                session.format(id, params, out, |_| Part::Indent(at as u32))
+                session.format(id, params, out, Part::Indent(at as u32))
             },
             "textDocument/semanticTokens/full" => |session, id, _, _, out| {
                 session.paint(id, None, out);
@@ -205,13 +202,11 @@ impl<H: Host> Session<H> {
                 Ok(())
             },
             "textDocument/semanticTokens/range" => |session, id, _, params, out| {
-                let range = &params["range"];
-                let ends = (session.offset(id, &range["start"]), session.offset(id, &range["end"]));
-                let (Some(start), Some(end)) = ends else {
+                let Some((start, end)) = session.span(id, &params["range"]) else {
                     return Err((INVALID, "range is not valid".to_owned()));
                 };
                 let mut painted = session.project.paint(id);
-                painted.retain(|one| (one.start as usize) < end && start < one.end as usize);
+                painted.retain(|one| one.start < end && start < one.end);
                 let numbers = session.numbers(id, &painted);
                 out.raw("{\"data\":").list(numbers, |out, number| {
                     out.number(number);
@@ -248,18 +243,10 @@ impl<H: Host> Session<H> {
         answer(self, id, position, params, out)
     }
 
-    /// Answers `null` where the cursor is not on a name.
     /// Everything with the name under the cursor.
     fn sites(&self, id: FileId, at: usize) -> Option<Vec<Site>> {
         let name = self.project.name_at(id, at).map(|name| self.project.references(&name));
         name.or_else(|| Some(self.project.style_sites(id, self.project.style_at(id, at)?)))
-    }
-
-    fn named(&self, id: FileId, at: usize, out: &mut Json, answer: impl Fn(&Name, &mut Json)) {
-        match self.project.name_at(id, at) {
-            Some(name) => answer(&name, out),
-            None => out.null(),
-        }
     }
 
     pub fn diagnostics(&self, out: &mut Json, id: FileId) {
@@ -396,17 +383,17 @@ impl<H: Host> Session<H> {
         let all_files = files.as_ref().is_none_or(|files| self.complete_files(id, files, at, &mut answer));
         let mut range = Json::default();
         self.range(&mut range, id, answer.start as u32, answer.end as u32);
+        let range = std::str::from_utf8(&range.0).unwrap_or_default();
         // With two ranges, the editor knows whether it inserts or replaces.
         let two = self.client.replaces && answer.last != answer.end;
         let mut both = Json::default();
         if two {
-            both.raw("\"insert\":").raw(std::str::from_utf8(&range.0).unwrap_or_default()).raw(",\"replace\":");
+            both.raw("\"insert\":").raw(range).raw(",\"replace\":");
             self.range(&mut both, id, answer.start as u32, answer.last as u32);
         } else {
-            both.raw("\"range\":").raw(std::str::from_utf8(&range.0).unwrap_or_default());
+            both.raw("\"range\":").raw(range);
         }
         let both = std::str::from_utf8(&both.0).unwrap_or_default();
-        let range = std::str::from_utf8(&range.0).unwrap_or_default();
         let file = self.project.file(id);
         let typed = file.and_then(|file| file.text.get(answer.start..at)).unwrap_or_default();
         // An editor may go on by itself with all names that start like this. It
@@ -491,22 +478,22 @@ impl<H: Host> Session<H> {
         };
         let typed = file.text.get(answer.start..at).unwrap_or_default();
         let whole = format!("{}{typed}", files.prefix);
-        let (folder, start) = whole.rsplit_once('/').map_or(("", &*whole), |(folder, start)| (folder, start));
+        let (folder, start) = whole.rsplit_once('/').unwrap_or(("", &*whole));
         // A prefix can end within the name of a file.
         let given = start.len().saturating_sub(typed.len());
         answer.start = at - (start.len() - given);
         let mut bases = Vec::new();
         for base in self.project.bases(id) {
             bases.push(base.to_owned());
-            if files.endings.contains(&"png") {
+            if files.endings.contains(&".png") {
                 bases.extend(self.project.graphics_folders(id).map(|(.., folder)| base.join(folder)));
             }
         }
         let named = |name: String| -> Option<String> {
-            let (stem, ending) = name.rsplit_once('.')?;
+            let (stem, ending) = name.split_at(name.rfind('.')?);
             let ending = ending.to_ascii_lowercase();
             let fits = files.endings.is_empty() || files.endings.contains(&&*ending);
-            let bare = files.bare && !matches!(&*ending, "tikz" | "pgf" | "ltx");
+            let bare = files.bare && !matches!(&*ending, ".tikz" | ".pgf" | ".ltx");
             fits.then(|| if bare { stem } else { &name }.to_owned())
         };
         let mut found: Vec<(bool, String)> = Vec::new();
@@ -647,14 +634,20 @@ impl<H: Host> Session<H> {
         let new = params["newName"].as_str().unwrap_or_default();
         let sites =
             self.project.rename(&name, &self.project.completed(&name, new)).map_err(|reason| (FAILED, reason))?;
+        let edits: Vec<_> = sites.into_iter().map(|(site, new)| (site.file, site.start, site.end, new)).collect();
+        self.changes(out, &edits);
+        Ok(())
+    }
+
+    /// Edits that are in the order of their files.
+    fn changes(&self, out: &mut Json, edits: &[(FileId, u32, u32, String)]) {
         out.raw("{\"changes\":{");
-        for (index, group) in sites.chunk_by(|(a, _), (b, _)| a.file == b.file).enumerate() {
+        for (index, group) in edits.chunk_by(|(a, ..), (b, ..)| a == b).enumerate() {
             out.raw(if index > 0 { "," } else { "" });
-            self.uri(out, group[0].0.file);
-            out.raw(":").list(group, |out, (site, new)| self.edit(out, site.file, (site.start, site.end), new));
+            self.uri(out, group[0].0);
+            out.raw(":").list(group, |out, (id, start, end, new)| self.edit(out, *id, (*start, *end), new));
         }
         out.raw("}}");
-        Ok(())
     }
 
     fn edit(&self, out: &mut Json, id: FileId, range: (u32, u32), new: &str) {
@@ -671,8 +664,7 @@ impl<H: Host> Session<H> {
     }
 
     fn actions(&self, id: FileId, _: usize, params: &Value, out: &mut Json) -> Reply {
-        let range = &params["range"];
-        let (Some(start), Some(end)) = (self.offset(id, &range["start"]), self.offset(id, &range["end"])) else {
+        let Some((start, end)) = self.span(id, &params["range"]) else {
             return Err((INVALID, "range is not valid".to_owned()));
         };
         let free = params["context"]["only"].as_array().is_none_or(Vec::is_empty);
@@ -693,24 +685,19 @@ impl<H: Host> Session<H> {
         }
         if free || wants(params, "quickfix") {
             let found = self.known_diagnostics(id);
-            let near = |item: &&Diagnostic| item.start as usize <= end && start <= item.end as usize;
+            let near = |item: &&Diagnostic| item.start <= end && start <= item.end;
             let near: Vec<&Diagnostic> = found.iter().filter(near).collect();
             for (item, fix) in near.iter().filter_map(|item| Some((item, item.fix.as_ref()?))) {
                 next(out, &fix.title, "quickfix");
                 out.raw("\"isPreferred\":true,\"diagnostics\":[");
                 self.diagnostic(out, id, item);
-                out.raw("],\"edit\":{\"changes\":{");
-                let edits = self.project.edits(id, fix);
-                for (index, group) in edits.chunk_by(|(a, ..), (b, ..)| a == b).enumerate() {
-                    out.raw(if index > 0 { "," } else { "" });
-                    self.uri(out, group[0].0);
-                    out.raw(":").list(group, |out, (id, start, end, new)| self.edit(out, *id, (*start, *end), new));
-                }
-                out.raw("}}}");
+                out.raw("],\"edit\":");
+                self.changes(out, &self.project.edits(id, fix));
+                out.raw("}");
             }
             // What texe suggests, if there is nothing of our own.
             let told = if self.wishes.compiler { self.project.compiler_messages(id, &found) } else { Vec::new() };
-            for item in told.iter().filter(|item| item.start as usize <= end && start <= item.end as usize) {
+            for item in told.iter().filter(|item| item.start <= end && start <= item.end) {
                 if item.is_told && near.iter().any(|near| near.code == item.message.code && near.fix.is_some()) {
                     continue;
                 }
@@ -746,23 +733,21 @@ impl<H: Host> Session<H> {
                 }
             }
         }
-        let others = self.project.other_environments(id, start);
-        if (free || wants(params, "refactor.rewrite"))
-            && let Some(Others { places, names }) = others
-        {
-            for name in names {
-                next(out, &format!("Change to {name}"), "refactor.rewrite");
-                self.edits(out, id, &places.map(|(from, to)| (from, to, name.to_owned())));
+        if free || wants(params, "refactor.rewrite") {
+            if let Some(Others { places, names }) = self.project.other_environments(id, start as usize) {
+                for name in names {
+                    next(out, &format!("Change to {name}"), "refactor.rewrite");
+                    self.edits(out, id, &places.map(|(from, to)| (from, to, name.to_owned())));
+                    out.raw("}");
+                }
+            }
+            if let Some(file) = self.project.file(id).filter(|file| file.kind != FileKind::Bib)
+                && let Some(edits) = rules::new_column(&self.project.tokens(file), start as usize)
+            {
+                next(out, "Add column at end", "refactor.rewrite");
+                self.edits(out, id, &edits);
                 out.raw("}");
             }
-        }
-        if (free || wants(params, "refactor.rewrite"))
-            && let Some(file) = self.project.file(id).filter(|file| file.kind != FileKind::Bib)
-            && let Some(edits) = rules::new_column(&self.project.tokens(file), start)
-        {
-            next(out, "Add column at end", "refactor.rewrite");
-            self.edits(out, id, &edits);
-            out.raw("}");
         }
         out.raw("]");
         Ok(())
@@ -788,16 +773,13 @@ impl<H: Host> Session<H> {
     fn file_of(&self, id: FileId, index: usize) -> Option<String> {
         let file = self.project.file(id)?;
         let fact = &file.scan.facts[index];
-        if let Some(target) = self.project.load(id, index) {
-            return match target {
-                Target::Site(site) => Some(self.project.file(site.file)?.uri.clone()),
-                Target::Installed(path, _) => Some(to_uri(&path)),
-                Target::Path(names) => {
-                    names.iter().find_map(|name| self.look_for(id, name, fact.kind)).map(|path| to_uri(&path))
-                }
-            };
+        match self.project.load(id, index)? {
+            Target::Site(site) => Some(self.project.file(site.file)?.uri.clone()),
+            Target::Installed(path, _) => Some(to_uri(&path)),
+            Target::Path(names) => {
+                names.iter().find_map(|name| self.look_for(id, name, fact.kind)).map(|path| to_uri(&path))
+            }
         }
-        None
     }
 
     /// The picture under the cursor, for editors that show some in a text.
@@ -961,27 +943,24 @@ impl<H: Host> Session<H> {
         Ok(())
     }
 
-    /// Lines of a range that is to be formatted.
-    fn part(&self, id: FileId, range: &Value) -> Part {
-        match (self.offset(id, &range["start"]), self.offset(id, &range["end"])) {
-            (Some(start), Some(end)) => Part::Lines(vec![(start as u32, end as u32)]),
-            _ => Part::Lines(Vec::new()),
-        }
+    /// The offsets of a range, if it is valid.
+    fn span(&self, id: FileId, range: &Value) -> Option<(u32, u32)> {
+        Some((self.offset(id, &range["start"])? as u32, self.offset(id, &range["end"])? as u32))
     }
 
-    fn format(&self, id: FileId, params: &Value, out: &mut Json, part: impl Fn(&Value) -> Part) -> Reply {
+    fn format(&self, id: FileId, params: &Value, out: &mut Json, part: Part) -> Reply {
         // Where a line is indented with tabs, their size is how wide they look
         // and says nothing about spaces.
         let options = &params["options"];
         let spaces = options["insertSpaces"] != false;
         let tab = options["tabSize"].as_u64().filter(|size| spaces && (1..=1000).contains(size));
-        match self.project.format(id, tab.map(|size| size as usize), &part(params)) {
+        match self.project.format(id, tab.map(|size| size as usize), &part) {
             Ok(edits) => {
                 out.list(&edits, |out, (start, end, new)| self.edit(out, id, (*start, *end), new));
                 Ok(())
             }
             // Typing goes on in a file that is broken for the moment.
-            Err(_) if matches!(part(params), Part::Indent(_)) => {
+            Err(_) if matches!(part, Part::Indent(_)) => {
                 out.raw("[]");
                 Ok(())
             }
@@ -1092,8 +1071,8 @@ impl<H: Host> Session<H> {
         let part = |name: &str| params["color"][name].as_f64().unwrap_or_default().clamp(0.0, 1.0);
         let parts = ["red", "green", "blue"].map(part);
         let text = self.project.file(id).map_or("", |file| &file.text);
-        let place = |name: &str| self.offset(id, &params["range"][name]);
-        let known = colors(text).find(|color| Some(color.start) == place("start"));
+        let start = self.offset(id, &params["range"]["start"]);
+        let known = colors(text).find(|color| Some(color.start) == start);
         let Some(color) = known else {
             out.raw("[]");
             return Ok(());
@@ -1124,8 +1103,9 @@ impl<H: Host> Session<H> {
 
     fn selections(&self, id: FileId, _: usize, params: &Value, out: &mut Json) -> Reply {
         let positions = params["positions"].as_array().into_iter().flatten();
-        out.list(positions, |out, position| {
-            let ranges = self.offset(id, position).map(|at| self.project.around(id, at)).unwrap_or_default();
+        let offsets: Option<Vec<usize>> = positions.map(|position| self.offset(id, position)).collect();
+        out.list(offsets.ok_or((INVALID, "position is not valid".to_owned()))?, |out, at| {
+            let ranges = self.project.around(id, at);
             for (index, &(start, end)) in ranges.iter().enumerate() {
                 out.raw(if index > 0 { ",\"parent\":{\"range\":" } else { "{\"range\":" });
                 self.range(out, id, start, end);
@@ -1147,13 +1127,7 @@ impl<H: Host> Session<H> {
         if edits.is_empty() {
             return out.null();
         }
-        out.raw("{\"changes\":{");
-        for (index, group) in edits.chunk_by(|(a, ..), (b, ..)| a == b).enumerate() {
-            out.raw(if index > 0 { "," } else { "" });
-            self.uri(out, group[0].0);
-            out.raw(":").list(group, |out, (id, start, end, new)| self.edit(out, *id, (*start, *end), new));
-        }
-        out.raw("}}");
+        self.changes(out, &edits);
     }
 
     /// What the server knows about the documents of a file, for people who
@@ -1167,9 +1141,10 @@ impl<H: Host> Session<H> {
         out.raw("{\"path\":").text(&slashed(&file.path));
         let config = self.project.config(&file.path);
         out.raw(",\"settings\":");
-        match config.source.as_os_str().is_empty() {
-            true => out.null(),
-            false => drop(out.text(&slashed(&config.source)).raw("")),
+        if config.source.as_os_str().is_empty() {
+            out.null();
+        } else {
+            out.text(&slashed(&config.source));
         }
         out.raw(",\"installation\":").raw(match &self.project.installed {
             None => "\"searching\"",

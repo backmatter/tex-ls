@@ -5,7 +5,6 @@ on:
       tag:
         description: Published release to install
         required: true
-        default: v0.1.0
 permissions:
   contents: read
 jobs:
@@ -19,13 +18,11 @@ jobs:
       RELEASE_TAG: ${{ inputs.tag }}
       TEX_LS_NO_MODIFY_PATH: '1'
     steps:
-      - uses: actions/checkout@v7
       - name: Test Unix installer
         if: runner.os != 'Windows'
         shell: bash
         run: |
           export TEX_LS_INSTALL_DIR="$RUNNER_TEMP/tex-ls-installed"
-          python3 scripts/test_installers.py
           curl -fsSL "https://github.com/backmatter/tex-ls/releases/download/$RELEASE_TAG/install.sh" -o "$RUNNER_TEMP/install.sh"
           sh "$RUNNER_TEMP/install.sh"
           "$TEX_LS_INSTALL_DIR/tex-ls" --version

@@ -22,7 +22,7 @@ use texls::project::{FileId, FileKind, Project, Space, normal, scan_file};
 use texls::query::{Name, Site, Symbol};
 use texls::rules::{self, Severity};
 use texls::text::{Encoding, apply, diff, line_starts, position};
-use texls::uri::slashed;
+use texls::uri::{self, slashed};
 
 const HELP: &str = "\
 tex-ls: LaTeX language server and project queries
@@ -36,7 +36,7 @@ tex-ls: LaTeX language server and project queries
   refs NAME                 where a name is defined and used
   rename OLD NEW [--write]  show the edits, or make them
   explain [NAME]            what a rule or a \\command is about, or all rules
-  init [--force]            write a tex-ls.toml that shows every setting
+  init [--force]            write a tex-ls.toml with the common settings
   inverse-search --input FILE --line1 N
                             for PDF viewers: show a line in the editor that has
                             the project open; --line0 and --character count
@@ -84,15 +84,9 @@ fn say(text: &str) {
 
 /// A path as people would write it in the folder `here`.
 fn relative(path: &Path, here: &Path) -> String {
-    let same = path.components().zip(here.components()).take_while(|(a, b)| a == b).count();
-    let shared: PathBuf = here.components().take(same).collect();
     // From the top of the disk, every path is short.
-    if shared.parent().is_none() && here.parent().is_some() {
-        return slashed(path);
-    }
-    let up = here.components().skip(same).map(|_| "..");
-    let down: PathBuf = up.map(PathBuf::from).chain([path.components().skip(same).collect()]).collect();
-    slashed(&down)
+    let near = here.ancestors().any(|folder| folder.parent().is_some() && path.starts_with(folder));
+    if near || here.parent().is_none() { uri::relative(here, path) } else { slashed(path) }
 }
 
 struct Cli {
@@ -841,11 +835,8 @@ impl Cli {
         if write {
             for group in sites.chunk_by(|(a, _), (b, _)| a.file == b.file) {
                 let file = self.project.file(group[0].0.file).expect("file of a result");
-                let mut text = file.text.clone();
-                for (site, new) in group.iter().rev() {
-                    text.replace_range(site.start as usize..site.end as usize, new);
-                }
-                if let Err(error) = replace(&file.path, &file.text, &text) {
+                let edits: Vec<_> = group.iter().map(|(site, new)| (site.start, site.end, new.clone())).collect();
+                if let Err(error) = replace(&file.path, &file.text, &apply(&file.text, &edits)) {
                     eprintln!("tex-ls: {}: {error}", self.shown(&file.path));
                     return ExitCode::from(2);
                 }

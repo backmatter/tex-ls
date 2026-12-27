@@ -12,7 +12,7 @@ lint configuration are limited to the checks that all of them have.
 
     speed.py [--shape paper|project|book] SERVER...
 """
-import argparse, json, os, pathlib, select, statistics, subprocess, tempfile, time
+import argparse, json, math, os, pathlib, select, shutil, statistics, subprocess, tempfile, time
 
 SHAPES = {  # files, bytes per file, bytes of the edited file, bibliography entries
     "paper": (12, 20_000, 60_000, 150),
@@ -44,7 +44,7 @@ class Server:
         self.name, self.root, self.next, self.data = pathlib.Path(binary).name, root, 0, bytearray()
         self.version, self.out, self.space = 1, {}, bytearray(1 << 16)
         self.started = time.perf_counter()
-        command = [binary] + ([] if "texlab" in self.name else ["lsp"])
+        command = [os.path.abspath(shutil.which(binary) or binary)] + ([] if "texlab" in self.name else ["lsp"])
         self.process = subprocess.Popen(command, bufsize=0, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, cwd=root)
         self.input, self.output = self.process.stdin.fileno(), self.process.stdout.fileno()
         os.set_blocking(self.input, False)
@@ -111,12 +111,13 @@ class Server:
     def cpu(self):
         return time.clock_gettime(self.clock) * 1000
 
-    def quiet(self, limit, pause=0.1):
-        """Waits until the server has nothing left to do."""
-        end, last = time.time() + limit, -1.0
-        while time.time() < end and (now := self.cpu()) - last > 0.2:
+    def quiet(self, limit, pause=0.1, rest=0.2):
+        """Waits until the server has nothing left to do. `rest` is the CPU time in
+        milliseconds that does not count, because some servers never stop entirely."""
+        end, last = time.time() + limit, -math.inf
+        while time.time() < end and (now := self.cpu()) - last > rest:
             last = now
-            while self.message(pause)[1] is not None:
+            while self.message(pause)[1] is not None and time.time() < end:
                 pass
 
     def change(self, line, start, end, new):
@@ -150,25 +151,25 @@ def quarter(times):
     return statistics.quantiles(times, n=4, method="inclusive")[0] if len(times) > 1 else times[0]
 
 
-def typing(server, index):
+def typing(server):
     return server.ask("textDocument/definition", server.label, server.change(server.row - 3, 5, 5, "a"))
 
 
-def relabel(server, index):
+def relabel(server):
     column = server.lines[0].index("\\label{") + 7
     return server.ask("textDocument/definition", server.label, server.change(0, column, column + 1, "tu"[server.version % 2]))
 
 
 OPERATIONS = {
     # An empty request shows what pipes and this script take.
-    "nothing": lambda server, index: server.ask("nothing/atAll", {}),
+    "nothing": lambda server: server.ask("nothing/atAll", {}),
     "type": typing,
     "label": relabel,
-    "definition": lambda server, index: server.ask("textDocument/definition", server.label),
-    "references": lambda server, index: server.ask("textDocument/references", {**server.label, "context": {"includeDeclaration": True}}),
-    "complete": lambda server, index: server.ask("textDocument/completion", server.cite),
-    "outline": lambda server, index: server.ask("textDocument/documentSymbol", server.document),
-    "symbols": lambda server, index: server.ask("workspace/symbol", {"query": "s:7"}),
+    "definition": lambda server: server.ask("textDocument/definition", server.label),
+    "references": lambda server: server.ask("textDocument/references", {**server.label, "context": {"includeDeclaration": True}}),
+    "complete": lambda server: server.ask("textDocument/completion", server.cite),
+    "outline": lambda server: server.ask("textDocument/documentSymbol", server.document),
+    "symbols": lambda server: server.ask("workspace/symbol", {"query": "s:7"}),
 }
 
 
@@ -191,7 +192,7 @@ def main():
                 server.stop()
             servers = []
             for binary, root in zip(args.servers, roots):
-                servers.append(Server(os.path.abspath(binary), root))
+                servers.append(Server(binary, root))
                 servers[-1].start()
             starts.append([dict(server.out) for server in servers])
         for index, server in enumerate(servers):
@@ -203,12 +204,12 @@ def main():
             for turn in range(args.turns):
                 for server in servers:
                     # The first requests after a pause also measure waking up.
-                    for index in range(3):
-                        step(server, index)
+                    for _ in range(3):
+                        step(server)
                     server.quiet(3)
                     before = server.cpu()
-                    for index in range(args.rounds // args.turns):
-                        took, result = step(server, index)
+                    for _ in range(args.rounds // args.turns):
+                        took, result = step(server)
                         times[server].append(took)
                         if name in ("type", "label"):
                             # Nobody types without pauses. Without this one, the

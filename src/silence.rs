@@ -7,6 +7,7 @@
 use crate::bib;
 use crate::rules::{Diagnostic, Rule, is_fixed, named, report};
 use crate::scan::{Kind, Scan};
+use crate::text::is_escaped;
 use memchr::memmem;
 
 pub struct Silence {
@@ -47,16 +48,9 @@ fn order(text: &str, start: usize, end: usize) -> Option<Order<'_>> {
     let mut words = rest.split([' ', '\t', ',']).filter(|word| !word.is_empty());
     let what = words.next().unwrap_or_default();
     let rules: Vec<&str> = words.collect();
+    // Naming a rule is only about that rule.
     let format = format && (rules.is_empty() || !lint);
-    Some(Order {
-        start: start as u32,
-        end: end as u32,
-        what,
-        rules,
-        lint,
-        // Naming a rule is only about that rule.
-        format,
-    })
+    Some(Order { start: start as u32, end: end as u32, what, rules, lint, format })
 }
 
 impl Silence {
@@ -82,7 +76,7 @@ impl Silence {
                 };
                 let start = line + percent;
                 let raw = scan.raw.iter().any(|&(from, to)| (from as usize) <= start && start < to as usize);
-                let escaped = text[..start].ends_with('\\');
+                let escaped = is_escaped(text.as_bytes(), start);
                 if raw || escaped || !text[start..found].trim_start_matches('%').trim().is_empty() {
                     continue;
                 }

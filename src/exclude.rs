@@ -54,10 +54,6 @@ impl Patterns {
         }
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-
     /// Whether a path is left out. Its folders are asked first, because nothing
     /// brings back what is below a folder that is left out.
     pub fn hides(&self, path: &Path, is_folder: bool) -> bool {
@@ -71,13 +67,6 @@ impl Patterns {
             (is_folder || !pattern.folders_only) && !inner.is_empty() && fits(pattern.glob.as_bytes(), tried.as_bytes())
         });
         last.is_some_and(|pattern| !pattern.negated)
-    }
-
-    /// The same for a file whose folders were not asked.
-    pub fn hides_file(&self, path: &Path) -> bool {
-        let mut above: Vec<&Path> = path.ancestors().skip(1).collect();
-        above.reverse();
-        !self.is_empty() && (above.iter().any(|folder| self.hides(folder, true)) || self.hides(path, false))
     }
 }
 

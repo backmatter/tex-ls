@@ -1,6 +1,7 @@
 //! Between the source and the PDF. Forward search starts a viewer. Inverse
 //! search is a viewer that starts `tex-ls inverse-search`, which finds the
 //! server of the project and lets the editor show the line.
+use crate::disk::variable;
 use std::hash::{BuildHasher, Hasher, RandomState};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
@@ -47,15 +48,35 @@ pub fn show(program: &str, arguments: &[String], source: &Path, pdf: &Path, line
     Ok(())
 }
 
-/// Where servers leave their addresses for this user.
-fn meeting(own: Option<PathBuf>) -> PathBuf {
-    let variable = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty()).map(PathBuf::from);
+/// The folder where servers leave their addresses for this user.
+fn meeting(own: Option<PathBuf>) -> std::io::Result<PathBuf> {
     let place = own.or_else(|| variable("TEX_LS_IPC_DIR"));
-    place.or_else(|| Some(variable("XDG_RUNTIME_DIR")?.join("tex-ls"))).unwrap_or_else(|| {
-        let user = variable("USER").or_else(|| variable("USERNAME")).unwrap_or_default();
-        let user = user.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        std::env::temp_dir().join(format!("tex-ls-{user}"))
-    })
+    if let Some(place) = place.or_else(|| Some(variable("XDG_RUNTIME_DIR")?.join("tex-ls"))) {
+        create(&place)?;
+        return Ok(place);
+    }
+    let user = variable("USER").or_else(|| variable("USERNAME")).unwrap_or_default();
+    let user = user.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let place = std::env::temp_dir().join(format!("tex-ls-{user}"));
+    create(&place)?;
+    // Everybody can write there, so somebody else may have made it. Only the
+    // owner of a folder can change who may read it.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if !std::fs::symlink_metadata(&place)?.is_dir() {
+            return Err(std::io::ErrorKind::NotADirectory.into());
+        }
+        std::fs::set_permissions(&place, std::fs::Permissions::from_mode(0o700))?;
+    }
+    Ok(place)
+}
+
+fn create(folder: &Path) -> std::io::Result<()> {
+    let mut builder = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.recursive(true).create(folder)
 }
 
 /// A word that only somebody who may read our files can know.
@@ -77,17 +98,14 @@ impl Drop for Meeting {
     }
 }
 
-fn private(folder: &Path, file: &Path, text: &str) -> std::io::Result<()> {
+/// Writes a file that only this user can read.
+fn private(file: &Path, text: &str) -> std::io::Result<()> {
+    // An earlier process with the same number did not end properly.
+    let _ = std::fs::remove_file(file);
     let mut options = std::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
+    options.write(true).create_new(true);
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(folder)?;
-        options.mode(0o600);
-    }
-    #[cfg(not(unix))]
-    std::fs::create_dir_all(folder)?;
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     options.open(file)?.write_all(text.as_bytes())
 }
 
@@ -101,16 +119,20 @@ pub fn listen(
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
     let port = listener.local_addr()?.port();
     let secret = secret();
-    let folder = meeting(own);
-    let file = folder.join(format!("{}.server", std::process::id()));
+    let file = meeting(own)?.join(format!("{}.server", std::process::id()));
     let mut text = format!("{port} {secret}\n");
     for root in roots {
         text.push_str(&root.to_string_lossy());
         text.push('\n');
     }
-    private(&folder, &file, &text)?;
+    private(&file, &text)?;
     std::thread::spawn(move || {
-        for stream in listener.incoming().flatten() {
+        for stream in listener.incoming() {
+            let Ok(stream) = stream else {
+                // With too many files open, the next try would fail at once.
+                std::thread::sleep(Duration::from_millis(100));
+                continue;
+            };
             let _ = stream.set_read_timeout(Some(PATIENCE));
             let _ = stream.set_write_timeout(Some(PATIENCE));
             let mut lines = BufReader::new((&stream).take(LONGEST)).lines();
@@ -130,9 +152,8 @@ pub fn listen(
 
 /// Asks the server whose project contains a file to show a line of it.
 pub fn find(own: Option<PathBuf>, source: &Path, line: u32, column: u32) -> Result<(), String> {
-    let folder = meeting(own);
     let mut servers = Vec::new();
-    for entry in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
+    for entry in meeting(own).and_then(std::fs::read_dir).into_iter().flatten().flatten() {
         if entry.path().extension().is_none_or(|ending| ending != "server") {
             continue;
         }

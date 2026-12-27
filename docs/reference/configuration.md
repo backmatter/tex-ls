@@ -1,8 +1,8 @@
 # Configuration
 
 tex-ls needs no configuration. To change something, put a `tex-ls.toml` next to
-your main file or into the folder of the repository. `tex-ls init` writes one that
-shows every setting with its default.
+your main file or into the folder of the repository. `tex-ls init` writes one with
+the common settings, all commented out.
 
 ```toml
 [format]

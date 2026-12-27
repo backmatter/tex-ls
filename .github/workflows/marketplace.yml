@@ -70,12 +70,12 @@ jobs:
         if: inputs.identity_only != true
         uses: voidzero-dev/setup-vp@v1.21.2
         with:
-          node-version: '26'
           working-directory: editors/vscode
           cache: true
       - name: Publish release packages to the Marketplace
         if: inputs.identity_only != true
+        working-directory: editors/vscode
         run: |
-          for package in dist/*.vsix; do
-            editors/vscode/node_modules/.bin/vsce publish --azure-credential --packagePath "$package" --skip-duplicate
+          for package in ../../dist/*.vsix; do
+            node_modules/.bin/vsce publish --azure-credential --packagePath "$package" --skip-duplicate
           done

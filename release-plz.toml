@@ -1,10 +1,4 @@
 [workspace]
-allow_dirty = false
-changelog_update = false
-dependencies_update = false
-git_only = false
-git_release_enable = false
-git_tag_enable = false
 git_tag_name = "v{{ version }}"
 pr_draft = true
 publish = false
@@ -19,12 +13,8 @@ semver_check = false
 [[package]]
 name = "tex-ls"
 git_only = true
-changelog_path = "./CHANGELOG.md"
-changelog_update = true
 git_release_draft = true
-git_release_enable = true
 git_release_latest = false
-git_tag_enable = true
 
 [[package]]
 name = "tex-ls-browser"

@@ -76,6 +76,11 @@ impl Token {
     pub fn is(&self, flag: u8) -> bool {
         self.flags & flag != 0
     }
+
+    /// Whether TeX certainly prints it as running text.
+    pub fn is_prose(&self) -> bool {
+        self.is(PROSE) && !self.is(CODE | KEEP | NAME | MATH)
+    }
 }
 
 pub struct Tokens<'a> {
@@ -245,7 +250,7 @@ enum Expect {
     Known(&'static [Argument<'static>]),
     /// Whatever follows a command that is not in the tables.
     Unknown,
-    /// `*` and `[2pt]`, right behind `\\\\`.
+    /// `*` and `[2pt]`, right behind `\\`.
     Length,
 }
 
@@ -524,20 +529,10 @@ impl Lexer<'_> {
             Expect::Unknown if self.flags & CODE != 0 => (Holds::Code, Expect::Unknown),
             Expect::Unknown => (Holds::Name, Expect::Unknown),
             Expect::Length => (if optional { Holds::Name } else { Holds::Same }, Expect::Nothing),
-            Expect::Known(all) => {
-                let mut index = 0;
-                while index < all.len() && all[index].optional != optional {
-                    index += 1;
-                }
-                match all.get(index) {
-                    Some(found) => {
-                        let rest = &all[index + 1..];
-                        let then = if rest.is_empty() { Expect::Nothing } else { Expect::Known(rest) };
-                        (found.holds, then)
-                    }
-                    None => (Holds::Same, Expect::Nothing),
-                }
-            }
+            Expect::Known(all) => match all.iter().position(|argument| argument.optional == optional) {
+                Some(index) => (all[index].holds, Expect::Known(&all[index + 1..])),
+                None => (Holds::Same, Expect::Nothing),
+            },
         }
     }
 
@@ -657,7 +652,6 @@ impl Lexer<'_> {
             }
             self.push(start, end, Mark::Word, extra);
             self.expect = match known().commands(key).next() {
-                Some(item) if item.arguments.is_empty() => Expect::Nothing,
                 Some(item) => Expect::Known(&item.arguments),
                 None => Expect::Unknown,
             };
@@ -722,7 +716,6 @@ impl Lexer<'_> {
         });
         self.flags = flags;
         self.expect = match known.environments(environment).next() {
-            Some(item) if item.arguments.is_empty() => Expect::Nothing,
             Some(item) => Expect::Known(&item.arguments),
             None if environment == table().document => Expect::Nothing,
             None => Expect::Unknown,

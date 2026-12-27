@@ -110,9 +110,9 @@ pub struct File {
     /// Whether a document prints the text of this file, as `\lstinputlisting`
     /// does. Its line ends and blanks are what readers see.
     pub printed: bool,
-    /// Sorted keys of labels, entries, macros and environments defined here.
+    /// Sorted keys of all names defined here.
     defs: Vec<u64>,
-    /// Sorted keys of labels and entries used here.
+    /// Sorted keys of labels, entries, terms and counters used here.
     uses: Vec<u64>,
     /// Everything that can change how files join, reduced to one value.
     links: u64,
@@ -439,7 +439,7 @@ pub struct Project {
     pub exists: Option<fn(&Path) -> bool>,
     /// Files that `exists` has found, because every report asks for them.
     there: Mutex<HashSet<PathBuf>>,
-    /// `None` until the host has looked, `Some(None)` without TeX.
+    /// `None` until the host has looked. Without TeX, this is the catalog.
     pub(crate) installed: Option<Arc<Installed>>,
     /// The editor highlights the most common languages in listings itself.
     pub delegates: bool,
@@ -560,6 +560,11 @@ impl Project {
             files.dedup();
         }
         files
+    }
+
+    /// The files themselves, for those who do not need their ids.
+    pub(crate) fn beside(&self, id: FileId) -> impl Iterator<Item = &File> {
+        self.siblings(id).into_iter().filter_map(|id| self.file(id))
     }
 
     pub fn share(&self, a: FileId, b: FileId) -> bool {
@@ -895,16 +900,14 @@ impl Project {
     /// Finds out what each document loads from the installation.
     fn settle(&mut self) {
         self.unread.clear();
-        if self.installed().is_none() {
-            return;
-        }
+        let Some(installed) = self.installed.clone() else { return };
         // The catalog is part of the program, so no host has to read it.
-        if self.installed().is_some_and(|installed| installed.is_catalog()) {
+        if installed.is_catalog() {
             let asks: BTreeSet<&String> = self.documents.iter().flat_map(|document| &document.asks).collect();
             let known = self.library.known();
             let names =
                 asks.into_iter().filter(|name| !known.contains(*name)).cloned().chain([library::KERNEL.to_owned()]);
-            let files = library::read(self.installed().expect("just checked"), names.collect(), &known);
+            let files = library::read(&installed, names.collect(), &known);
             for (name, summary) in files {
                 self.library.add(name, summary);
             }
@@ -964,7 +967,7 @@ impl Project {
     }
 
     /// Where a loaded name can be, most likely first.
-    fn candidates(&self, file: &File, name: &str, kind: Kind, import: Option<(&str, bool)>) -> Vec<PathBuf> {
+    fn candidates(&self, file: &File, name: &str, kind: Kind, import: Option<&str>) -> Vec<PathBuf> {
         let suffix = match kind {
             Kind::Input | Kind::External | Kind::Only => ".tex",
             Kind::Bib => ".bib",
@@ -978,14 +981,10 @@ impl Project {
         let names = if complete { vec![name.to_owned()] } else { vec![format!("{name}{suffix}"), name.to_owned()] };
         let own = file.path.parent().unwrap_or(Path::new("/"));
         let root = self.roots.iter().filter(|root| own.starts_with(root)).max_by_key(|root| root.as_os_str().len());
-        let mut bases: Vec<PathBuf> = match import {
-            Some((directory, _)) => vec![own.join(directory)],
-            None => vec![own.to_owned()],
-        };
+        let place = |base: &Path| import.map_or_else(|| base.to_owned(), |directory| base.join(directory));
+        let mut bases = vec![place(own)];
         if let Some(root) = root {
-            for base in own.ancestors().skip(1).take_while(|base| base.starts_with(root)) {
-                bases.push(import.map_or_else(|| base.to_owned(), |(directory, _)| base.join(directory)));
-            }
+            bases.extend(own.ancestors().skip(1).take_while(|base| base.starts_with(root)).map(place));
         }
         bases.iter().flat_map(|base| names.iter().map(|name| normal(&base.join(name)))).collect()
     }
@@ -1047,6 +1046,7 @@ impl Project {
             Kind::Graphics => PICTURES,
             Kind::Library => &PICTURES[..1],
             Kind::Listing => &["", ".tex", ".pdf"],
+            Kind::Bib => &["", ".bib"],
             _ => &["", ".tex"],
         };
         let mut folders = vec![""];
@@ -1064,10 +1064,7 @@ impl Project {
     /// The file a loading fact resolves to.
     pub fn target(&self, file: &File, index: usize) -> Result<FileId, Vec<PathBuf>> {
         let fact = &file.scan.facts[index];
-        let import = (fact.level == 2 && index > 0).then(|| {
-            let directory = &file.scan.facts[index - 1];
-            (file.str(directory), directory.level == 1)
-        });
+        let import = (fact.level == 2 && index > 0).then(|| file.str(&file.scan.facts[index - 1]));
         let candidates = self.candidates(file, &file.name(fact), fact.kind, import);
         candidates.iter().find_map(|path| self.id(path)).ok_or(candidates)
     }
@@ -1106,8 +1103,8 @@ impl Project {
             };
             for id in 0..self.files.len() {
                 if self.files[id].as_ref().is_some_and(|file| file.kind != FileKind::Bib && used(&file.scan)) {
-                    let file = self.files[id].as_mut().expect("just seen");
-                    let (path, text, open) = (file.path.clone(), std::mem::take(&mut file.text), file.open);
+                    let file = self.files[id].as_ref().expect("just seen");
+                    let (path, text, open) = (file.path.clone(), file.text.clone(), file.open);
                     let scan = scan_file(&text, file.kind, &self.wrappers);
                     self.repainted |= open.is_some();
                     self.set(&path, text, scan, open);

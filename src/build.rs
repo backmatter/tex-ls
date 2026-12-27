@@ -7,6 +7,7 @@ use crate::project::{File, FileId, FileKind, Project, normal};
 use crate::rules::{Diagnostic, Severity};
 use crate::scan::{Fact, Kind};
 use crate::session::Hints;
+use crate::text::group;
 use serde_json::Value;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -72,24 +73,6 @@ pub struct Build {
     pub is_old: bool,
 }
 
-/// The contents of `{...}` at the start of a text, and what follows.
-fn group(text: &str) -> Option<(&str, &str)> {
-    let text = text.strip_prefix('{')?;
-    let mut depth = 0usize;
-    let mut escaped = false;
-    for (at, byte) in text.bytes().enumerate() {
-        match byte {
-            _ if escaped => escaped = false,
-            b'\\' => escaped = true,
-            b'{' => depth += 1,
-            b'}' if depth == 0 => return Some((&text[..at], &text[at + 1..])),
-            b'}' => depth -= 1,
-            _ => {}
-        }
-    }
-    None
-}
-
 /// Text without the commands that only TeX understands.
 fn plain(text: &str) -> String {
     let mut out = String::new();
@@ -98,15 +81,14 @@ fn plain(text: &str) -> String {
         out.push_str(&rest[..at]);
         let command = &rest[at..];
         if let Some(behind) = command.strip_prefix('\\') {
-            let name = behind.bytes().take_while(u8::is_ascii_alphabetic).count();
             // `\relax `, `\protect ` and fonts vanish; `\&` is what it prints.
-            let skip = if name == 0 { 1 } else { name + 1 };
-            rest = if name == 0 { &command[skip..] } else { command[skip..].trim_start_matches(' ') };
-            if name == 0
-                && let Some(first) = rest.chars().next()
-            {
-                out.push(first);
-                rest = &rest[first.len_utf8()..];
+            let name = behind.bytes().take_while(u8::is_ascii_alphabetic).count();
+            if name > 0 {
+                rest = behind[name..].trim_start_matches(' ');
+            } else {
+                let mut letters = behind.chars();
+                out.extend(letters.next());
+                rest = letters.as_str();
             }
         } else {
             out.push_str(if command.starts_with('~') { " " } else { "" });

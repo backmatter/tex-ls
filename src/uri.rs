@@ -28,6 +28,14 @@ pub fn slashed(path: &Path) -> String {
     if cfg!(windows) { text.replace('\\', "/") } else { text.into_owned() }
 }
 
+/// The way from a folder to a path, with `/` on every system.
+pub fn relative(base: &Path, path: &Path) -> String {
+    let same = base.components().zip(path.components()).take_while(|(a, b)| a == b).count();
+    let up = base.components().skip(same).map(|_| "..".to_owned());
+    let down = path.components().skip(same).map(|part| part.as_os_str().to_string_lossy().into_owned());
+    up.chain(down).collect::<Vec<_>>().join("/")
+}
+
 pub fn from_uri(uri: &str) -> Option<PathBuf> {
     let rest = uri.strip_prefix("file://")?;
     let path = rest.find('/')?;

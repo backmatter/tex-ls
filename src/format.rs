@@ -4,7 +4,7 @@
 use crate::config::{Format, ItemIndent, LineEnding, MathWrap, Wrap};
 use crate::dtx::Block;
 use crate::hash::hash;
-use crate::known::{Nature, arguments, known};
+use crate::known::{Nature, known};
 use crate::project::{File, FileId, FileKind, Project};
 use crate::scan::{Fault, Kind, Wrappers, scan_short};
 use crate::silence::Silence;
@@ -47,32 +47,35 @@ fn width(text: &str) -> usize {
     text.chars().map(|letter| if mark(letter) { 0 } else { 1 + usize::from(wide(letter)) }).sum()
 }
 
-/// Shortened words that a sentence goes on after.
+/// Shortened words that a sentence goes on after. Words such as `e.g.` with a
+/// dot inside never end one, so they are not listed.
 const ABBREVIATIONS: &[(&str, &str)] = &[
     (
         "en",
-        "e.g. i.e. cf. vs. etc. al. resp. approx. ca. viz. fig. figs. eq. eqs. sec. secs. ch. chap. chaps. app. no. nos. vol. \
-        vols. p. pp. ed. eds. dr. prof. mr. mrs. ms. st. jr. sr. thm. lem. def. prop. cor. ref. refs. tab. alg. art. par. inc. ltd. co. \
-        dept. univ. jan. feb. mar. apr. jun. jul. aug. sep. sept. oct. nov. dec.",
+        "cf. vs. etc. al. resp. approx. ca. viz. fig. figs. eq. eqs. sec. secs. ch. chap. chaps. app. no. nos. vol. \
+        vols. p. pp. ed. eds. dr. prof. mr. mrs. ms. st. jr. sr. thm. lem. def. prop. cor. ref. refs. tab. alg. art. \
+        par. inc. ltd. co. dept. univ. jan. feb. mar. apr. jun. jul. aug. sep. sept. oct. nov. dec.",
     ),
     (
         "de",
-        "z.b. d.h. u.a. usw. bzw. ca. vgl. abb. tab. nr. s. bd. hrsg. kap. dr. prof. sog. ggf. evtl. inkl. exkl. etc. o.ä. u.ä. i.d.r. \
-        z.t. z.b. d.h. abs. art. aufl. bspw. dipl. ebd. einschl. gl. ing. jh. max. min. mind. mio. mrd. s.o. s.u. st. str. u.u. v.a. zzgl. \
-        jan. feb. mär. apr. jun. jul. aug. sep. sept. okt. nov. dez.",
+        "usw. bzw. ca. vgl. abb. tab. nr. s. bd. hrsg. kap. dr. prof. sog. ggf. evtl. inkl. exkl. etc. abs. art. aufl. \
+        bspw. dipl. ebd. einschl. gl. ing. jh. max. min. mind. mio. mrd. st. str. zzgl. jan. feb. mär. apr. jun. jul. \
+        aug. sep. sept. okt. nov. dez.",
     ),
     (
         "fr",
-        "p.ex. c.-à-d. cf. etc. m. mm. mme. mlle. fig. chap. éd. env. p. pp. vol. n. no. art. dr. pr. av. apr. janv. févr. avr. juil. sept. \
-        oct. nov. déc.",
+        "cf. etc. m. mm. mme. mlle. fig. chap. éd. env. p. pp. vol. n. no. art. dr. pr. av. apr. janv. févr. avr. \
+        juil. sept. oct. nov. déc.",
     ),
     (
         "es",
-        "p.ej. sr. sra. srta. dr. dra. etc. cap. caps. fig. figs. pág. págs. núm. ej. vol. ed. art. aprox. ee.uu. ud. uds. av. prof. profa.",
+        "sr. sra. srta. dr. dra. etc. cap. caps. fig. figs. pág. págs. núm. ej. vol. ed. art. aprox. ud. uds. av. \
+        prof. profa.",
     ),
     (
         "cs",
-        "např. tj. atd. apod. tzv. resp. č. str. obr. tab. kap. viz. mj. tzn. popř. cca. ing. mgr. dr. prof. doc. s. r. sv. ed. roč. event.",
+        "např. tj. atd. apod. tzv. resp. č. str. obr. tab. kap. viz. mj. tzn. popř. cca. ing. mgr. dr. prof. doc. s. \
+        r. sv. ed. roč. event.",
     ),
 ];
 
@@ -444,7 +447,7 @@ impl<'a> Layout<'a> {
         }
         let item = known().environments(hash(name.as_bytes())).next();
         // Of an unknown one, only what is right behind it is an argument.
-        let mut needed = item.map(|item| arguments(item.signature).filter(|argument| !argument.optional).count());
+        let mut needed = item.map(|item| item.needed().count());
         while let Some(next) = self.tokens.after(last) {
             let token = &self.all[next];
             let near = token.start == self.all[last].end;
@@ -611,7 +614,7 @@ impl<'a> Layout<'a> {
         let open = |index: usize| {
             let word = self.tokens.word(index).map(|word| table.role(hash(word.as_bytes())));
             matches!(word, Some(Some(Verb | InlineCode(_))))
-                && self.all.get(index + 1).is_none_or(|next| next.mark != Mark::Raw)
+                && !self.all[index + 1..end].iter().any(|next| next.mark == Mark::Raw)
         };
         start < end && (!(start..end).any(texty) || (start..end).any(open))
     }
@@ -747,13 +750,7 @@ impl<'a> Layout<'a> {
                     None => self.column += width(text),
                 }
                 if let Some(new) = self.insert.remove(&index) {
-                    match new.rfind('\n') {
-                        Some(at) => {
-                            self.column = new.len() - at - 1;
-                            self.indent = self.column;
-                        }
-                        None => self.column += new.len(),
-                    }
+                    self.advance(&new);
                     out.push((token.end, token.end, new));
                 }
                 continue;
@@ -762,13 +759,7 @@ impl<'a> Layout<'a> {
                 self.fill(index);
             }
             let new = self.blank(index);
-            match new.rfind('\n') {
-                Some(at) => {
-                    self.column = new.len() - at - 1;
-                    self.indent = self.column;
-                }
-                None => self.column += new.len(),
-            }
+            self.advance(&new);
             if index == 0 {
                 self.indent = self.column;
             }
@@ -784,6 +775,17 @@ impl<'a> Layout<'a> {
             out.push((last.end, last.end, self.style.line_end.to_owned()));
         }
         out
+    }
+
+    /// Follows new text, which is nothing but blanks behind its last line end.
+    fn advance(&mut self, new: &str) {
+        match new.rfind('\n') {
+            Some(at) => {
+                self.column = new.len() - at - 1;
+                self.indent = self.column;
+            }
+            None => self.column += new.len(),
+        }
     }
 
     /// Changes the line ends inside of a text that TeX reads as it is.
@@ -876,14 +878,12 @@ impl<'a> Layout<'a> {
             self.levels.pop();
         }
         // The first line of a program says how far all of it moves.
-        if let Some(level) = self.levels.iter_mut().find(|level| level.code == Some(Shift::First))
+        if let Some(at) = self.levels.iter().position(|level| level.code == Some(Shift::First))
             && index > 0
             && matches!(self.all[index - 1].mark, Mark::Line | Mark::Break)
         {
-            let inner = level.inner as isize;
-            let written = self.written(self.all[index].start) as isize;
-            let level = self.levels.iter_mut().find(|level| level.code == Some(Shift::First)).expect("just found");
-            level.code = Some(Shift::By(inner - written));
+            let by = self.levels[at].inner as isize - self.written(self.all[index].start) as isize;
+            self.levels[at].code = Some(Shift::By(by));
         }
         if self.levels.iter().any(|level| level.code.is_some()) {
             return;
@@ -1309,8 +1309,12 @@ impl<'a> Layout<'a> {
                         };
                         self.space(tab, stop, empty);
                     }
-                    (None, None) if wanted > 0 && stop > 0 && self.gaps[stop - 1] == Gap::Line => {
-                        self.lead.insert(stop - 1, wanted + 1);
+                    (None, None) if wanted > 0 && stop > 0 => {
+                        if let Some(line) = self.insert.get_mut(&(stop - 1)) {
+                            line.push_str(&" ".repeat(wanted + 1));
+                        } else if self.gaps[stop - 1] == Gap::Line {
+                            self.lead.insert(stop - 1, wanted + 1);
+                        }
                     }
                     _ => {}
                 }
@@ -1514,15 +1518,15 @@ fn entries(text: &str, style: &Style, keeps: &dyn Fn(u32, u32) -> bool) -> Edits
         let start = entry.from - blank;
         if !kept && start > 0 {
             let lines = tail.matches('\n').count();
-            let kind = part(entry.kind);
-            let small = ["string", "comment", "preamble"].iter().any(|name| kind.eq_ignore_ascii_case(name));
+            let small = !crate::bib::is_entry(part(entry.kind).as_bytes());
             // Strings may stand together, and entries have an empty line between.
             let lines = if small || !between.trim().is_empty() { lines.clamp(1, 2) } else { 2 };
             push(start, entry.from, line_end.repeat(lines));
         } else if !kept {
             push(0, entry.from, String::new());
         }
-        done = entry.to;
+        // An entry that is not closed goes on to the next one.
+        done = text[..entry.to].trim_end().len();
         let kind = part(entry.kind);
         // A key with a command in it is not meant as one.
         if kept
@@ -1554,7 +1558,7 @@ fn entries(text: &str, style: &Style, keeps: &dyn Fn(u32, u32) -> bool) -> Edits
             }
             let comma = gap.find(',').map_or("", |_| ",");
             let first = is_string && index == 0;
-            let new = if first { String::new() } else { format!("{comma}{line_end}{}", " ".repeat(style.indent)) };
+            let new = if first { comma.to_owned() } else { format!("{comma}{line_end}{}", " ".repeat(style.indent)) };
             push(before, field.name.0, new);
             push(field.name.0, field.name.1, part(field.name).to_ascii_lowercase());
             let padding = if is_string { 0 } else { longest - (field.name.1 - field.name.0) };
@@ -1562,10 +1566,8 @@ fn entries(text: &str, style: &Style, keeps: &dyn Fn(u32, u32) -> bool) -> Edits
             // Further lines of a value start below its first letter.
             let value = part(field.value);
             let column = if is_string { 0 } else { style.indent + longest + 4 };
-            let mut at = field.value.0;
-            for line in value.split_inclusive('\n').skip(1) {
-                let _ = line;
-                at += text[at..].find('\n').map_or(0, |found| found + 1);
+            for (end, _) in value.match_indices('\n') {
+                let at = field.value.0 + end + 1;
                 let rest = &text[at..field.value.1];
                 let blank = rest.len() - rest.trim_start_matches([' ', '\t']).len();
                 let is_empty = rest[blank..].starts_with(['\n', '\r']);

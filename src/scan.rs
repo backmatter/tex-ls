@@ -394,13 +394,24 @@ impl Scanner<'_> {
         byte.is_ascii_alphabetic() || (byte == b'@' && self.at_letter) || (matches!(byte, b'_' | b':') && self.expl)
     }
 
+    /// Where the name of a command that starts here ends.
+    fn word_end(&self, start: usize) -> usize {
+        let rest = &self.text[start..];
+        start + rest.iter().position(|&byte| !self.letter(byte)).unwrap_or(rest.len())
+    }
+
     fn line_end(&self, from: usize) -> usize {
         memchr(b'\n', &self.text[from..]).map_or(self.text.len(), |found| from + found + 1)
     }
 
     fn push(&mut self, kind: Kind, name: Range, whole: Range, level: u8) {
+        self.push_as(kind, hash(&self.text[name.0..name.1]), name, whole, level);
+    }
+
+    /// The same for a name that is not written like this in the text.
+    fn push_as(&mut self, kind: Kind, hash: u64, name: Range, whole: Range, level: u8) {
         self.out.facts.push(Fact {
-            hash: hash(&self.text[name.0..name.1]),
+            hash,
             start: name.0 as u32,
             end: name.1 as u32,
             from: whole.0 as u32,
@@ -416,9 +427,8 @@ impl Scanner<'_> {
     }
 
     fn make_as(&mut self, kind: Kind, name: String, near: Range, whole: Range) {
-        self.push(kind, near, whole, MADE);
         let made = hash(name.as_bytes());
-        self.out.facts.last_mut().expect("just pushed").hash = made;
+        self.push_as(kind, made, near, whole, MADE);
         self.out.made.push((near.0 as u32, made, name));
     }
 
@@ -653,22 +663,24 @@ impl Scanner<'_> {
                 continue;
             }
             if self.literal(name) {
-                let inner = String::from_utf8_lossy(&self.text[name.0..name.1]);
-                let whole = format!("{}{inner}{}", wrapper.prefix, wrapper.suffix);
-                self.push(wrapper.kind, name, (from, after), 0);
-                self.out.facts.last_mut().expect("just pushed").hash = hash(whole.as_bytes());
-                self.out.affixes.push((name.0 as u32, wrapper.prefix.clone(), wrapper.suffix.clone()));
+                self.push_wrapped(wrapper, name, (from, after), 0);
             } else if self.learn(wrapper.kind, name, 0, wrapper.list) {
                 let outer = self.out.wrappers.last_mut().expect("just learned");
                 outer.prefix.insert_str(0, &wrapper.prefix);
                 outer.suffix.push_str(&wrapper.suffix);
             } else {
-                match wrapper.kind {
-                    Kind::Label => self.out.open_labels = true,
-                    Kind::Term => self.out.open_terms = true,
-                    _ => self.out.open_cites |= wrapper.kind == Kind::Entry,
-                }
+                self.doubt(wrapper.kind);
             }
+        }
+    }
+
+    /// Notes a name with what its macro puts around it.
+    fn push_wrapped(&mut self, wrapper: &Wrapper, name: Range, whole: Range, level: u8) {
+        let inner = String::from_utf8_lossy(&self.text[name.0..name.1]);
+        let made = format!("{}{inner}{}", wrapper.prefix, wrapper.suffix);
+        self.push_as(wrapper.kind, hash(made.as_bytes()), name, whole, level);
+        if made.len() > name.1 - name.0 {
+            self.out.affixes.push((name.0 as u32, wrapper.prefix.clone(), wrapper.suffix.clone()));
         }
     }
 
@@ -680,14 +692,7 @@ impl Scanner<'_> {
         let name = argument.map(|(inside, after)| (self.trim(inside), after)).filter(|(name, _)| name.0 < name.1);
         if let Some((name, after)) = name.filter(|_| single) {
             if self.literal(name) && !self.text[name.0..name.1].contains(&b'%') {
-                let inner = String::from_utf8_lossy(&self.text[name.0..name.1]);
-                let whole = format!("{}{inner}{}", wrapper.prefix, wrapper.suffix);
-                self.push(wrapper.kind, name, (from, after), wrapper.level);
-                self.out.facts.last_mut().expect("just pushed").hash = hash(whole.as_bytes());
-                if whole.len() > name.1 - name.0 {
-                    self.out.affixes.push((name.0 as u32, wrapper.prefix.clone(), wrapper.suffix.clone()));
-                }
-                return;
+                return self.push_wrapped(wrapper, name, (from, after), wrapper.level);
             }
             if self.learn(wrapper.kind, name, wrapper.level, false) {
                 let outer = self.out.wrappers.last_mut().expect("just learned");
@@ -696,9 +701,16 @@ impl Scanner<'_> {
                 return;
             }
         }
-        match wrapper.kind {
+        self.doubt(wrapper.kind);
+    }
+
+    /// Notes that there may be more names of a kind than those that were found.
+    fn doubt(&mut self, kind: Kind) {
+        match kind {
+            Kind::Label => self.out.open_labels = true,
+            Kind::Entry | Kind::Bib => self.out.open_cites = true,
+            Kind::Term => self.out.open_terms = true,
             Kind::Input => self.out.open_inputs = true,
-            Kind::Bib => self.out.open_cites = true,
             _ => {}
         }
     }
@@ -707,7 +719,7 @@ impl Scanner<'_> {
     fn stem(&self, name: Range) -> u64 {
         let (start, end) = self.trim(name);
         let name = &self.text[start..end];
-        let endings = [&b".tex"[..], b".bib", b".sty", b".pdf", b".png", b".jpg", b".eps"];
+        let endings = [&b".tex"[..], b".bib", b".sty", b".cls", b".pdf", b".png", b".jpg", b".eps"];
         hash(endings.iter().find_map(|ending| name.strip_suffix(*ending)).unwrap_or(name))
     }
 
@@ -767,13 +779,8 @@ impl Scanner<'_> {
                     // A name that a package makes for itself, such as
                     // `\label{\the\changes}`, is none that somebody types.
                     let private = self.package && memchr(b'#', &self.text[name.0..name.1]).is_none();
-                    match kind {
-                        Kind::Label | Kind::Entry if private => {}
-                        Kind::Label => self.out.open_labels = true,
-                        Kind::Entry | Kind::Bib => self.out.open_cites = true,
-                        Kind::Term => self.out.open_terms = true,
-                        Kind::Input => self.out.open_inputs = true,
-                        _ => {}
+                    if !(private && matches!(kind, Kind::Label | Kind::Entry)) {
+                        self.doubt(kind);
                     }
                 }
             }
@@ -784,14 +791,20 @@ impl Scanner<'_> {
         }
     }
 
+    /// Notes a command and returns the hash of its name.
+    fn used(&mut self, from: usize, end: usize) -> u64 {
+        let key = hash(&self.text[from + 1..end]);
+        self.out.uses.hash.push(key as u32);
+        self.out.uses.at.push(from as u32);
+        self.out.uses.len.push((end - from - 1).min(255) as u8);
+        key
+    }
+
     fn command(&mut self) {
         let text = self.text;
         let from = self.at;
         let name = from + 1;
-        let mut end = name;
-        while text.get(end).is_some_and(|&byte| self.letter(byte)) {
-            end += 1;
-        }
+        let mut end = self.word_end(name);
         if end == name {
             // A control symbol owns one character, which keeps `\{` out of the
             // brace count. Later bytes of a wide character are plain text.
@@ -799,10 +812,7 @@ impl Scanner<'_> {
             return;
         }
         self.at = end;
-        let key = hash(&text[name..end]);
-        self.out.uses.hash.push(key as u32);
-        self.out.uses.at.push(from as u32);
-        self.out.uses.len.push((end - name).min(255) as u8);
+        let key = self.used(from, end);
         // `\string\label` prints the name of a command.
         if from == self.defined || text[..from].ends_with(b"\\string") {
             return;
@@ -817,7 +827,7 @@ impl Scanner<'_> {
         }
         let Some(role) = role else {
             // Followed by `{` it is a macro such as `\ifthenelse`, without a `\fi`.
-            if let Some(wrappers) = self.wrappers.get(&key).filter(|_| !self.wrappers.is_empty()) {
+            if let Some(wrappers) = self.wrappers.get(&key) {
                 self.stand_in(wrappers, from, end);
                 return self.unwrap(wrappers, from, end);
             }
@@ -1322,8 +1332,7 @@ impl Scanner<'_> {
                     self.braces.truncate(open.braces);
                 }
             }
-            None if self.split.iter().any(|(open, _)| open.hash == key) => {
-                let index = self.split.iter().rposition(|(open, _)| open.hash == key).expect("found above");
+            None if let Some(index) = self.split.iter().rposition(|(open, _)| open.hash == key) => {
                 let (open, brace) = self.split.remove(index);
                 if self.braces.len() < open.braces {
                     self.problem(Fault::ExtraBrace, (brace, brace + 1), Some(range));
@@ -1441,10 +1450,7 @@ impl Scanner<'_> {
         };
         let mut start = head.0;
         while let Some(slash) = memchr(b'\\', &self.text[start..head.1]).map(|found| start + found) {
-            start = slash + 1;
-            while self.text.get(start).is_some_and(|&byte| self.letter(byte)) {
-                start += 1;
-            }
+            start = self.word_end(slash + 1);
             // In `[evaluate=\x as \y]` only the second one is new.
             let before = self.text[head.0..slash].trim_ascii_end();
             let used = before.ends_with(b"=") && !before.ends_with(b"count=")
@@ -1542,10 +1548,7 @@ impl Scanner<'_> {
         if self.text.get(start) != Some(&b'\\') {
             return None;
         }
-        let mut end = start + 1;
-        while self.text.get(end).is_some_and(|&byte| self.letter(byte)) {
-            end += 1;
-        }
+        let end = self.word_end(start + 1);
         if end == start + 1 {
             return None;
         }
@@ -1658,10 +1661,7 @@ impl Scanner<'_> {
                 at = self.line_end(start - 1).min(to);
                 continue;
             }
-            let mut end = start;
-            while end < to && self.letter(self.text[end]) {
-                end += 1;
-            }
+            let end = self.word_end(start).min(to);
             at = end.max(start + 1).min(to);
             let word = &self.text[start..end];
             depends |= word != b"iff" && [&b"if"[..], b"If", b"else"].iter().any(|start| word.starts_with(start));
@@ -1708,10 +1708,7 @@ impl Scanner<'_> {
         let (mut at, mut lines) = (definition.0, false);
         while let Some(found) = memchr(b'\\', &self.text[at..definition.1]) {
             let start = at + found + 1;
-            let mut end = start;
-            while end < definition.1 && self.letter(self.text[end]) {
-                end += 1;
-            }
+            let end = self.word_end(start).min(definition.1);
             at = end.max(start + 1).min(definition.1);
             let mut word = &self.text[start..end];
             if word == b"begin"
@@ -1756,16 +1753,21 @@ impl Scanner<'_> {
         };
         let mut found = Wrapper { group: SETTING, kind: Kind::Label, ..Wrapper::raw(&self.text[name.0..name.1]) };
         self.out.wrappers.push(found.clone());
+        if !theorem {
+            return;
+        }
         let mut groups = [(0, 0); 3];
-        for group in groups.iter_mut().filter(|_| theorem) {
+        for group in &mut groups {
             let Some((inside, after)) = self.group(at, false) else {
                 return;
             };
             (*group, at) = (inside, after);
         }
         let [_, settings, prefix] = groups.map(|(start, end)| &self.text[start..end]);
-        if !theorem || prefix.is_empty() {
-        } else if self.literal(groups[2]) && memmem::find(settings, b"separator").is_none() {
+        if prefix.is_empty() {
+            return;
+        }
+        if self.literal(groups[2]) && memmem::find(settings, b"separator").is_none() {
             found.group = 1;
             found.prefix = format!("{}:", String::from_utf8_lossy(prefix.trim_ascii()));
             self.out.wrappers.push(found);
@@ -1867,13 +1869,11 @@ impl Scanner<'_> {
                 continue;
             }
             let start = at + 1;
-            let mut end = start;
-            while self.text.get(end).is_some_and(|&byte| self.letter(byte)) {
-                end += 1;
-            }
+            let end = self.word_end(start);
             match &self.text[start..end] {
                 b"fi" if depth == 0 => {
                     self.inert(self.at, start - 1);
+                    self.used(start - 1, end);
                     self.at = end;
                     return;
                 }

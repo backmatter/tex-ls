@@ -7,16 +7,22 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use texls::config::Config;
 use texls::library::{KERNEL, Summary};
-use texls::project::{FileKind, Project, scan_file};
+use texls::project::{FileId, FileKind, Project, scan_file};
 use texls::rules::{Diagnostic, RULES};
+use texls::text::apply;
 
-fn check(path: &str, text: &str, config: &str) -> Vec<Diagnostic> {
+fn read(path: &str, text: &str, config: &str) -> (Project, FileId) {
     let mut project = Project::new(vec![PathBuf::from("/p")]);
+    project.exists = Some(|_| false);
     project.configure(Path::new("/p"), Some(Config::parse(config, PathBuf::from("/p"))));
     let mut files = vec![(path, text.to_owned())];
-    if path.ends_with(".bib") {
-        files
-            .push(("/p/main.tex", format!("{HEAD}\\cite{{used}}\\bibliography{{{}}}{TAIL}", &path[3..path.len() - 4])));
+    match path {
+        "/p/refs.bib" => files.push(("/p/main.tex", format!("{HEAD}\\cite{{used}}\\bibliography{{refs}}{TAIL}"))),
+        "/p/chapters/one.tex" => files.extend([
+            ("/p/main.tex", format!("{HEAD}\\input{{chapters/one}}{TAIL}")),
+            ("/p/chapters/two.tex", String::new()),
+        ]),
+        _ => {}
     }
     if path != "/p/own.sty" {
         files.push((
@@ -32,25 +38,22 @@ fn check(path: &str, text: &str, config: &str) -> Vec<Diagnostic> {
     project.install(None);
     project.join();
     let kernel = "\\def\\documentclass{}\\def\\begin{}\\def\\end{}\\def\\section{}\\def\\label{}\\def\\ref{}\\def\\input{}\\def\\usepackage{}\\def\\textbf{}\\def\\newif{}\\def\\ifx{}\\def\\newcounter{}";
-    let read = |name: &str, text: &str| (name.to_owned(), Some(Summary::of(Path::new(name), text)));
+    let summary = |name: &str, text: &str| (name.to_owned(), Some(Summary::of(Path::new(name), text)));
     let mut known = vec![
-        read(KERNEL, kernel),
-        read("amsmath.sty", "\\newcommand{\\dfrac}[2]{}\\make{Engine}"),
-        read("article.cls", ""),
-        read("beamer.cls", ""),
+        summary(KERNEL, kernel),
+        summary("amsmath.sty", "\\newcommand{\\dfrac}[2]{}\\make{Engine}"),
+        summary("article.cls", ""),
+        summary("beamer.cls", ""),
     ];
     known.extend(["own.sty", "input.tex", "gone.tex", "gone"].map(|name| (name.to_owned(), None)));
     project.learn(known);
     let id = project.id(Path::new(path)).unwrap();
-    project.diagnostics(id)
+    (project, id)
 }
 
-fn apply(text: &str, found: &Diagnostic) -> Option<String> {
-    let mut text = text.to_owned();
-    for (start, end, new) in found.fix.as_ref()?.edits.iter().rev() {
-        text.replace_range(*start as usize..*end as usize, new);
-    }
-    Some(text)
+fn check(path: &str, text: &str, config: &str) -> Vec<Diagnostic> {
+    let (project, id) = read(path, text, config);
+    project.diagnostics(id)
 }
 
 #[test]
@@ -62,18 +65,21 @@ fn every_rule_finds_its_mistake_and_nothing_else() {
         // Alone, so that rules which are off by default run as well.
         let config = format!("[lint]\nselect = ['{rule}']");
         let text = format!("{head}{wrong}{tail}");
-        let found = check(path, &text, &config);
+        let (project, id) = read(path, &text, &config);
+        let found = project.diagnostics(id);
         let codes: Vec<_> = found.iter().map(|item| item.code).collect();
         if codes != [*rule] {
             failures.push(format!("{wrong}: {codes:?}, not {rule}"));
             continue;
         }
-        let result = apply(&text, &found[0]).unwrap_or_default();
+        let edits = found[0].fix.iter().flat_map(|fix| project.edits(id, fix));
+        let edits: Vec<_> = edits.map(|(_, start, end, new)| (start, end, new)).collect();
+        let result = if edits.is_empty() { String::new() } else { apply(&text, &edits) };
         let wanted = if fixed.is_empty() { String::new() } else { format!("{head}{fixed}{tail}") };
         if result != wanted {
             failures.push(format!("the fix of {rule} makes {result}"));
         }
-        for right in *right {
+        for right in right.iter().chain((!fixed.is_empty()).then_some(fixed)) {
             let found = check(path, &format!("{head}{right}{tail}"), &config);
             failures.extend(found.first().map(|item| format!("{rule} in {right}: {}", item.message)));
         }
@@ -105,6 +111,9 @@ fn comments_and_settings_turn_rules_off() {
         // One of them has nothing to do.
         assert_eq!(codes(&format!("% tex-ls skip {list}\n{wrong}\n"), ""), ["inert-suppression"], "{list}");
     }
+    // `\\` ends a line, and `\%` is a percent sign.
+    assert_eq!(codes(&format!("{wrong}\\\\% tex-ls skip dollar-display-math"), ""), [""; 0]);
+    assert_eq!(codes(&format!("{wrong}\\% tex-ls skip dollar-display-math"), ""), ["dollar-display-math"]);
     // Settings and comments from before a rule had its name.
     assert_eq!(codes("% tex-ls skip unclosed-math-delimiter\n\\[ \\left( a \\]", ""), [""; 0]);
     let old = "[lint]\nselect = ['missing-file', 'unclosed-math-delimiter']";
@@ -114,14 +123,14 @@ fn comments_and_settings_turn_rules_off() {
 
 #[test]
 fn settings_that_are_wrong_are_reported_and_the_others_apply() {
-    let text = "[lint]\nignore = ['ellipsis', 'elipsis']\nselct = 1\n[format]\nline-width = 'a'\nwrap = 'sentence'\n[commands.fig]\nlike = 'ref'\nprefix = 'fig:'\n[commands.other]\nlike = 'textbf'\n[environments.code]\nlike = 'lstlisting'\n[environments.eqn]\nlike = 'equation'\nbegin = ['beq']\n[build]\nroot =";
-    let config = Config::parse(text, PathBuf::from("/p"));
-    let places: Vec<&str> = config.mistakes.iter().map(|(place, _)| &text[place.clone()]).collect();
+    let settings = "[lint]\nignore = ['ellipsis', 'elipsis']\nselct = 1\n[format]\nline-width = 'a'\nwrap = 'sentence'\n[commands.fig]\nlike = 'ref'\nprefix = 'fig:'\n[commands.other]\nlike = 'textbf'\n[environments.code]\nlike = 'lstlisting'\n[environments.eqn]\nlike = 'equation'\nbegin = ['beq']\nend = ['eeq']\n[build]\nroot =";
+    let config = Config::parse(settings, PathBuf::from("/p"));
+    let places: Vec<&str> = config.mistakes.iter().map(|(place, _)| &settings[place.clone()]).collect();
     assert_eq!(places, ["'elipsis'", "selct", "'a'", "'textbf'", ""], "{:?}", config.mistakes);
     assert_eq!(config.ignore, ["ellipsis"]);
     assert_eq!(config.format.wrap(), texls::config::Wrap::Sentence);
     let text = "\\label{fig:a}\\fig{a}\\fig{b}\\begin{code}{\\end{code}\\beq sin \\eeq";
-    let found = check("/p/main.tex", &format!("{HEAD}{text}{TAIL}"), &config_text());
+    let found = check("/p/main.tex", &format!("{HEAD}{text}{TAIL}"), settings);
     let codes: Vec<_> = found.iter().map(|item| (item.code, item.message.as_str())).collect();
     assert_eq!(
         codes,
@@ -130,8 +139,4 @@ fn settings_that_are_wrong_are_reported_and_the_others_apply() {
             ("math-operator-name", "`sin` prints as a product of letters; use `\\sin`")
         ]
     );
-}
-
-fn config_text() -> String {
-    "[commands.fig]\nlike = 'ref'\nprefix = 'fig:'\n[environments.code]\nlike = 'lstlisting'\n[environments.eqn]\nlike = 'equation'\nbegin = ['beq']\nend = ['eeq']\n".to_owned()
 }

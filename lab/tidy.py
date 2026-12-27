@@ -81,7 +81,9 @@ def repair(binary, project):
                 if " edits" not in made:
                     return project.name, "nothing to repair"
             shots = pages(copied, mains[0].name)
-            if shots is None or shots == "slow":
+            if shots == "slow":
+                return project.name, "too slow"
+            if shots is None:
                 return project.name, "does not build" if not fix else "DIFFERENT: does not build any more"
             seen.append((len(shots), errors(copied, mains[0].name)))
     before, after = seen

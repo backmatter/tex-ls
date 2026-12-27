@@ -3,7 +3,7 @@
 //! follow a definition cannot say what TeX does behind it.
 use crate::hash::hash;
 use crate::known::{Nature, known};
-use crate::project::{FileId, FileKind, Project, Space};
+use crate::project::{File, FileId, FileKind, Project, Space};
 use std::cell::RefCell;
 use std::collections::HashMap;
 
@@ -80,6 +80,15 @@ impl<'a> Effects<'a> {
         Self { project, id, commands: RefCell::default(), environments: RefCell::default() }
     }
 
+    /// The files of the documents, or only this one if it is in none.
+    fn files(&self) -> impl Iterator<Item = &'a File> {
+        let mut files = self.project.siblings(self.id);
+        if files.is_empty() {
+            files.push(self.id);
+        }
+        files.into_iter().filter_map(|id| self.project.file(id))
+    }
+
     pub(crate) fn command(&self, name: &str) -> Effect {
         self.command_in(name, 0)
     }
@@ -90,30 +99,26 @@ impl<'a> Effects<'a> {
         }
         let key = hash(name.as_bytes());
         let is_usual = known().commands(key).any(|item| self.project.loads(self.id, item.package));
-        let mut own = self.project.definitions(Space::Macro, key, self.id).peekable();
-        let found = if own.peek().is_some() {
-            own.map(|(id, fact)| {
-                let file = self.project.file(id).expect("a file with definitions");
-                match file.text.get(fact.end as usize..fact.to as usize) {
-                    // A style changes how `\\section` looks, and not what it is.
-                    _ if file.kind == FileKind::Package && is_usual => builtin(name),
-                    Some(body) if file.kind == FileKind::Package => program(body).min(self.text(body, depth)),
-                    Some(_) if depth >= 4 => Effect::Rest,
-                    // Some people write their style into the document.
-                    Some(body) if is_program(body) && is_usual => builtin(name),
-                    Some(body) if is_program(body) => program(body),
-                    Some(body) => self.text(body, depth),
-                    None => Effect::Rest,
-                }
-            })
-            .max()
-            .unwrap_or(Effect::Rest)
-        } else if is_usual {
-            builtin(name)
-        } else {
+        let own = self.project.definitions(Space::Macro, key, self.id).map(|(id, fact)| {
+            let file = self.project.file(id).expect("a file with definitions");
+            match file.text.get(fact.end as usize..fact.to as usize) {
+                // A style changes how `\section` looks, and not what it is.
+                _ if file.kind == FileKind::Package && is_usual => builtin(name),
+                Some(body) if file.kind == FileKind::Package => program(body).min(self.text(body, depth)),
+                Some(_) if depth >= 4 => Effect::Rest,
+                // Some people write their style into the document.
+                Some(body) if is_program(body) && is_usual => builtin(name),
+                Some(body) if is_program(body) => program(body),
+                Some(body) => self.text(body, depth),
+                None => Effect::Rest,
+            }
+        });
+        let found = match own.max() {
+            Some(found) => found,
+            None if is_usual => builtin(name),
             // Packages have commands that start a formula, but hardly any that
             // begin an environment.
-            Effect::Paragraph
+            None => Effect::Paragraph,
         };
         self.commands.borrow_mut().insert(name.to_owned(), found);
         found
@@ -227,7 +232,7 @@ impl<'a> Effects<'a> {
     }
 
     /// Whether a package may have made a command that works outside of formulas
-    /// as well, as `alphabeta` does with `\\alpha`.
+    /// as well, as `alphabeta` does with `\alpha`.
     pub(crate) fn is_remade(&self, name: &str) -> bool {
         /// Those that define some of the usual commands as usual.
         const USUAL: &[&str] = &[
@@ -285,8 +290,7 @@ impl<'a> Effects<'a> {
         let project = self.project;
         let but = TYPES.iter().map(|(file, _)| *file).collect::<Vec<_>>();
         let loads = |file: &str| project.loads(self.id, &file[..file.len() - 4]);
-        let files = project.siblings(self.id).into_iter().chain([self.id]);
-        let own = files.filter_map(|id| project.file(id)).any(|file| {
+        let own = self.files().any(|file| {
             let made = MAKERS.iter().flat_map(|name| file.text.split(name).skip(1));
             // `\newcolumntype{L}` or `\newcolumntype L`. Anything else is made by
             // a program.
@@ -305,8 +309,7 @@ impl<'a> Effects<'a> {
 
     /// Whether a word is anywhere in the documents.
     pub(crate) fn mentions(&self, word: &str) -> bool {
-        let mut files = self.project.siblings(self.id).into_iter().chain([self.id]);
-        files.any(|id| self.project.file(id).is_some_and(|file| file.text.contains(word)))
+        self.files().any(|file| file.text.contains(word))
     }
 
     /// Whether everything that the documents load was found and read.
@@ -329,8 +332,7 @@ impl<'a> Effects<'a> {
             let sign = rest.trim_start().strip_prefix('`').map(|rest| rest.trim_start_matches('\\'));
             sign.is_none_or(|rest| !rest.starts_with(['@', ':', '"', '*', '!']))
         };
-        let files = self.project.siblings(self.id).into_iter().chain([self.id]);
-        files.filter_map(|id| self.project.file(id)).any(|file| {
+        self.files().any(|file| {
             file.scan.uses.hash.iter().any(|word| words.contains(word))
                 || file.text.split("\\catcode").skip(1).any(changes)
         })

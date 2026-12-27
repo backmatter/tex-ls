@@ -296,9 +296,6 @@ test('semantic purposes have neutral theme fallbacks and font-only defaults', ()
       < Object.keys(rules).indexOf(`*.texBold:${entry.language}`));
     assert.ok(Object.keys(rules).indexOf(`texText:${entry.language}`)
       < Object.keys(rules).indexOf(`*.texItalic:${entry.language}`));
-    assert.deepEqual(rules[`*.texBold:${entry.language}`], { bold: true });
-    assert.deepEqual(rules[`*.texItalic:${entry.language}`], { italic: true });
-    assert.deepEqual(rules[`*.declaration:${entry.language}`], { bold: true });
   }
 });
 

@@ -468,7 +468,7 @@ impl Wrapper {
     }
 }
 
-/// What `init` writes: every setting with its default.
+/// What `init` writes: the common settings, all commented out.
 pub const EXAMPLE: &str = r#"# Settings of tex-ls. Everything here is optional.
 
 # Folders and files that are not part of the project, as in .gitignore.
