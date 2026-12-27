@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## [0.1.10](https://github.com/backmatter/tex-ls/compare/v0.1.9...v0.1.10) - 2026-12-27
+
+### Added
+- Show what a reference refers to, and find files in any folder ([#30](https://github.com/backmatter/tex-ls/pull/30))
+
+### Fixed
+- Repair the bugs found in the code audit and remove repeated code ([#28](https://github.com/backmatter/tex-ls/pull/28))
+
 ## [0.1.9](https://github.com/backmatter/tex-ls/compare/v0.1.8...v0.1.9) - 2026-12-26
 
 ### Added
