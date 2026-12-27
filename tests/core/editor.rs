@@ -1,10 +1,11 @@
 //! What an editor asks for while someone writes, on files in memory. This is
 //! also the way in which a web page uses the server.
+use super::package;
 use serde_json::{Value, json};
 use std::path::Path;
 use texls::browser::Browser;
 use texls::build::{Build, bibliography, labels, messages};
-use texls::library::{KERNEL, Summary};
+use texls::library::KERNEL;
 
 struct Editor(Browser);
 
@@ -49,12 +50,10 @@ impl Editor {
         let project = &mut self.0.session.project;
         project.install(None);
         project.join();
-        let read =
-            |name: &str, text: &str| (name.to_owned(), Some(Summary::of(Path::new(&format!("/tex/{name}")), text)));
         project.learn(vec![
-            read(KERNEL, "\\def\\documentclass{}\\def\\section{}\\def\\textbf{}"),
-            read("article.cls", ""),
-            read("amsmath.sty", "% math\n\\newcommand{\\dfrac}[2]{}\n\\newenvironment{gather}{}{}"),
+            package(KERNEL, "\\def\\documentclass{}\\def\\section{}\\def\\textbf{}"),
+            package("article.cls", ""),
+            package("amsmath.sty", "% math\n\\newcommand{\\dfrac}[2]{}\n\\newenvironment{gather}{}{}"),
         ]);
     }
 
@@ -65,6 +64,20 @@ impl Editor {
 
     fn ask(&mut self, method: &str, params: Value) -> Value {
         self.try_ask(method, params).unwrap()
+    }
+
+    /// The kind and the text of each semantic token.
+    fn painted(&mut self, path: &str, text: &str) -> Vec<(&'static str, String)> {
+        let answer = self.about("semanticTokens/full", path, json!({}));
+        let legend = &self.0.session.client.legend.types;
+        let (mut line, mut column, mut out) = (0, 0, Vec::new());
+        for piece in answer["data"].as_array().unwrap().chunks(5) {
+            let [down, right, length, kind] = [0, 1, 2, 3].map(|index| piece[index].as_u64().unwrap() as usize);
+            (line, column) = (line + down, if down > 0 { right } else { column + right });
+            let shown = text.lines().nth(line).unwrap().chars().skip(column).take(length).collect();
+            out.push((legend[kind], shown));
+        }
+        out
     }
 
     fn open(&mut self, path: &str, text: &str) {
@@ -943,23 +956,9 @@ fn text_is_painted_by_what_it_is() {
         editor.ask("tex-ls/registerFile", json!({"uri": uri(path)}));
     }
     editor.open("main.tex", text);
-    let legend = editor.0.session.client.legend.types.clone();
-    let data = editor.about("semanticTokens/full", "main.tex", json!({}));
-    let numbers: Vec<usize> =
-        data["data"].as_array().unwrap().iter().map(|number| number.as_u64().unwrap() as usize).collect();
-    let lines: Vec<&str> = text.split('\n').collect();
-    let (mut line, mut column) = (0, 0);
-    let mut of = |kind: &str| {
-        (line, column) = (0, 0);
-        let mut out = Vec::new();
-        for piece in numbers.chunks(5) {
-            column = if piece[0] > 0 { piece[1] } else { column + piece[1] };
-            line += piece[0];
-            if legend[piece[3]] == kind {
-                out.push(&lines[line][column..column + piece[2]]);
-            }
-        }
-        out
+    let painted = editor.painted("main.tex", text);
+    let of = |wanted: &str| {
+        painted.iter().filter(|(kind, _)| *kind == wanted).map(|(_, text)| text.as_str()).collect::<Vec<_>>()
     };
     assert_eq!(
         of("macro"),
@@ -1030,17 +1029,9 @@ fn listings_have_the_colors_of_their_language() {
     let colors = |capabilities: &Value, text: &str| {
         let mut editor = Editor::with(Value::Null, capabilities.clone());
         editor.open("main.tex", text);
-        let answer = editor.about("semanticTokens/full", "main.tex", json!({}));
-        let legend = editor.0.session.client.legend.types.clone();
-        let (mut line, mut column, mut out) = (0, 0, Vec::new());
-        for piece in answer["data"].as_array().unwrap().chunks(5) {
-            let [down, right, length, kind] = [0, 1, 2, 3].map(|index| piece[index].as_u64().unwrap() as usize);
-            (line, column) = (line + down, if down > 0 { right } else { column + right });
-            let shown = text.lines().nth(line).unwrap().chars().skip(column).take(length).collect::<String>();
-            out.push((legend[kind], shown));
-        }
-        out.retain(|(kind, _)| matches!(*kind, "keyword" | "string" | "comment" | "number"));
-        out.into_iter().map(|(kind, text)| format!("{kind}: {text}")).collect::<Vec<_>>()
+        let mut painted = editor.painted("main.tex", text);
+        painted.retain(|(kind, _)| matches!(*kind, "keyword" | "string" | "comment" | "number"));
+        painted.into_iter().map(|(kind, text)| format!("{kind}: {text}")).collect::<Vec<_>>()
     };
     let python = "\\begin{lstlisting}[language=Python]\nif don't == f'a\\'b': # é\n  \"\"\"x\n  y\"\"\" 0x1f\n\\end{lstlisting}\n";
     let wanted =

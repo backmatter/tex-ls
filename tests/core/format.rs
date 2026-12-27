@@ -14,13 +14,7 @@ fn edited(path: &str, text: &str, config: &str, part: &Part) -> Result<String, S
     project.set(path, text.to_owned(), scan, None);
     project.join();
     let id = project.id(path).unwrap();
-    let mut edits = project.format(id, None, part)?;
-    edits.sort_by_key(|edit| edit.0);
-    let mut out = text.to_owned();
-    for (start, end, new) in edits.iter().rev() {
-        out.replace_range(*start as usize..*end as usize, new);
-    }
-    Ok(out)
+    Ok(texls::text::apply(text, &project.format(id, None, part)?))
 }
 
 /// Formats a text, and checks that doing it again changes nothing.

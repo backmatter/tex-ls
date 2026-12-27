@@ -1,18 +1,10 @@
 //! The command line, run as people and scripts run it.
-use std::io::Write;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+mod common;
 
-fn folder(name: &str, files: &[(&str, &str)]) -> PathBuf {
-    let folder = std::env::temp_dir().join(format!("tex-ls-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&folder);
-    for (path, text) in files {
-        let path = folder.join(path);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, text).unwrap();
-    }
-    folder
-}
+use common::Folder;
+use std::io::Write;
+use std::path::Path;
+use std::process::{Command, Stdio};
 
 /// The status and what was printed.
 fn run(program: &str, folder: &Path, words: &str, input: &str) -> (i32, String) {
@@ -31,7 +23,7 @@ const NEW: &str = env!("CARGO_BIN_EXE_tex-ls");
 #[test]
 fn files_that_are_left_out_are_neither_reported_nor_changed() {
     let bad = "\\ref{nowhere}\n\\begin{itemize}\n\\item a\n\\end{itemize}\n";
-    let folder = folder(
+    let folder = Folder::new(
         "left-out",
         &[
             (
@@ -55,28 +47,26 @@ fn files_that_are_left_out_are_neither_reported_nor_changed() {
     assert_eq!(run("format ."), "b.tex\n");
     assert!(std::fs::read_to_string(folder.join("made/a.tex")).unwrap().ends_with(bad));
     assert_eq!(run("format made/a.tex"), "made/a.tex\n");
-    std::fs::remove_dir_all(folder).unwrap();
 }
 
 #[test]
 fn a_file_that_a_document_prints_stays_as_it_is() {
     let code = "\\begin{a}\n   \\foo   ... \\ref{b}\n";
     let main = "\\documentclass{article}\n\\usepackage{listings}\n\\begin{document}\n\\lstinputlisting{code/a}\n\\end{document}\n";
-    let folder = folder("printed", &[("main.tex", main), ("code/a.tex", code)]);
+    let folder = Folder::new("printed", &[("main.tex", main), ("code/a.tex", code)]);
     let run = |words: &str| run(NEW, &folder, words, "");
     assert_eq!(run("check --all"), (0, String::new()));
     assert_eq!(run("check --all --fix"), (0, String::new()));
     assert_eq!(run("format --check ."), (0, String::new()));
     assert_eq!(run("format code/a.tex"), (1, String::new()));
     assert_eq!(std::fs::read_to_string(folder.join("code/a.tex")).unwrap(), code);
-    std::fs::remove_dir_all(folder).unwrap();
 }
 
 #[test]
 fn a_text_can_have_any_ending() {
     let main = "\\documentclass{article}\n\\begin{document}\n\\input{a.pdf_tex}\\input{b.txt}\\input{c.txt}\n\\ref{a}\n\\end{document}\n";
     let other = "\\label{a}\n  \\begin{x}\n";
-    let folder = folder("endings", &[("main.tex", main), ("a.pdf_tex", other), ("b.txt", "b")]);
+    let folder = Folder::new("endings", &[("main.tex", main), ("a.pdf_tex", other), ("b.txt", "b")]);
     let shown = "main.tex:3:38: error: there is no file `c.txt` [file-not-found]\n";
     assert_eq!(run(NEW, &folder, "check", ""), (1, shown.into()));
     std::fs::write(folder.join("c.txt"), "c").unwrap();
@@ -85,24 +75,21 @@ fn a_text_can_have_any_ending() {
     assert_eq!(run(NEW, &folder, "check", ""), (1, shown.into()));
     // Programs make such files, so they are left to them.
     assert_eq!(run(NEW, &folder, "format .", ""), (0, String::new()));
-    std::fs::remove_dir_all(folder).unwrap();
 }
 
 #[test]
 fn a_file_in_another_encoding_is_left_alone() {
-    let folder = folder("latin", &[]);
-    std::fs::create_dir_all(&folder).unwrap();
+    let folder = Folder::new("latin", &[]);
     std::fs::write(folder.join("a.tex"), b"\\begin{x}\n\xe9\n\\end{x}\n").unwrap();
     for words in ["format .", "format --check ."] {
         assert_eq!(run(NEW, &folder, words, ""), (1, String::new()), "{words}");
     }
-    std::fs::remove_dir_all(folder).unwrap();
 }
 
 #[test]
 fn standard_input_can_be_a_file_of_the_project() {
     let main = "\\documentclass{article}\n\\begin{document}\n\\input{a}\\label{here}\n\\end{document}\n";
-    let folder = folder("input", &[("main.tex", main), ("a.tex", "\\begin{x}\ny\n\\end{x}\n")]);
+    let folder = Folder::new("input", &[("main.tex", main), ("a.tex", "\\begin{x}\ny\n\\end{x}\n")]);
     let run = |words: &str, input: &str| run(NEW, &folder, words, input);
     let shown = run("check - --stdin-filepath a.tex", "\\ref{here}\\ref{nowhere}\n");
     assert_eq!(shown, (1, "a.tex:1:16: warning: there is no label `nowhere` [undefined-reference]\n".into()));
@@ -111,15 +98,16 @@ fn standard_input_can_be_a_file_of_the_project() {
     // Some filters are called like this. It must not format the folder.
     assert_eq!(run("format", "\\begin{x}"), (2, String::new()));
     assert_eq!(std::fs::read_to_string(folder.join("a.tex")).unwrap(), "\\begin{x}\ny\n\\end{x}\n");
-    std::fs::remove_dir_all(folder).unwrap();
 }
 
 /// Windows and macOS do not care about capitals. A link does the same elsewhere.
 #[test]
 fn a_file_with_two_names_is_one_file() {
     let main = "\\documentclass{article}\n\\begin{document}\n\\input{intro}\\ref{a}\n\\end{document}\n";
-    let folder =
-        folder("capitals", &[("main.tex", main), ("Intro.tex", "\\label{a}\\ref{b}\n"), (".gitignore", "intro.tex")]);
+    let folder = Folder::new(
+        "capitals",
+        &[("main.tex", main), ("Intro.tex", "\\label{a}\\ref{b}\n"), (".gitignore", "intro.tex")],
+    );
     #[cfg(unix)]
     let _ = std::os::unix::fs::symlink("Intro.tex", folder.join("intro.tex"));
     let run = |words: &str| run(NEW, &folder, words, "");
@@ -127,7 +115,6 @@ fn a_file_with_two_names_is_one_file() {
     let (_, uses) = run("refs a");
     let places: Vec<&str> = uses.lines().filter_map(|line| line.split(':').next()).collect();
     assert_eq!(places, ["Intro.tex", "main.tex"], "{uses}");
-    std::fs::remove_dir_all(folder).unwrap();
 }
 
 /// Git knows whether a difference is one.
@@ -144,7 +131,7 @@ fn a_shown_difference_can_be_applied() {
     ];
     let names: Vec<String> = (0..texts.len()).map(|index| format!("{index}.tex")).collect();
     let files: Vec<(&str, &str)> = names.iter().map(String::as_str).zip(texts.iter().map(String::as_str)).collect();
-    let folder = folder("difference", &files);
+    let folder = Folder::new("difference", &files);
     if Command::new("git").arg("--version").output().is_err() {
         eprintln!("not checked: there is no git here");
         return;
@@ -160,13 +147,12 @@ fn a_shown_difference_can_be_applied() {
     }
     run(NEW, &folder, "format .", "");
     assert_eq!(applied, read());
-    std::fs::remove_dir_all(folder).unwrap();
 }
 
 #[test]
 fn answers_have_a_form_for_people_and_one_for_programs() {
     let main = "\\documentclass{article}\n\\begin{document}\n\\section{One}\\label{first}\nSee\t\\ref{frist}.\n\\end{document}\n";
-    let folder = folder("output", &[("main.tex", main), ("latin.tex", "")]);
+    let folder = Folder::new("output", &[("main.tex", main), ("latin.tex", "")]);
     let run = |words: &str| run(NEW, &folder, words, "");
     let (message, help) = ("there is no label `frist`", "did you mean `first`?");
     assert_eq!(run("check"), (1, format!("main.tex:4:10: warning: {message}; {help} [undefined-reference]\n")));
@@ -188,13 +174,12 @@ fn answers_have_a_form_for_people_and_one_for_programs() {
     std::fs::write(folder.join("latin.tex"), b"\\begin{a}\n\xe4\n\\end{a}\n").unwrap();
     std::fs::write(folder.join("more.tex"), "\\begin{a}\nb\n\\end{a}\n").unwrap();
     assert_eq!(run("format latin.tex more.tex"), (1, "more.tex\n".to_owned()));
-    std::fs::remove_dir_all(folder).unwrap();
 }
 
 #[test]
 fn names_can_be_asked_for() {
     let main = "\\documentclass{article}\n% Marks a word.\n\\newcommand{\\mark}[1]{#1}\n\\begin{document}\n\\mark{a}\n\\end{document}\n";
-    let folder = folder("asked", &[("main.tex", main)]);
+    let folder = Folder::new("asked", &[("main.tex", main)]);
     let run = |words: &str| run(NEW, &folder, words, "");
     assert_eq!(run("def \\mark"), (0, "main.tex:3:14: definition: \\newcommand{\\mark}[1]{#1}\n".to_owned()));
     assert_eq!(run("def \\gone").0, 1);
@@ -216,7 +201,6 @@ fn names_can_be_asked_for() {
         .unwrap();
     assert_eq!(run("check").0, 2, "the main file does not exist");
     assert_ne!(run("init").0, 0, "it does not replace settings");
-    std::fs::remove_dir_all(folder).unwrap();
 }
 
 #[test]
@@ -236,7 +220,7 @@ fn a_chapter_folder_belongs_to_the_project_above_it() {
     let main =
         "\\documentclass{article}\n\\begin{document}\n\\input{ch/a}\\ref{one}\\ref{elsewhere}\n\\end{document}\n";
     let files = [("main.tex", main), ("ch/a.tex", "\\label{one}\\ref{lost}\n"), ("ch/main.txt", "")];
-    let folder = folder("above", &files);
+    let folder = Folder::new("above", &files);
     let run = |at: &str, words: &str| run(NEW, &folder.join(at), words, "");
     let lost = "warning: there is no label `lost` [undefined-reference]\n";
     let gone = "warning: there is no label `elsewhere` [undefined-reference]\n";
@@ -247,24 +231,22 @@ fn a_chapter_folder_belongs_to_the_project_above_it() {
     let renamed = "a.tex:1:8: renamed\n../main.tex:3:18: renamed\n";
     assert_eq!(run("ch", "rename one two --write"), (0, renamed.to_owned()));
     assert!(std::fs::read_to_string(folder.join("main.tex")).unwrap().contains("\\ref{two}"));
-    std::fs::remove_dir_all(folder).unwrap();
 }
 
 #[test]
 fn a_letter_next_to_a_folder_is_not_its_project() {
     let letter = "\\documentclass{letter}\n\\begin{document}\n\\end{document}\n";
     let files = [("letter.tex", letter), ("notes/a.tex", "\\label{one}\n"), ("other/b.tex", "\\ref{one}\n")];
-    let folder = folder("letter", &files);
+    let folder = Folder::new("letter", &files);
     let sites = |at: &str| run(NEW, &folder.join(at), "refs one", "").1;
     assert_eq!(sites("notes"), "a.tex:1:8: definition: \\label{one}\n");
     assert_eq!(sites("."), "notes/a.tex:1:8: definition: \\label{one}\nother/b.tex:1:6: use: \\ref{one}\n");
-    std::fs::remove_dir_all(folder).unwrap();
 }
 
 #[test]
 fn files_of_several_projects_are_all_checked() {
     let bad = "\\documentclass{article}\n\\begin{document}\n\\ref{gone}\n\\end{document}\n";
-    let folder = folder(
+    let folder = Folder::new(
         "several",
         &[("here/a/main.tex", bad), ("here/main.tex", bad), ("there/main.tex", bad), ("clean/x.tex", "")],
     );
@@ -277,14 +259,13 @@ fn files_of_several_projects_are_all_checked() {
     assert_eq!(files("check ../there/main.tex a/main.tex"), ["a/main.tex", "../there/main.tex"]);
     assert_eq!(files("check --root ../there main.tex"), ["../there/main.tex"]);
     assert_eq!(files("check"), ["a/main.tex", "main.tex"]);
-    std::fs::remove_dir_all(folder).unwrap();
 }
 
 #[cfg(unix)]
 #[test]
 fn a_file_that_cannot_be_read_is_no_clean_file() {
     use std::os::unix::fs::PermissionsExt;
-    let folder = folder("closed", &[("a.tex", "a\n"), ("b.tex", "b\n")]);
+    let folder = Folder::new("closed", &[("a.tex", "a\n"), ("b.tex", "b\n")]);
     std::fs::set_permissions(folder.join("a.tex"), std::fs::Permissions::from_mode(0o0)).unwrap();
     if std::fs::read(folder.join("a.tex")).is_err() {
         for (words, status) in
@@ -293,17 +274,16 @@ fn a_file_that_cannot_be_read_is_no_clean_file() {
             assert_eq!(run(NEW, &folder, words, "").0, status, "{words}");
         }
     }
-    std::fs::remove_dir_all(folder).unwrap();
 }
 
 /// `tex-ls outline paper.tex | head -1`
 #[cfg(unix)]
 #[test]
 fn nobody_has_to_read_everything() {
-    let folder = folder("pipe", &[("a.tex", &"\\section{One}\n".repeat(20_000))]);
+    let folder = Folder::new("pipe", &[("a.tex", &"\\section{One}\n".repeat(20_000))]);
     let mut command = Command::new(NEW);
     let mut child = command
-        .current_dir(&folder)
+        .current_dir(&*folder)
         .args(["outline", "a.tex"])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -311,5 +291,4 @@ fn nobody_has_to_read_everything() {
         .unwrap();
     drop(child.stdout.take());
     assert_eq!(String::from_utf8(child.wait_with_output().unwrap().stderr).unwrap(), "");
-    std::fs::remove_dir_all(folder).unwrap();
 }
