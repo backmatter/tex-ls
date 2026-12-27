@@ -209,7 +209,7 @@ impl Project {
                         listing::paint(language, &word[from..], token.start as usize + from, &mut push);
                     }
                 }
-                Mark::Raw if !word.contains(['\n', '\r']) => {
+                Mark::Raw => {
                     // The signs around it are not part of `\verb|text|`.
                     let framed = tokens.word(index.wrapping_sub(1)).is_some() && word.len() > 1;
                     let frame = if framed { word.chars().next().map_or(0, char::len_utf8) as u32 } else { 0 };

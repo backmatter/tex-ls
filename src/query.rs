@@ -850,7 +850,6 @@ impl Project {
     }
 }
 
-/// Case-insensitive for ASCII, which is what keys and most titles are.
 /// What the definition of a term says behind its name: `{short}{long}`,
 /// `[short]{long}` or `{name=..,description=..}`.
 fn term(text: &str, name_end: usize) -> Vec<&str> {
@@ -907,6 +906,7 @@ fn term(text: &str, name_end: usize) -> Vec<&str> {
     out
 }
 
+/// Case-insensitive for ASCII, which is what keys and most titles are.
 pub(crate) fn contains(text: &str, word: &str) -> bool {
     let (text, word) = (text.as_bytes(), word.as_bytes());
     let Some(&first) = word.first() else {

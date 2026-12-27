@@ -1,6 +1,7 @@
 //! What has to change in the text when files or folders get other names.
 use crate::project::{File, FileId, Project, normal};
 use crate::scan::{Fact, Kind};
+use crate::uri::relative;
 use std::path::{Path, PathBuf};
 
 /// Endings that TeX adds to the name of a picture.
@@ -18,14 +19,6 @@ impl Moves<'_> {
             Some(if rest.as_os_str().is_empty() { new.clone() } else { new.join(rest) })
         })
     }
-}
-
-/// How TeX names a file from a folder.
-fn relative(base: &Path, path: &Path) -> String {
-    let same = base.components().zip(path.components()).take_while(|(a, b)| a == b).count();
-    let up = base.components().skip(same).map(|_| "..".to_owned());
-    let down = path.components().skip(same).map(|part| part.as_os_str().to_string_lossy().into_owned());
-    up.chain(down).collect::<Vec<_>>().join("/")
 }
 
 /// The same with or without the ending, as `old` has it.
