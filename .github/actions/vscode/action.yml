@@ -1,0 +1,39 @@
+name: Test the VS Code extension
+description: Unit tests, tests in a real VS Code and a trial package, with the server in target/debug.
+inputs:
+  vscode-version:
+    description: The VS Code to test in, such as stable or 1.91.1.
+    default: stable
+runs:
+  using: composite
+  steps:
+    - uses: voidzero-dev/setup-vp@v1.21.2
+      with:
+        node-version: '26'
+        working-directory: editors/vscode
+        cache: true
+    - run: vp run test
+      working-directory: editors/vscode
+      shell: bash
+    - name: Test in VS Code
+      working-directory: editors/vscode
+      shell: bash
+      env:
+        VSCODE_TEST_VERSION: ${{ inputs.vscode-version }}
+      run: |
+        export TEX_LS_TEST_SERVER="$GITHUB_WORKSPACE/target/debug/tex-ls"
+        if [[ "$RUNNER_OS" == Windows ]]; then TEX_LS_TEST_SERVER="$TEX_LS_TEST_SERVER.exe"; fi
+        if [[ "$RUNNER_OS" == Linux ]]; then
+          xvfb-run -a vp run test:integration
+        else
+          vp run test:integration
+        fi
+    - name: Check VSIX packaging
+      if: inputs.vscode-version == 'stable'
+      working-directory: editors/vscode
+      shell: bash
+      run: |
+        binary="../../target/debug/tex-ls"
+        if [[ "$RUNNER_OS" == Windows ]]; then binary="$binary.exe"; fi
+        vscode_target=$(node -p 'process.platform + "-" + process.arch')
+        node scripts/package.mjs --binary "$binary" --target "$vscode_target"

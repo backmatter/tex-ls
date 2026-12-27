@@ -2,6 +2,8 @@ name: Check
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
+    # What no job here reads. The tests compare docs/reference with the rules.
+    paths-ignore: ['docs/development/**', 'lab/*.py', 'lab/*.mjs', AGENTS.md, CONTRIBUTING.md]
   workflow_dispatch:
 
 permissions:
@@ -11,7 +13,30 @@ concurrency:
   group: check-${{ github.ref }}
   cancel-in-progress: true
 
+# There is no Rust cache: the dependencies compile in a few seconds, and a cache
+# holds nothing of tex-ls itself.
+env:
+  CARGO_INCREMENTAL: '0'
+
 jobs:
+  # All dependencies are Rust, so one runner can look at the code of every system.
+  lint:
+    runs-on: ubuntu-latest
+    env:
+      TARGETS: --target x86_64-unknown-linux-gnu --target aarch64-apple-darwin --target x86_64-pc-windows-msvc
+    steps:
+      - uses: actions/checkout@v7
+      # No users yet: every release stays on 0.1.x (release-plz would move a
+      # breaking change to 0.2.0).
+      - name: Keep releases on 0.1.x
+        run: grep -Eq '^version = "0\.1\.[0-9]+"' Cargo.toml || { echo "::error::The version must stay on 0.1.x"; exit 1; }
+      - run: rustup target add aarch64-apple-darwin x86_64-pc-windows-msvc
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --workspace --all-targets --all-features --locked $TARGETS -- -D warnings
+      - run: cargo doc --workspace --all-features --no-deps --locked $TARGETS
+        env:
+          RUSTDOCFLAGS: -D warnings
+
   check:
     strategy:
       fail-fast: false
@@ -20,25 +45,23 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
-      # No users yet: every release stays on 0.1.x (release-plz would move a
-      # breaking change to 0.2.0).
-      - name: Keep releases on 0.1.x
-        run: grep -Eq '^version = "0\.1\.[0-9]+"' Cargo.toml || { echo "::error::The version must stay on 0.1.x"; exit 1; }
       - uses: actions/setup-python@v6
         with:
           python-version: '3.14'
-      - run: rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
-      - run: cargo fmt --all -- --check
-      - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
-      - run: cargo test --workspace --all-features --locked --no-fail-fast
-      - run: cargo doc --workspace --all-features --no-deps --locked
-        env:
-          RUSTDOCFLAGS: -D warnings
       - run: python3 scripts/sync_release_versions.py
       - run: python3 scripts/test_release_versions.py
       - run: python3 scripts/test_installers.py
         if: runner.os != 'Windows'
+      - run: rustup toolchain install
+      - run: cargo test --locked --no-fail-fast --timings
+      - uses: actions/upload-artifact@v7
+        with:
+          name: timings-${{ matrix.os }}
+          path: target/cargo-timings
+      # GitHub often makes a macOS job wait for five or ten minutes. One such job
+      # does everything there, with the server that the tests have built.
+      - uses: ./.github/actions/vscode
+        if: runner.os == 'macOS'
 
   browser:
     runs-on: ubuntu-latest
@@ -48,7 +71,6 @@ jobs:
         with:
           node-version: '26'
       - run: rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
       - uses: taiki-e/install-action@v2
         with:
           tool: wasm-bindgen-cli@0.2.130
@@ -56,46 +78,22 @@ jobs:
       - run: wasm-bindgen --target nodejs --out-dir target/page target/wasm32-unknown-unknown/browser/tex_ls_browser.wasm
       - run: node browser/test.mjs target/page
 
+  # The check job tests the extension on macOS.
   vscode:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-        vscode-version: [stable]
         include:
           - os: ubuntu-latest
+            vscode-version: stable
+          - os: ubuntu-latest
             vscode-version: 1.91.1
+          - os: windows-latest
+            vscode-version: stable
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
-      - uses: voidzero-dev/setup-vp@v1.21.2
-        with:
-          node-version: '26'
-          working-directory: editors/vscode
-          cache: true
-      - uses: Swatinem/rust-cache@v2
       - run: cargo build --locked --bin tex-ls
-      - run: vp run test
-        working-directory: editors/vscode
-      - name: Test in VS Code
-        working-directory: editors/vscode
-        shell: bash
-        env:
-          VSCODE_TEST_VERSION: ${{ matrix.vscode-version }}
-        run: |
-          export TEX_LS_TEST_SERVER="$GITHUB_WORKSPACE/target/debug/tex-ls"
-          if [[ "$RUNNER_OS" == Windows ]]; then TEX_LS_TEST_SERVER="$TEX_LS_TEST_SERVER.exe"; fi
-          if [[ "$RUNNER_OS" == Linux ]]; then
-            xvfb-run -a vp run test:integration
-          else
-            vp run test:integration
-          fi
-      - name: Check VSIX packaging
-        if: matrix.vscode-version == 'stable'
-        working-directory: editors/vscode
-        shell: bash
-        run: |
-          binary="../../target/debug/tex-ls"
-          if [[ "$RUNNER_OS" == Windows ]]; then binary="$binary.exe"; fi
-          vscode_target=$(node -p 'process.platform + "-" + process.arch')
-          node scripts/package.mjs --binary "$binary" --target "$vscode_target"
+      - uses: ./.github/actions/vscode
+        with:
+          vscode-version: ${{ matrix.vscode-version }}
