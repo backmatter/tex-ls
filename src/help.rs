@@ -7,6 +7,7 @@ use crate::library::{Definition, Depth, KERNEL, Summary, signature};
 use crate::project::{File, FileId, FileKind, Project, Space};
 use crate::query::Site;
 use crate::scan::{Fact, Kind};
+use crate::text::group;
 use std::path::{Path, PathBuf};
 
 /// Where something is defined.
@@ -421,8 +422,8 @@ impl Project {
                 let rest = rest.split('\n').next()?.trim_end();
                 let after = rest.split_once(&command)?.1;
                 let own = !after.starts_with(|next: char| next.is_ascii_alphabetic());
-                let end = after.find('{').and_then(|open| after[open..].find('}').map(|close| open + close + 1))?;
-                own.then(|| &rest[..rest.len() - after.len() + end])
+                let (_, behind) = group(&after[after.find('{')?..])?;
+                own.then(|| &rest[..rest.len() - behind.len()])
             });
             if let Some(made) = made {
                 return Some(format!("```latex\n\\DeclareSIUnit{made}\n```"));

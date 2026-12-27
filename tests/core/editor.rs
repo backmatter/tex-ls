@@ -615,8 +615,12 @@ fn fields_and_units_explain_themselves() {
     let mut editor = Editor::new();
     let hover = editor.here("hover", "a.bib", "@book{a, publ¦isher = {B}}\n");
     assert!(hover["contents"]["value"].as_str().unwrap().contains("publish"), "{hover}");
-    let head = "\\documentclass{article}\\usepackage{siunitx}\\DeclareSIUnit{\\turn}{tr}\\begin{document}";
-    for (text, some) in [("\\qty{3}{\\kilo\\met¦re}", "m"), ("\\qty{3}{\\tu¦rn}", "tr")] {
+    let head = "\\documentclass{article}\\usepackage{siunitx}\\DeclareSIUnit{\\turn}{tr}\n\\DeclareSIUnit\\atmosphere{\\text{atm}} % old\n\\begin{document}";
+    for (text, some) in [
+        ("\\qty{3}{\\kilo\\met¦re}", "m"),
+        ("\\qty{3}{\\tu¦rn}", "tr"),
+        ("\\qty{3}{\\atmo¦sphere}", "\\atmosphere{\\text{atm}}\n"),
+    ] {
         let hover = editor.here("hover", "main.tex", &format!("{head}{text}"));
         assert!(hover["contents"]["value"].as_str().unwrap_or_default().contains(some), "{text}: {hover}");
     }
