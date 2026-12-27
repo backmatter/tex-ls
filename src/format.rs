@@ -1558,7 +1558,7 @@ fn entries(text: &str, style: &Style, keeps: &dyn Fn(u32, u32) -> bool) -> Edits
             }
             let comma = gap.find(',').map_or("", |_| ",");
             let first = is_string && index == 0;
-            let new = if first { String::new() } else { format!("{comma}{line_end}{}", " ".repeat(style.indent)) };
+            let new = if first { comma.to_owned() } else { format!("{comma}{line_end}{}", " ".repeat(style.indent)) };
             push(before, field.name.0, new);
             push(field.name.0, field.name.1, part(field.name).to_ascii_lowercase());
             let padding = if is_string { 0 } else { longest - (field.name.1 - field.name.0) };

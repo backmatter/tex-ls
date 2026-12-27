@@ -221,6 +221,8 @@ fn entries_have_one_field_in_each_line() {
     let once = edited("/p/a.bib", text, "", &Part::All).unwrap();
     assert_eq!(once, wanted);
     assert_eq!(edited("/p/a.bib", &once, "", &Part::All).unwrap(), wanted);
+    // Only blanks change, also around a comma that should not be there.
+    assert_eq!(edited("/p/a.bib", "@string{ ,x={y}}\n", "", &Part::All).unwrap(), "@string{,x = {y}}\n");
     // The blanks behind an entry that is not closed do not grow.
     let open = "@string{x = {y}\n\n@book{a,\n  title = {A},\n}\n";
     assert_eq!(edited("/p/a.bib", open, "", &Part::All).unwrap(), open);
