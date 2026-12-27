@@ -1113,16 +1113,16 @@ impl<'a> Checker<'a> {
             return;
         }
         let mut at = 0;
-        for word in text.split(|letter: char| !letter.is_ascii_alphabetic()) {
+        let other = |letter: char| !letter.is_ascii_alphabetic();
+        for piece in text.split_inclusive(other) {
+            let word = piece.trim_end_matches(other);
             if (2..=6).contains(&word.len()) && OPERATORS.contains(&word) {
                 let start = token.start + at as u32;
                 let end = start + word.len() as u32;
                 let message = format!("`{word}` prints as a product of letters; use `\\{word}`");
-                let glued = text[at + word.len()..].starts_with(|next: char| next.is_ascii_alphabetic());
-                let new = if glued { format!("\\{word} ") } else { format!("\\{word}") };
-                self.out.push(report("math-operator-name", (start, end), message).replace(new, false));
+                self.out.push(report("math-operator-name", (start, end), message).replace(format!("\\{word}"), false));
             }
-            at += word.len() + 1;
+            at += piece.len();
         }
     }
 }

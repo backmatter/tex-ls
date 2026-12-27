@@ -36,6 +36,8 @@ const TEXTS: &[Case] = &[
     ("dollar-display-math", "$$a\\eqno(1)$$", "", &["\\[a\\]"]),
     ("obsolete-environment", "\\usepackage{amsmath}\\begin{eqnarray*}a&=&b\\\\&&c\\end{eqnarray*}", "\\usepackage{amsmath}\\begin{align*}a&=b\\\\&c\\end{align*}", &["\\begin{align}a\\end{align}"]),
     ("math-operator-name", "$sin(x)$", "$\\sin(x)$", &["$\\sin(x)$", "$x_{max}$", "$\\text{min}$", "\\newcommand{\\n}[1]{\\mathrm{#1}}$\\n{max}$", "sin"]),
+    ("math-operator-name", "$x≤max(a)$", "$x≤\\max(a)$", &[]),
+    ("math-operator-name", "$∑∑log x$", "$∑∑\\log x$", &[]),
     ("primitive-command", "$a\\sb b$", "$a_ b$", &["\\newcommand{\\sb}{}\\sb"]),
     ("redundant-script-braces", "$a^{2}$", "$a^2$", &["$a^{12}$", "a\\textsuperscript{2}"]),
     ("missing-required-argument", "{\\textbf}", "", &["\\textbf{a}", "\\textbf a", "\\usepackage{physics}$\\dv{x}$", "\\let\\a\\textbf", "\\newcommand{\\a}{\\textbf}", "\\usepackage[font={\\textbf}]{own}"]),
