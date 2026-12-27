@@ -879,10 +879,8 @@ impl Project {
             true => Box::new(known().environments(key)),
             false => Box::new(known().commands(key).filter(|item| item.name == "multicolumn")),
         };
-        items.any(|item| {
-            let mut needed = arguments(item.signature).filter(|argument| !argument.optional);
-            needed.nth(place.groups).is_some_and(|argument| argument.name == "columns")
-        }) || place.command == "newcolumntype" && place.groups == 1
+        items.any(|item| item.needed().nth(place.groups).is_some_and(|argument| argument.name == "columns"))
+            || place.command == "newcolumntype" && place.groups == 1
     }
 
     /// The letters for columns that work in a document.

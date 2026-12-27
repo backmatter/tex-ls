@@ -102,6 +102,13 @@ pub struct Item {
     pub arguments: Vec<Argument<'static>>,
 }
 
+impl Item {
+    /// The arguments that have to be there.
+    pub fn needed(&self) -> impl Iterator<Item = &Argument<'static>> {
+        self.arguments.iter().filter(|argument| !argument.optional)
+    }
+}
+
 pub struct EntryType {
     pub name: &'static str,
     /// Each with its alternatives.

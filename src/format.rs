@@ -4,7 +4,7 @@
 use crate::config::{Format, ItemIndent, LineEnding, MathWrap, Wrap};
 use crate::dtx::Block;
 use crate::hash::hash;
-use crate::known::{Nature, arguments, known};
+use crate::known::{Nature, known};
 use crate::project::{File, FileId, FileKind, Project};
 use crate::scan::{Fault, Kind, Wrappers, scan_short};
 use crate::silence::Silence;
@@ -447,7 +447,7 @@ impl<'a> Layout<'a> {
         }
         let item = known().environments(hash(name.as_bytes())).next();
         // Of an unknown one, only what is right behind it is an argument.
-        let mut needed = item.map(|item| arguments(item.signature).filter(|argument| !argument.optional).count());
+        let mut needed = item.map(|item| item.needed().count());
         while let Some(next) = self.tokens.after(last) {
             let token = &self.all[next];
             let near = token.start == self.all[last].end;

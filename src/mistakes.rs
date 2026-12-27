@@ -372,7 +372,7 @@ impl<'a> Reader<'a> {
     /// The last token of `\begin{x}` with its arguments.
     fn head(&self, begin: usize, name: &str) -> usize {
         let needed = known().environments(hash(name.as_bytes())).next();
-        let needed = needed.map_or(0, |item| item.arguments.iter().filter(|argument| !argument.optional).count());
+        let needed = needed.map_or(0, |item| item.needed().count());
         let mut left = needed + 1;
         let mut last = begin;
         for (open, close) in self.t.groups(begin) {
@@ -403,7 +403,7 @@ impl<'a> Reader<'a> {
             Some(_) => t.argument(word)?.1,
             None => {
                 let item = known().commands(hash(name.as_bytes())).next()?;
-                let braces = item.arguments.iter().any(|argument| !argument.optional);
+                let braces = item.needed().next().is_some();
                 if braces { t.argument(word)?.1 } else { t.groups(word).next()?.1 }
             }
         };

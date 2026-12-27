@@ -587,16 +587,12 @@ impl<'a> Checker<'a> {
         let mut items =
             known().commands(crate::hash::hash(name.as_bytes())).filter(|item| (self.page.loads)(item.package));
         let Some(item) = items.next() else { return };
-        // Packages disagree about some names.
-        let same = |other: &crate::known::Item| {
-            let count = |item: &crate::known::Item| item.arguments.iter().filter(|argument| !argument.optional).count();
-            count(other) == count(item)
-        };
-        let required = item.arguments.iter().filter(|argument| !argument.optional).count();
+        let required = item.needed().count();
         // The arguments of `physics` are in braces and can still be left out.
         if required == 0
             || item.package == "physics"
-            || !items.all(same)
+            // Packages disagree about some names.
+            || !items.all(|other| other.needed().count() == required)
             || (self.page.own)(name)
             || self.t.is_named(index)
         {
@@ -637,12 +633,7 @@ impl<'a> Checker<'a> {
             }
         }
         if found < required {
-            let missing = item
-                .arguments
-                .iter()
-                .filter(|argument| !argument.optional)
-                .nth(found)
-                .map_or("", |argument| argument.name);
+            let missing = item.needed().nth(found).map_or("", |argument| argument.name);
             self.add("missing-required-argument", index, format!("`\\{name}` needs its argument `{{{missing}}}`"));
         }
     }
@@ -839,7 +830,7 @@ impl<'a> Checker<'a> {
         let settings = around.owner != "sisetup"
             && mark == Some(Mark::Open)
             && known().commands(crate::hash::hash(around.owner.as_bytes())).next().is_some_and(|item| {
-                let mut needed = item.arguments.iter().filter(|argument| !argument.optional);
+                let mut needed = item.needed();
                 needed.next().is_some_and(|argument| argument.name == "options") && needed.next().is_none()
             });
         let bracket = mark == Some(Mark::Left);
