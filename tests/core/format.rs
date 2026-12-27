@@ -161,6 +161,9 @@ fn text_is_wrapped_in_the_way_that_was_asked_for() {
     );
     // A line with nothing but commands is no text.
     becomes("\\maketitle\n\\noindent\nWord\nword\n", &mode("reflow"), "\\maketitle\n\\noindent\nWord word\n");
+    // Code within a line is a part of the text.
+    let code = "a\n\\lstinline[b=c]|d| \\lstinline{e}\nf\n";
+    becomes(code, &mode("reflow"), "a \\lstinline[b=c]|d|\n\\lstinline{e} f\n");
 }
 
 #[test]

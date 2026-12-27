@@ -614,7 +614,7 @@ impl<'a> Layout<'a> {
         let open = |index: usize| {
             let word = self.tokens.word(index).map(|word| table.role(hash(word.as_bytes())));
             matches!(word, Some(Some(Verb | InlineCode(_))))
-                && self.all.get(index + 1).is_none_or(|next| next.mark != Mark::Raw)
+                && !self.all[index + 1..end].iter().any(|next| next.mark == Mark::Raw)
         };
         start < end && (!(start..end).any(texty) || (start..end).any(open))
     }
