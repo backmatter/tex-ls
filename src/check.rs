@@ -756,16 +756,11 @@ impl Project {
             return None;
         }
         // The caller knows the place.
-        let place = (0, 1);
+        let found = report("undefined-environment", (0, 1), format!("there is no environment `{name}`"));
         if let Some(package) = package {
-            return Some(self.needs(
-                id,
-                report("undefined-environment", place, format!("there is no environment `{name}`")),
-                package,
-            ));
+            return Some(self.needs(id, found, package));
         }
-        let near = if guess { self.nearest_environment(name, id) } else { None };
-        let found = report("undefined-environment", place, format!("there is no environment `{name}`"));
+        let near = if guess { self.nearest_defined(name, true, id) } else { None };
         Some(match near {
             Some(near) => found.help(format!("did you mean `{near}`?")).replace(near, false),
             None => found,
@@ -787,7 +782,7 @@ impl Project {
 
     fn unknown_command(&self, id: FileId, word: &str, guess: bool) -> Option<Diagnostic> {
         let key = hash(word.as_bytes());
-        let mut packages = known().commands(key).map(|item| item.package).peekable();
+        let mut packages = known().commands(key).map(|item| item.package);
         if self.defining(Space::Macro, key, id).next().is_some()
             || self.wrappers().contains_key(&key)
             || known().commands(key).any(|item| self.loads(id, item.package))
@@ -798,7 +793,7 @@ impl Project {
         // The caller knows the place.
         let found = report("undefined-command", (0, 1), format!("`\\{word}` is not defined"));
         let Some(package) = packages.next() else {
-            let near = if guess { self.nearest_command(word, id) } else { None };
+            let near = if guess { self.nearest_defined(word, false, id) } else { None };
             if let Some(near) = near {
                 return Some(found.help(format!("did you mean `\\{near}`?")).replace(format!("\\{near}"), false));
             }
@@ -897,36 +892,22 @@ impl Project {
         })
     }
 
-    fn nearest_environment(&self, name: &str, id: FileId) -> Option<String> {
+    /// The command or environment that is closest to a misspelled one, also of
+    /// packages.
+    fn nearest_defined(&self, name: &str, environment: bool, id: FileId) -> Option<String> {
+        let kind = if environment { Kind::EnvDef } else { Kind::Macro };
         let mut best = Nearest::new(name);
         for file in self.siblings(id).into_iter().filter_map(|id| self.file(id)) {
-            for fact in file.scan.facts.iter().filter(|fact| fact.kind == Kind::EnvDef) {
+            for fact in file.scan.facts.iter().filter(|fact| fact.kind == kind) {
                 best.offer(&file.name(fact));
             }
         }
-        for item in known().items.iter().filter(|item| item.nature.is_some() && self.loads(id, item.package)) {
+        let known = known().items.iter().filter(|item| item.nature.is_some() == environment);
+        for item in known.filter(|item| self.loads(id, item.package)) {
             best.offer(item.name);
         }
         for file in self.reaches(id).flat_map(|reach| &reach.files) {
-            for item in file.definitions.iter().filter(|item| item.environment) {
-                best.offer(file.name(item));
-            }
-        }
-        best.found
-    }
-
-    fn nearest_command(&self, word: &str, id: FileId) -> Option<String> {
-        let mut best = Nearest::new(word);
-        for file in self.siblings(id).into_iter().filter_map(|id| self.file(id)) {
-            for fact in file.scan.facts.iter().filter(|fact| fact.kind == Kind::Macro) {
-                best.offer(file.str(fact));
-            }
-        }
-        for item in known().items.iter().filter(|item| item.nature.is_none() && self.loads(id, item.package)) {
-            best.offer(item.name);
-        }
-        for file in self.reaches(id).flat_map(|reach| &reach.files) {
-            for item in file.definitions.iter().filter(|item| !item.environment) {
+            for item in file.definitions.iter().filter(|item| item.environment == environment) {
                 best.offer(file.name(item));
             }
         }
@@ -1201,10 +1182,9 @@ fn capitals(title: &str, shift: usize, out: &mut Vec<Diagnostic>) {
             continue;
         }
         let word = title.get(start..at).unwrap_or_default();
-        let upper = word.bytes().filter(u8::is_ascii_uppercase).count();
         let inner = word.bytes().skip(1).any(|byte| byte.is_ascii_uppercase());
         let name = word.starts_with("Mc") || word.starts_with("Mac") || word.starts_with("De");
-        if depth == 0 && inner && upper > 0 && !name && !title[..start].ends_with('\\') {
+        if depth == 0 && inner && !name && !title[..start].ends_with('\\') {
             let range = ((shift + start) as u32, (shift + at) as u32);
             let found = report("title-capitalization", range, format!("some styles print `{word}` in small letters"));
             out.push(found.replace(format!("{{{word}}}"), false));
@@ -1243,15 +1223,12 @@ impl<'a> Nearest<'a> {
 
 pub fn closest<'a>(name: &str, names: impl Iterator<Item = &'a str>) -> Option<&'a str> {
     let mut search = Nearest::new(name);
-    let mut found = None;
-    for other in names {
+    let is_closer = |other: &&str| {
         let limit = search.limit;
         search.offer(other);
-        if search.limit < limit || limit > 0 && search.found.as_deref() == Some(other) {
-            found = Some(other);
-        }
-    }
-    found
+        search.limit < limit
+    };
+    names.filter(is_closer).last()
 }
 
 /// Edits between two names, counting a swap of neighbours as one, or `None`
