@@ -397,7 +397,7 @@ impl<H: Host> Session<H> {
                 if self.unsaved.remove(uri).is_some() {
                     self.project.remove(&path);
                 } else {
-                    let (text, _) = self.project.take_text(id)?;
+                    let text = self.project.file(id)?.text.clone();
                     self.set(&path, text, None);
                 }
                 Some(path)

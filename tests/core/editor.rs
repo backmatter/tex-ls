@@ -776,11 +776,20 @@ fn a_build_gives_numbers_and_messages() {
     let hover = editor.about("hover", "main.tex", json!({"position": {"line": 2, "character": 10}}));
     assert!(hover["contents"]["value"].as_str().unwrap().contains("Number 1.2 on page 7 in the last build"), "{hover}");
 
-    let found = editor.about("diagnostic", "main.tex", json!({}));
-    let from_tex =
-        found["items"].as_array().unwrap().iter().find(|item| item["source"] == "tex").expect("a message of TeX");
-    assert_eq!(from_tex["range"]["start"]["line"], 2);
-    assert!(from_tex["message"].as_str().unwrap().contains("Undefined control sequence"));
+    let from_tex = |editor: &mut Editor| {
+        let found = editor.about("diagnostic", "main.tex", json!({}));
+        let item = found["items"].as_array().unwrap().iter().find(|item| item["source"] == "tex").cloned();
+        let item = item.expect("a message of TeX");
+        assert_eq!(item["range"]["start"]["line"], 2);
+        assert!(item["message"].as_str().unwrap().contains("Undefined control sequence"));
+    };
+    from_tex(&mut editor);
+    // The text stays as TeX has read it if another file says what `\foo` is
+    // like, and if its window is closed.
+    editor.open("own.tex", "\\newcommand{\\foo}[1]{\\ref{#1}}\n");
+    from_tex(&mut editor);
+    editor.about("didClose", "main.tex", json!({}));
+    from_tex(&mut editor);
 }
 
 #[test]

@@ -1106,8 +1106,8 @@ impl Project {
             };
             for id in 0..self.files.len() {
                 if self.files[id].as_ref().is_some_and(|file| file.kind != FileKind::Bib && used(&file.scan)) {
-                    let file = self.files[id].as_mut().expect("just seen");
-                    let (path, text, open) = (file.path.clone(), std::mem::take(&mut file.text), file.open);
+                    let file = self.files[id].as_ref().expect("just seen");
+                    let (path, text, open) = (file.path.clone(), file.text.clone(), file.open);
                     let scan = scan_file(&text, file.kind, &self.wrappers);
                     self.repainted |= open.is_some();
                     self.set(&path, text, scan, open);
