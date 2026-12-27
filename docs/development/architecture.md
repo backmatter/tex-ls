@@ -164,12 +164,23 @@ Macros that load a file count too: with
 renamed as if `\input` were there. Such a wrapper has the text in front of the name
 and behind it. A name that TeX has to make up leaves the document incomplete.
 
+## What a name refers to
+
+`about.rs` finds what a label, a key, a path or a term stands for, and gives its parts:
+a kind, a title, a text, rows, paths of pictures. `words.rs` turns LaTeX into words and
+`rows.rs` reads a table. The hover writes the parts as Markdown, and `tex-ls/about` gives
+them to an editor that draws them itself. Neither parses anything of its own.
+
 ## Order of completions
 
 What fits comes first, then what is close or usual. Labels are sorted by their
 distance in the document, and those above go before those below. Citations start with
 the ones that the text has used last. Commands follow
 `data/usage.txt`, and those of the project come after the common ones.
+
+A path is found by any part of a file's name in the folders below, too, nearest first.
+The search stops after 400 folders, and the answer is then incomplete, as it is before
+the first letter: the client has to ask again.
 
 VS Code sorts again by how well the typed text fits, and prefers what is equal to
 it. So every item says that it starts with the typed text and is longer, and our

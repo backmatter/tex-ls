@@ -6,6 +6,7 @@ use crate::hash::hash;
 use crate::known::{Nature, known};
 use crate::project::{File, FileId, FileKind, Project, Space};
 use crate::scan::{Fact, Kind, MADE};
+use crate::words::{Alone, words};
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::PoisonError;
@@ -98,24 +99,37 @@ fn squash(text: &str, limit: usize) -> String {
     out
 }
 
-/// The caption inside of the environment that a fact begins.
-fn caption(file: &File, begin: usize) -> Option<&str> {
-    let start = file.scan.facts[begin].to as usize;
+/// The inside of the environment that a fact begins.
+pub(crate) fn body(file: &File, begin: usize) -> (usize, usize) {
     let mut depth = 0usize;
-    let mut end = file.text.len();
     for fact in &file.scan.facts[begin + 1..] {
         match fact.kind {
             Kind::Begin => depth += 1,
             Kind::End if depth > 0 => depth -= 1,
-            Kind::End => {
-                end = fact.from as usize;
-                break;
-            }
+            Kind::End => return (file.scan.facts[begin].to as usize, fact.from as usize),
             _ => {}
         }
     }
-    let body = file.text.get(start..end)?;
-    let mut rest = body[body.find("\\caption")? + 8..].trim_start_matches('*');
+    (file.scan.facts[begin].to as usize, file.text.len())
+}
+
+/// The caption inside of the environment that a fact begins, and not that of a
+/// part of it, unless only a part has one.
+pub(crate) fn caption(file: &File, begin: usize) -> Option<&str> {
+    let (start, end) = body(file, begin);
+    let text = file.text.get(start..end)?;
+    let captions = || {
+        let found = text.match_indices("\\caption").map(|(at, _)| at);
+        found.filter(|at| text[at + 8..].trim_start_matches('*').trim_start().starts_with(['{', '[']))
+    };
+    let is_part = |at: &usize| {
+        let place = (start + at) as u32;
+        let before = file.scan.facts[begin + 1..].iter().take_while(|fact| fact.start < place);
+        before.fold(0i32, |depth, fact| depth + i32::from(fact.kind == Kind::Begin) - i32::from(fact.kind == Kind::End))
+            > 0
+    };
+    let at = captions().find(|at| !is_part(at)).or_else(|| captions().next())?;
+    let mut rest = text[at + 8..].trim_start_matches('*').trim_start();
     if rest.starts_with('[') {
         rest = &rest[rest.find(']')? + 1..];
     }
@@ -602,13 +616,13 @@ impl Project {
                     out.push_str(file.str(fact));
                     if let Some(caption) = caption(file, index) {
                         out.push_str(": ");
-                        squash_into(out, caption, 80, false);
+                        out.push_str(&words(caption, 80, &Alone));
                     }
                     return;
                 }
                 Kind::Section if closed == 0 => {
                     out.push_str("section: ");
-                    return squash_into(out, file.str(fact), 80, false);
+                    return out.push_str(&words(file.str(fact), 80, &Alone));
                 }
                 _ => {}
             }
@@ -632,7 +646,7 @@ impl Project {
         });
         for (index, value) in parts.into_iter().flatten().enumerate() {
             out.push_str(if index > 0 { " · " } else { "" });
-            squash_into(out, value, 120, true);
+            out.push_str(&words(value, 120, &Alone));
         }
     }
 
@@ -718,11 +732,26 @@ impl Project {
         if known().nature(begin.hash).is_some_and(Nature::is_math) {
             return shown.unlabelled_equations.then(|| name.to_owned().into());
         }
+        let (title, note) = self.theorem(id, file, index).filter(|_| shown.theorems)?;
+        Some(match note {
+            Some(note) => format!("{title}: {}", squash(note, 100)).into(),
+            None => title.to_owned().into(),
+        })
+    }
+
+    /// What a theorem of the project is called, and the note behind its beginning.
+    pub(crate) fn theorem<'a>(
+        &'a self,
+        id: FileId,
+        file: &'a File,
+        index: usize,
+    ) -> Option<(&'a str, Option<&'a str>)> {
+        let begin = &file.scan.facts[index];
+        let name = file.str(begin);
         let (id, fact) = self.definitions(Space::Environment, begin.hash, id).next()?;
         let source = &self.file(id)?.text[fact.from as usize..];
         let commands = ["newtheorem", "declaretheorem", "spnewtheorem", "newproof", "newdefinition", "newsiam"];
-        let theorem = source.strip_prefix('\\').is_some_and(|rest| commands.iter().any(|name| rest.starts_with(name)));
-        if !theorem || !shown.theorems {
+        if !source.strip_prefix('\\').is_some_and(|rest| commands.iter().any(|name| rest.starts_with(name))) {
             return None;
         }
         // `\begin{theorem}[Pythagoras]`
@@ -732,11 +761,7 @@ impl Project {
         let rest =
             rest.strip_prefix('[').and_then(|rest| rest.split_once(']')).map_or(rest, |(_, rest)| rest.trim_start());
         let title = rest.strip_prefix('{').and_then(|title| title.split('}').next()).unwrap_or(name);
-        let title = if title.is_empty() || title.contains(['=', '\\']) { name } else { title };
-        Some(match note {
-            Some(note) => format!("{title}: {}", squash(note, 100)).into(),
-            None => title.to_owned().into(),
-        })
+        Some((if title.is_empty() || title.contains(['=', '\\']) { name } else { title }, note))
     }
 
     pub fn outline(&self, id: FileId) -> Vec<Symbol<'_>> {
@@ -849,7 +874,7 @@ impl Project {
 /// Case-insensitive for ASCII, which is what keys and most titles are.
 /// What the definition of a term says behind its name: `{short}{long}`,
 /// `[short]{long}` or `{name=..,description=..}`.
-fn term(text: &str, name_end: usize) -> Vec<&str> {
+pub(crate) fn term(text: &str, name_end: usize) -> Vec<&str> {
     let end = (name_end + 4000).min(text.len());
     let end = (end..=text.len()).find(|&at| text.is_char_boundary(at)).unwrap_or(text.len());
     let mut rest = text.get(name_end..end).and_then(|rest| rest.split_once('}')).map_or("", |(_, rest)| rest);

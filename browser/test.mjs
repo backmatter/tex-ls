@@ -23,10 +23,12 @@ const results = [
   ask("textDocument/didChange", { textDocument: { uri, version: 2 }, contentChanges: [{ text: text.replace("\\ref{on", "\\ref{one}") }] }),
   ask("textDocument/formatting", { ...document, options: { tabSize: 2, insertSpaces: true } }),
   ask("textDocument/hover", { ...document, position: { line: 0, character: 3 } }),
+  ask("tex-ls/about", { ...document, position: { line: 6, character: 10 } }),
 ].map((answer) => JSON.stringify(answer));
 assert.match(results[0], /"label":"one"/);
 assert.match(results[1], /"name":"[^"]*One"/);
 assert.match(results[3], /"newText":"\\n  "/);
 assert.match(results[4], /documentclass/);
+assert.match(results[5], /"kind":"section".*"title":"One"/);
 assert.throws(() => session.dispatch("textDocument/hover", "{"));
 console.log("ok");

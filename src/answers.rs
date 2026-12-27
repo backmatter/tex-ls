@@ -2,17 +2,20 @@
 use crate::build::Placed;
 use crate::complete::{Answer, Completion, Files, Sort, Source};
 use crate::format::Part;
+use crate::hash::hash;
 use crate::help::Target;
 use crate::json::Json;
 use crate::look::{BOLD, ITALIC, Painted, colors, html};
 use crate::project::{FileId, FileKind, Project, Space, normal};
 use crate::query::{Name, Site, Symbol};
+use crate::rows::{Align, Cell};
 use crate::rules::{self, Diagnostic, Severity};
 use crate::scan::Kind;
 use crate::session::{Host, Reply, Session, write_range};
 use crate::text::position;
 use crate::uri::{from_uri, slashed, to_uri};
 use serde_json::Value;
+use std::collections::{BTreeMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -161,6 +164,7 @@ impl<H: Host> Session<H> {
                 }
                 Ok(())
             },
+            "tex-ls/about" => Self::about,
             "textDocument/signatureHelp" => Self::signature,
             "textDocument/prepareRename" => |session, id, at, _, out| {
                 session.named(id, at, out, |name, out| match session.project.definition(name).is_empty() {
@@ -388,9 +392,8 @@ impl<H: Host> Session<H> {
         self.completed.set(id);
         const LIMIT: usize = 200;
         let mut answer = self.project.complete(id, at, LIMIT);
-        if let Some(files) = answer.files.take() {
-            self.complete_files(id, &files, at, &mut answer);
-        }
+        let files = answer.files.take();
+        let all_files = files.as_ref().is_none_or(|files| self.complete_files(id, files, at, &mut answer));
         let mut range = Json::default();
         self.range(&mut range, id, answer.start as u32, answer.end as u32);
         // With two ranges, the editor knows whether it inserts or replaces.
@@ -409,6 +412,7 @@ impl<H: Host> Session<H> {
         // An editor may go on by itself with all names that start like this. It
         // cannot find the ones that match in the middle.
         let whole = answer.items.len() < LIMIT
+            && all_files
             && typed.len() != 1
             && answer.items.iter().all(|item| item.label.starts_with(typed))
             && !self.project.is_reading();
@@ -480,9 +484,10 @@ impl<H: Host> Session<H> {
     }
 
     /// Files in the folders that TeX searches, below what is typed already.
-    fn complete_files(&self, id: FileId, files: &Files, at: usize, answer: &mut Answer) {
+    /// Adds the files that fit, and says whether more letters cannot bring others.
+    fn complete_files(&self, id: FileId, files: &Files, at: usize, answer: &mut Answer) -> bool {
         let Some(file) = self.project.file(id) else {
-            return;
+            return true;
         };
         let typed = file.text.get(answer.start..at).unwrap_or_default();
         let whole = format!("{}{typed}", files.prefix);
@@ -497,6 +502,13 @@ impl<H: Host> Session<H> {
                 bases.extend(self.project.graphics_folders(id).map(|(.., folder)| base.join(folder)));
             }
         }
+        let named = |name: String| -> Option<String> {
+            let (stem, ending) = name.rsplit_once('.')?;
+            let ending = ending.to_ascii_lowercase();
+            let fits = files.endings.is_empty() || files.endings.contains(&&*ending);
+            let bare = files.bare && !matches!(&*ending, "tikz" | "pgf" | "ltx");
+            fits.then(|| if bare { stem } else { &name }.to_owned())
+        };
         let mut found: Vec<(bool, String)> = Vec::new();
         for (index, base) in bases.iter().enumerate() {
             if bases[..index].contains(base) {
@@ -505,12 +517,8 @@ impl<H: Host> Session<H> {
             for (name, is_folder) in self.host.list(&normal(&base.join(folder))) {
                 if is_folder {
                     found.push((true, name + "/"));
-                } else if let Some((stem, ending)) = name.rsplit_once('.') {
-                    let ending = ending.to_ascii_lowercase();
-                    if files.endings.is_empty() || files.endings.contains(&&*ending) {
-                        let bare = files.bare && !matches!(&*ending, "tikz" | "pgf" | "ltx");
-                        found.push((false, if bare { stem.to_owned() } else { name }));
-                    }
+                } else {
+                    found.extend(named(name).map(|name| (false, name)));
                 }
             }
         }
@@ -530,6 +538,67 @@ impl<H: Host> Session<H> {
             package: "",
             source: Source::None,
         }));
+        // A macro that puts something in front of a name says where the file is.
+        if start.is_empty() || !files.prefix.is_empty() {
+            return !start.is_empty();
+        }
+        let folders: Vec<PathBuf> = bases.iter().map(|base| normal(&base.join(folder))).collect();
+        let (deep, all) = self.files_below(&folders, start, named);
+        answer.items.extend(deep.into_iter().map(|name| Completion {
+            label: name.into(),
+            sort: Sort::File,
+            snippet: None,
+            needs: None,
+            package: "",
+            source: Source::None,
+        }));
+        all
+    }
+
+    /// Files in folders below these with a text in their names, nearest first, and
+    /// whether these are all of them. Large projects have more folders than somebody
+    /// who types wants to wait for.
+    fn files_below(
+        &self,
+        folders: &[PathBuf],
+        part: &str,
+        named: impl Fn(String) -> Option<String>,
+    ) -> (Vec<String>, bool) {
+        const FOLDERS: usize = 400;
+        const NAMES: usize = 20_000;
+        const FOUND: usize = 50;
+        let part = part.to_lowercase();
+        let mut queue: VecDeque<(PathBuf, String)> = folders.iter().map(|path| (path.clone(), String::new())).collect();
+        // From a folder of `\graphicspath` the same file has a shorter name.
+        let mut found: BTreeMap<PathBuf, String> = BTreeMap::new();
+        let (mut seen, mut names) = (0, 0);
+        while let Some((folder, before)) = queue.pop_front() {
+            seen += 1;
+            if seen > FOLDERS || names > NAMES {
+                return (nearest(found, &part, FOUND), false);
+            }
+            for (name, is_folder) in self.host.list(&folder) {
+                names += 1;
+                if name.starts_with('.') || matches!(&*name, "node_modules" | "target") {
+                    continue;
+                }
+                let path = folder.join(&name);
+                if is_folder {
+                    queue.push_back((path, format!("{before}{name}/")));
+                } else if !before.is_empty()
+                    && name.to_lowercase().contains(&part)
+                    && let Some(name) = named(name).filter(|name| name.to_lowercase().contains(&part))
+                {
+                    let name = format!("{before}{name}");
+                    let known = found.entry(path).or_insert_with(|| name.clone());
+                    if name.len() < known.len() {
+                        *known = name;
+                    }
+                }
+            }
+        }
+        let all = found.len() <= FOUND;
+        (nearest(found, &part, FOUND), all)
     }
 
     /// The same item with everything that is known about it.
@@ -740,6 +809,85 @@ impl<H: Host> Session<H> {
         let shown = ["png", "jpg", "jpeg", "gif", "svg", "webp", "bmp"].contains(&&*ending);
         let sign = if shown { "!" } else { "" };
         Some((format!("{sign}[{name}](<{address}>)\n\n`{}`", path.display()), fact.start, fact.end))
+    }
+
+    /// What a name refers to, in parts: that under the cursor, or a label by its name.
+    fn about(&self, id: FileId, at: usize, params: &Value, out: &mut Json) -> Reply {
+        let found = match params["label"].as_str() {
+            Some(label) => self.project.about_name(Space::Label, hash(label.as_bytes()), id).map(|about| (about, None)),
+            None => self.project.about(id, at).map(|(about, start, end)| (about, Some((start, end)))),
+        };
+        let Some((about, range)) = found else {
+            out.null();
+            return Ok(());
+        };
+        out.raw("{\"kind\":").text(about.kind).raw(",\"name\":").text(&about.name);
+        if let Some((start, end)) = range {
+            out.raw(",\"range\":");
+            self.range(out, id, start, end);
+        }
+        if let Some(site) = about.site {
+            out.raw(",\"location\":");
+            self.location(out, site.file, site.start, site.end);
+        }
+        let texts = [
+            ("word", &about.word),
+            ("title", &about.title),
+            ("text", &about.text),
+            ("source", &about.source),
+            ("year", &about.year),
+            ("venue", &about.venue),
+        ];
+        for (key, text) in texts.iter().filter(|(_, text)| !text.is_empty()) {
+            out.raw(",").text(key).raw(":").text(text);
+        }
+        if !about.authors.is_empty() {
+            out.raw(",\"authors\":").list(&about.authors, |out, author| {
+                out.text(author);
+            });
+        }
+        if !about.macros.is_empty() {
+            out.raw(",\"macros\":{");
+            for (index, (name, body)) in about.macros.iter().enumerate() {
+                out.raw(if index > 0 { "," } else { "" }).texts(&["\\", name]).raw(":").text(body);
+            }
+            out.raw("}");
+        }
+        let pictures = about.pictures.iter().filter_map(|&(id, index)| {
+            let file = self.project.file(id)?;
+            let fact = &file.scan.facts[index];
+            let path = self.look_for(id, &file.name(fact), fact.kind)?;
+            Some((to_uri(&path), page(&file.text[fact.from as usize..fact.start as usize])))
+        });
+        let pictures: Vec<(String, u32)> = pictures.collect();
+        if !pictures.is_empty() {
+            out.raw(",\"pictures\":").list(&pictures, |out, (uri, page)| {
+                out.raw("{\"uri\":").text(uri).raw(",\"page\":").number(*page).raw("}");
+            });
+        }
+        if let Some(table) = &about.table {
+            let rows = |out: &mut Json, rows: &[Vec<Cell>]| {
+                out.list(rows, |out, row| {
+                    out.list(row, |out, cell| {
+                        let align = match cell.align {
+                            Align::Left => "left",
+                            Align::Center => "center",
+                            Align::Right => "right",
+                        };
+                        out.raw("{\"text\":").text(&cell.text).raw(",\"columns\":").number(cell.columns as u32);
+                        out.raw(",\"align\":").text(align).raw("}");
+                    });
+                });
+            };
+            out.raw(",\"table\":{\"header\":");
+            rows(out, &table.header);
+            out.raw(",\"body\":");
+            rows(out, &table.body);
+            out.raw(",\"rows\":").number(table.rows as u32).raw(",\"columns\":").number(table.columns as u32);
+            out.raw("}");
+        }
+        out.raw("}");
+        Ok(())
     }
 
     /// Finds a file that is not part of the project, such as a picture.
@@ -1120,4 +1268,23 @@ impl Project {
         found.truncate(8);
         Some(Others { places, names: found })
     }
+}
+
+fn nearest(found: BTreeMap<PathBuf, String>, part: &str, limit: usize) -> Vec<String> {
+    let mut names: Vec<String> = found.into_values().collect();
+    names.sort_by_cached_key(|path| {
+        let name = path.rsplit('/').next().unwrap_or(path).to_lowercase();
+        (!name.starts_with(part), path.matches('/').count(), path.clone())
+    });
+    names.dedup();
+    names.truncate(limit);
+    names
+}
+
+/// The page in `\includegraphics[page=3]{..}`.
+fn page(command: &str) -> u32 {
+    let options = command.split_once('[').map_or("", |(_, options)| options);
+    let value =
+        options.split([',', ']']).filter_map(|option| option.split_once('=')).find(|(key, _)| key.trim() == "page");
+    value.and_then(|(_, page)| page.trim().parse().ok()).filter(|page| *page > 0).unwrap_or(1)
 }

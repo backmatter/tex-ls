@@ -189,7 +189,7 @@ fn a_session_answers_and_reports_files_that_are_not_open() {
     params["context"] = all;
     assert_eq!(client.ask("textDocument/references", params).unwrap().as_array().unwrap().len(), 2);
     let hover = client.ask("textDocument/hover", client.at("c/a.tex", 1, 22)).unwrap();
-    assert_eq!(hover["contents"]["value"], "`knuth` — Donald \\\"Knuth · The TeXbook · 1984");
+    assert_eq!(hover["contents"]["value"], "`knuth` — Donald K\u{308}nuth · The TeXbook · 1984");
     let outline = client.ask("textDocument/documentSymbol", json!({"textDocument": {"uri": a}})).unwrap();
     assert_eq!(outline[0]["name"], "Ä 𝒳");
     assert_eq!(outline[0]["children"][0]["selectionRange"]["start"]["character"], 21, "UTF-16 columns");

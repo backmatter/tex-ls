@@ -283,6 +283,175 @@ fn hovers_signatures_and_definitions_reach_into_packages() {
 }
 
 #[test]
+fn a_file_is_found_by_a_part_of_its_name() {
+    let mut editor = Editor::new();
+    for path in ["figures/deep/loss-curve.pdf", "figures/deep/old/my-loss.png", "img/a/loss.png", ".git/loss.png"] {
+        editor.ask("tex-ls/registerFile", json!({"uri": uri(path)}));
+    }
+    editor.open("chapters/part/lossless.tex", "Text");
+    let head = "\\documentclass{article}\\graphicspath{{img/}}\\begin{document}\n";
+    let found = editor.here("completion", "main.tex", &format!("{head}\\includegraphics{{loss¦"));
+    assert_eq!(labels_of(&found), ["a/loss", "figures/deep/loss-curve", "figures/deep/old/my-loss"]);
+    let found = editor.here("completion", "main.tex", &format!("{head}\\input{{LESS¦"));
+    assert_eq!(labels_of(&found), ["chapters/part/lossless"]);
+    // Behind a folder, only what is in it.
+    let found = editor.here("completion", "main.tex", &format!("{head}\\includegraphics{{figures/curve¦"));
+    assert_eq!(labels_of(&found), ["deep/loss-curve"]);
+    // An editor has to ask again once there is something to look for.
+    let found = editor.here("completion", "main.tex", &format!("{head}\\includegraphics{{¦"));
+    assert_eq!(found["isIncomplete"], true);
+}
+
+const THESIS: &str = r#"\documentclass{article}
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\edp}{EDP\xspace}
+\newcommand{\figref}[1]{Figure~\ref{fig:#1}}
+\newtheorem{lem}{Lemma}
+\graphicspath{{img/}}
+\addbibresource{refs.bib}
+\begin{document}
+\section{Feature \emph{selection} for $\R^2$}\label{sec:x}
+% A note for myself.
+We \textbf{chose} from the \edp data~\cite{edp}, costs \SI{5}{\percent} \& more.
+\begin{figure}\includegraphics{other}\end{figure}
+\subsection{Next}
+\begin{figure}[ht]
+  \begin{subfigure}{.5\textwidth}\includegraphics{speed}\caption{Left}\label{fig:left}\end{subfigure}
+  \includegraphics[width=3cm, page=2]{plan.pdf}
+  \caption[Short]{Windspeed of \textit{all} turbines \citep{edp}.}\label{fig:wind}
+\end{figure}
+\begin{longtable}{l r}
+  \caption{List of the 83 features \cite{none}.}\label{tab:all}\\
+  \toprule Name & \textbf{Count} \\ \midrule \endfirsthead
+  \toprule Name again & Count \\ \midrule \endhead
+  \bottomrule \endfoot
+  A \& B & 1 \\
+  \multicolumn{2}{c}{Both} \\
+  c & 2 \\ d & 3 \\ e & 4 \\ f & 5 \\ g & 6 \\ h & 7 \\
+\end{longtable}
+\begin{table}\input{data/small}\caption{Small}\label{tab:small}\end{table}
+\begin{align}
+  a &= b \label{eq:a} \\
+  c &= d + \R \nonumber \\
+    &= e \label{eq:c}
+\end{align}
+\begin{lem}[Zorn]\label{lem:zorn} Every chain has a \emph{bound} $x \in \R$.\end{lem}
+\end{document}
+"#;
+
+fn thesis() -> Editor {
+    let mut editor = Editor::new();
+    for path in ["img/speed.png", "plan.pdf"] {
+        editor.ask("tex-ls/registerFile", json!({"uri": uri(path)}));
+    }
+    editor.open(
+        "refs.bib",
+        "@string{ieee = {IEEE Access}}\n@article{edp, author = {Müller, J{\\\"o}rg and {EDP Inova\\c{c}\\~ao}}, \
+         title = {{Wind} \\& Data}, date = {2018-03}, journal = ieee}\n",
+    );
+    editor.open("data/small.tex", "\\begin{tabular}{|c|}\\hline x \\\\ \\hline 1 \\\\ \\hline\\end{tabular}\n");
+    editor.open("main.tex", THESIS);
+    editor
+}
+
+impl Editor {
+    fn label(&mut self, label: &str) -> Value {
+        self.ask("tex-ls/about", json!({"textDocument": {"uri": uri("main.tex")}, "label": label}))
+    }
+}
+
+#[test]
+fn a_label_says_what_can_be_drawn_of_it() {
+    let mut editor = thesis();
+    let section = editor.label("sec:x");
+    assert_eq!((&section["kind"], &section["word"]), (&json!("section"), &json!("Section")));
+    assert_eq!(section["title"], "Feature selection for $\\R^2$");
+    assert_eq!(section["macros"], json!({"\\R": "\\mathbb{R}"}));
+    assert_eq!(section["text"], "We chose from the EDP data (Müller and Inovação 2018), costs 5% & more.");
+    assert_eq!(section["location"]["range"]["start"]["line"], 8);
+
+    let figure = editor.label("fig:wind");
+    assert_eq!(figure["kind"], "figure");
+    assert_eq!(figure["title"], "Windspeed of all turbines (Müller and Inovação 2018).");
+    let pictures = json!([{"uri": uri("img/speed.png"), "page": 1}, {"uri": uri("plan.pdf"), "page": 2}]);
+    assert_eq!(figure["pictures"], pictures);
+    let part = editor.label("fig:left");
+    assert_eq!((&part["title"], part["pictures"].as_array().unwrap().len()), (&json!("Left"), 1));
+
+    let equation = editor.label("eq:a");
+    assert_eq!(equation["source"], "\\begin{aligned}a &= b\\end{aligned}");
+    let equation = editor.label("eq:c");
+    assert_eq!(equation["source"], "\\begin{aligned}c &= d + \\R \\\\ &= e\\end{aligned}");
+    assert_eq!(equation["macros"], json!({"\\R": "\\mathbb{R}"}));
+
+    let lemma = editor.label("lem:zorn");
+    assert_eq!((&lemma["word"], &lemma["title"]), (&json!("Lemma"), &json!("Zorn")));
+    assert_eq!(lemma["text"], "Every chain has a bound $x \\in \\R$.");
+    assert_eq!(editor.label("sec:none"), Value::Null);
+}
+
+#[test]
+fn a_table_has_its_first_rows() {
+    let mut editor = thesis();
+    let table = editor.label("tab:all");
+    assert_eq!(table["title"], "List of the 83 features.");
+    let row = |row: &Value| -> Vec<String> {
+        row.as_array().unwrap().iter().map(|cell| cell["text"].as_str().unwrap().to_owned()).collect()
+    };
+    let shown = &table["table"];
+    assert_eq!((&shown["rows"], &shown["columns"]), (&json!(8), &json!(2)));
+    assert_eq!(row(&shown["header"][0]), ["Name", "Count"]);
+    assert_eq!(shown["header"].as_array().unwrap().len(), 1);
+    assert_eq!(shown["body"].as_array().unwrap().len(), 6);
+    assert_eq!(row(&shown["body"][0]), ["A & B", "1"]);
+    assert_eq!(shown["body"][0][1]["align"], "right");
+    assert_eq!(shown["body"][1], json!([{"text": "Both", "columns": 2, "align": "center"}]));
+    // It is in a file of its own.
+    let small = &editor.label("tab:small")["table"];
+    assert_eq!((row(&small["header"][0]), row(&small["body"][0])), (vec!["x".to_owned()], vec!["1".to_owned()]));
+}
+
+#[test]
+fn what_is_under_the_cursor_is_clean_and_has_its_parts() {
+    let mut editor = thesis();
+    let ask = |editor: &mut Editor, method: &str, text: &str| {
+        let (text, position) = cursor(&THESIS.replace("\\end{document}", text));
+        editor.open("main.tex", &text);
+        editor.ask(method, json!({"textDocument": {"uri": uri("main.tex")}, "position": position}))
+    };
+    // A macro stands for the reference.
+    let found = ask(&mut editor, "tex-ls/about", "\\figref{wi¦nd}");
+    assert_eq!((&found["name"], &found["kind"]), (&json!("fig:wind"), &json!("figure")));
+    assert_eq!(found["range"]["start"]["character"], 8);
+    let entry = ask(&mut editor, "tex-ls/about", "\\cite{none,ed¦p}");
+    assert_eq!(entry["authors"], json!(["Jörg Müller", "EDP Inovação"]));
+    assert_eq!(entry["title"], "Wind & Data");
+    assert_eq!((&entry["year"], &entry["venue"]), (&json!("2018"), &json!("IEEE Access")));
+    assert_eq!(entry["location"]["uri"], uri("refs.bib"));
+    let picture = ask(&mut editor, "tex-ls/about", "\\includegraphics{sp¦eed}");
+    assert_eq!(picture["pictures"][0]["uri"], uri("img/speed.png"));
+    let file = ask(&mut editor, "tex-ls/about", "\\input{data/sm¦all}");
+    assert_eq!((&file["kind"], &file["location"]["uri"]), (&json!("file"), &json!(uri("data/small.tex"))));
+    assert!(file["source"].as_str().unwrap().starts_with("\\begin{tabular}"));
+    assert_eq!(ask(&mut editor, "tex-ls/about", "\\tex¦tbf{a}"), Value::Null);
+
+    let hover = |editor: &mut Editor, text: &str| {
+        ask(editor, "textDocument/hover", text)["contents"]["value"].as_str().unwrap().to_owned()
+    };
+    assert_eq!(
+        hover(&mut editor, "\\cite{ed¦p}"),
+        "`edp` — Jörg Müller, EDP Inovação · Wind & Data · IEEE Access · 2018"
+    );
+    let table = hover(&mut editor, "\\ref{tab:a¦ll}");
+    assert!(
+        table.starts_with("`tab:all` — table: List of the 83 features.\n\n| Name | Count |\n| --- | --- |\n"),
+        "{table}"
+    );
+    let section = hover(&mut editor, "\\ref{sec¦:x}");
+    assert!(section.starts_with("`sec:x` — section: Feature selection for $\\R^2$\n\nWe chose"), "{section}");
+}
+
+#[test]
 fn actions_repair_silence_and_change() {
     let mut editor = Editor::new();
     let source = "\\begin{center}\n$$x$$ and...\n\\end{center}\n";
@@ -1170,7 +1339,7 @@ fn labels_and_terms_are_found_by_what_they_are_about() {
         shown["contents"]["value"].as_str().unwrap().to_owned()
     };
     assert_eq!(hover("lsp"), "`lsp` — LSP, Language Server Protocol");
-    assert_eq!(hover("tex"), "`tex` — \\TeX, A program, for text");
+    assert_eq!(hover("tex"), "`tex` — TeX, A program, for text");
     assert_eq!(hover("long"), "`long` — Long, More text");
     assert_eq!(hover("ctan"), "`ctan` — CTAN, Archive Network");
     assert_eq!(hover("pdf"), "`pdf` — PDF, Document Format");
