@@ -73,13 +73,10 @@ jobs:
             python3 scripts/package_release.py --source source --target "$target" --tag "$RELEASE_TAG"
           done
       - uses: voidzero-dev/setup-vp@v1.21.2
-        if: hashFiles('source/editors/vscode/pnpm-lock.yaml') != ''
         with:
-          node-version: '26'
           working-directory: source/editors/vscode
           cache: true
       - name: Package VS Code extension
-        if: hashFiles('source/editors/vscode/pnpm-lock.yaml') != ''
         working-directory: source/editors/vscode
         shell: bash
         env:
