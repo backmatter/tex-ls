@@ -432,7 +432,7 @@ impl Reader {
                         out.wrappers.push(Wrapper::raw(name.as_bytes()));
                     }
                 }
-                side @ ("begin" | "end") => {
+                "begin" | "end" => {
                     for command in self.strings(value) {
                         let command = command.trim_start_matches('\\');
                         if command.is_empty() || !command.bytes().all(|byte| byte.is_ascii_alphabetic()) {
@@ -441,7 +441,7 @@ impl Reader {
                         }
                         out.wrappers.push(Wrapper {
                             macro_hash: hash(command.as_bytes()),
-                            kind: if side == "begin" { Kind::Begin } else { Kind::End },
+                            kind: if key.get_ref() == "begin" { Kind::Begin } else { Kind::End },
                             prefix: name.clone(),
                             ..Wrapper::raw(b"")
                         });
@@ -468,7 +468,7 @@ impl Wrapper {
     }
 }
 
-/// What `init` writes: every setting with its default.
+/// What `init` writes: the common settings, all commented out.
 pub const EXAMPLE: &str = r#"# Settings of tex-ls. Everything here is optional.
 
 # Folders and files that are not part of the project, as in .gitignore.
