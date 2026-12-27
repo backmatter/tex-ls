@@ -407,12 +407,12 @@ impl<'a> Reader<'a> {
             return;
         }
         // It can print anything.
-        self.hidden |= (self.page.has_bracket)(name);
+        self.hidden |= self.page.effects.has_bracket(name);
         let follows = self.text(index + 2).starts_with(char::is_alphanumeric) && t.all[index + 2].is(PROSE);
         if prose
             && follows
             && matches!(self.mark(index + 1), Some(Mark::Space | Mark::Line))
-            && (self.page.prints)(name)
+            && self.page.effects.prints(name)
         {
             let token = t.all[index];
             let message = format!("TeX drops the space behind `\\{name}`");
@@ -443,7 +443,7 @@ impl<'a> Reader<'a> {
     fn environment(&mut self, index: usize, word: &str) {
         let t = self.t;
         let Some(name) = t.environment(index) else { return };
-        let nature = (self.page.nature)(name);
+        let nature = self.page.effects.environment(name);
         // Rows and pictures have their own rules.
         match nature {
             Some(Nature::Math | Nature::Align) => {}

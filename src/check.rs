@@ -99,13 +99,6 @@ impl Project {
                 let habits = self.habits(id);
                 let loads = |package: &str| self.loads(id, package);
                 let effects = Effects::new(self, id);
-                let effect = |name: &str| effects.command(name);
-                let nature = |name: &str| effects.environment(name);
-                let prints = |name: &str| effects.prints(name);
-                let has_bracket = |name: &str| effects.has_bracket(name);
-                let remade = |name: &str| effects.is_remade(name);
-                let column = |letter: char| effects.has_column(letter);
-                let mentions = |word: &str| effects.mentions(word);
                 let extension = file.path.extension().and_then(|end| end.to_str());
                 let page = Page {
                     tokens: &self.tokens(file),
@@ -113,13 +106,7 @@ impl Project {
                     package: extension.filter(|end| matches!(*end, "sty" | "cls")).unwrap_or_default(),
                     own: &own,
                     loads: &loads,
-                    effect: &effect,
-                    nature: &nature,
-                    remade: &remade,
-                    prints: &prints,
-                    has_bracket: &has_bracket,
-                    column: &column,
-                    mentions: &mentions,
+                    effects: &effects,
                     catcodes: effects.changes_characters(),
                     whole: effects.sees_all(),
                     quotes: habits.quotes,

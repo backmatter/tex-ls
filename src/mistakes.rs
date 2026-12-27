@@ -312,7 +312,7 @@ impl<'a> Reader<'a> {
                 self.enter(Sort::Argument, owner, index, true);
             }
             _ => {
-                let doubt = (self.page.own)(owner) || (self.page.effect)(owner) != Effect::None;
+                let doubt = (self.page.own)(owner) || self.page.effects.command(owner) != Effect::None;
                 self.enter(Sort::Argument, owner, index, doubt);
             }
         }
@@ -336,7 +336,7 @@ impl<'a> Reader<'a> {
         if DISPLAYS.contains(&base) || PARTS.contains(&base) {
             self.misplaced(index, name, base);
         }
-        let Some(nature) = (self.page.nature)(name) else {
+        let Some(nature) = self.page.effects.environment(name) else {
             return self.enter(Sort::Text, name, index, true);
         };
         let sort = match nature {
@@ -433,7 +433,7 @@ impl<'a> Reader<'a> {
         let Some((open, close)) = self.t.argument(index) else { return };
         let place = (self.t.all[open].end, self.t.all[close].start);
         if PARTS.contains(&base) {
-            if self.is_text(index) && (self.page.nature)(name).is_some() {
+            if self.is_text(index) && self.page.effects.environment(name).is_some() {
                 let found = report("math-outside-math-mode", place, format!("`{name}` only works in a formula"));
                 self.out.push(found.help("put it between `\\[` and `\\]`"));
             }
@@ -772,7 +772,7 @@ impl<'a> Reader<'a> {
             self.out.push(found);
             return;
         }
-        let effect = (self.page.effect)(name);
+        let effect = self.page.effects.command(name);
         match (effect, self.levels.last_mut()) {
             (Effect::None, _) => {}
             (Effect::Rest, Some(level)) => level.doubt = true,
@@ -784,7 +784,7 @@ impl<'a> Reader<'a> {
         let items = || known().commands(hash(name.as_bytes()));
         items().all(|item| item.math)
             && items().any(|item| (self.page.loads)(item.package))
-            && !(self.page.remade)(name)
+            && !self.page.effects.is_remade(name)
     }
 
     fn item(&mut self, index: usize) {
@@ -800,7 +800,8 @@ impl<'a> Reader<'a> {
         // The last two do not say themselves what is counted.
         const PLAIN: &[&str] = &["center", "minipage", "flushleft", "flushright", "quote", "subfigure", "subtable"];
         let fits = |level: &Level| level.sort == Sort::Document || PLAIN.contains(&level.name);
-        let set = ["@captype", "captionsetup{type", "captionsetup{ type"].iter().any(|sign| (self.page.mentions)(sign));
+        let set =
+            ["@captype", "captionsetup{type", "captionsetup{ type"].iter().any(|sign| self.page.effects.mentions(sign));
         if self.levels.iter().all(fits)
             && self.is_text(index)
             && !set
@@ -814,7 +815,7 @@ impl<'a> Reader<'a> {
 
     /// `\verb` or a listing in something that TeX has read already.
     fn verbatim(&mut self, index: usize, name: &str) {
-        if (self.page.own)(name) || (self.page.mentions)("VerbatimFootnotes") || (self.page.loads)("cprotect") {
+        if (self.page.own)(name) || self.page.effects.mentions("VerbatimFootnotes") || (self.page.loads)("cprotect") {
             return;
         }
         let shown = if name == "verb" { "`\\verb`".to_owned() } else { format!("`{name}`") };
@@ -1026,7 +1027,7 @@ impl<'a> Reader<'a> {
                     let place = (start + at as u32, start + (at + letter.len_utf8()) as u32);
                     let array = matches!(letter, 'm' | 'b' | 'w' | 'W' | '>' | '<' | '!');
                     if array {
-                        if !(self.page.loads)("array") && !(self.page.column)(letter) {
+                        if !(self.page.loads)("array") && !self.page.effects.has_column(letter) {
                             let mut found =
                                 report("unknown-column-type", place, format!("there is no column type `{letter}`"))
                                     .help("the package `array` defines it: add `\\usepackage{array}`");
@@ -1035,7 +1036,7 @@ impl<'a> Reader<'a> {
                             self.out.push(found);
                             return;
                         }
-                    } else if !(self.page.column)(letter) {
+                    } else if !self.page.effects.has_column(letter) {
                         if letter == 'X' && (self.page.loads)("tabularx") {
                             let found =
                                 report("unknown-column-type", place, format!("`{name}` has no column type `X`"));

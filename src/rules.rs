@@ -1,6 +1,6 @@
 //! What can be reported, and the checks that look at the text of one file.
 //! Checks that need other files are in `check.rs`.
-use crate::effects::Effect;
+use crate::effects::Effects;
 use crate::known::{Nature, known};
 use crate::project::FileId;
 use crate::scan::{Fact, Kind, Scan};
@@ -254,21 +254,7 @@ pub struct Page<'a> {
     pub own: &'a dyn Fn(&str) -> bool,
     /// Whether the document loads a package.
     pub loads: &'a dyn Fn(&str) -> bool,
-    /// What a command does to the text behind it.
-    pub effect: &'a dyn Fn(&str) -> Effect,
-    /// What is in an environment, or `None` if nobody can tell.
-    pub nature: &'a dyn Fn(&str) -> Option<Nature>,
-    /// Whether a package may have changed a command.
-    pub remade: &'a dyn Fn(&str) -> bool,
-    /// Whether a letter can be a type of column.
-    pub column: &'a dyn Fn(char) -> bool,
-    /// Whether a command of the project prints something and ends with it, so
-    /// that a space behind it is missing.
-    pub prints: &'a dyn Fn(&str) -> bool,
-    /// Whether a command of the project may print a bracket.
-    pub has_bracket: &'a dyn Fn(&str) -> bool,
-    /// Whether a word is anywhere in the documents of this file.
-    pub mentions: &'a dyn Fn(&str) -> bool,
+    pub(crate) effects: &'a Effects<'a>,
     /// Characters such as `_` can have another meaning.
     pub catcodes: bool,
     /// Everything that the document loads is known.
@@ -798,7 +784,7 @@ impl<'a> Checker<'a> {
         let mut message = format!("this row has more cells than the table has columns, which are {count}");
         let mut help = "remove an `&`, add a column where the table begins, or end the row before with `\\\\`";
         if name.contains("matrix") {
-            if (self.page.mentions)("MaxMatrixCols") {
+            if self.page.effects.mentions("MaxMatrixCols") {
                 return;
             }
             message = format!("this row has more than {count} cells");
