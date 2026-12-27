@@ -1525,7 +1525,8 @@ fn entries(text: &str, style: &Style, keeps: &dyn Fn(u32, u32) -> bool) -> Edits
         } else if !kept {
             push(0, entry.from, String::new());
         }
-        done = entry.to;
+        // An entry that is not closed goes on to the next one.
+        done = text[..entry.to].trim_end().len();
         let kind = part(entry.kind);
         // A key with a command in it is not meant as one.
         if kept
