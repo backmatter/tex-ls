@@ -99,6 +99,8 @@ fn tables_line_up_if_they_fit() {
         "",
         "\\begin{align}\n  a   &=b   \\\\\n  ccc &=d+e\n\\end{align}\n",
     );
+    // A row that gets a line of its own can start with an empty cell.
+    becomes("\\begin{align*}a&=b\\\\&c\\end{align*}\n", "", "\\begin{align*}\n  a &=b \\\\\n    &c\\end{align*}\n");
     // What follows a wide title lines up, if that fits.
     let table = |width: usize| {
         let title = "T".repeat(width);

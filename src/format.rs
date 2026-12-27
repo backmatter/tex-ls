@@ -1309,8 +1309,12 @@ impl<'a> Layout<'a> {
                         };
                         self.space(tab, stop, empty);
                     }
-                    (None, None) if wanted > 0 && stop > 0 && self.gaps[stop - 1] == Gap::Line => {
-                        self.lead.insert(stop - 1, wanted + 1);
+                    (None, None) if wanted > 0 && stop > 0 => {
+                        if let Some(line) = self.insert.get_mut(&(stop - 1)) {
+                            line.push_str(&" ".repeat(wanted + 1));
+                        } else if self.gaps[stop - 1] == Gap::Line {
+                            self.lead.insert(stop - 1, wanted + 1);
+                        }
                     }
                     _ => {}
                 }
