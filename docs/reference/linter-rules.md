@@ -295,6 +295,8 @@ Nothing is reported for:
 ```tex
 % \documentclass{artcle}
 \documentclass{article}\begin{document}\end{document}
+
+\IfFileExists{artcle.cls}{\documentclass{artcle}}{\documentclass{article}}\begin{document}\end{document}
 ```
 
 ## `duplicate-label`

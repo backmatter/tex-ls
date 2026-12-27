@@ -719,7 +719,7 @@ impl Scanner<'_> {
     fn stem(&self, name: Range) -> u64 {
         let (start, end) = self.trim(name);
         let name = &self.text[start..end];
-        let endings = [&b".tex"[..], b".bib", b".sty", b".pdf", b".png", b".jpg", b".eps"];
+        let endings = [&b".tex"[..], b".bib", b".sty", b".cls", b".pdf", b".png", b".jpg", b".eps"];
         hash(endings.iter().find_map(|ending| name.strip_suffix(*ending)).unwrap_or(name))
     }
 

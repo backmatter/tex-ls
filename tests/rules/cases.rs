@@ -124,7 +124,7 @@ const TEXTS: &[Case] = &[
 
 #[rustfmt::skip]
 const DOCUMENTS: &[Case] = &[
-    ("class-not-found", "\\documentclass{artcle}\\begin{document}\\end{document}", "\\documentclass{article}\\begin{document}\\end{document}", &["% \\documentclass{artcle}\n\\documentclass{article}\\begin{document}\\end{document}"]),
+    ("class-not-found", "\\documentclass{artcle}\\begin{document}\\end{document}", "\\documentclass{article}\\begin{document}\\end{document}", &["% \\documentclass{artcle}\n\\documentclass{article}\\begin{document}\\end{document}", "\\IfFileExists{artcle.cls}{\\documentclass{artcle}}{\\documentclass{article}}\\begin{document}\\end{document}"]),
     ("unknown-column-type", "\\documentclass{article}\n\\begin{document}\n\\begin{tabular}{m{1cm}}a\\end{tabular}\n\\end{document}", "\\documentclass{article}\n\\usepackage{array}\n\\begin{document}\n\\begin{tabular}{m{1cm}}a\\end{tabular}\n\\end{document}", &[]),
 ];
 
