@@ -165,6 +165,28 @@ fn a_file_opened_without_a_project_brings_its_document() {
     alone.close();
 }
 
+#[test]
+fn settings_of_a_file_outside_of_the_folders_can_change() {
+    let mut client = Client::new("outside-home", &[("other.tex", "")], json!({}));
+    let folder = client.folder.with_extension("outside");
+    std::fs::create_dir_all(&folder).unwrap();
+    let settings = folder.join("tex-ls.toml");
+    std::fs::write(&settings, "").unwrap();
+    let text = "\\documentclass{article}\\begin{document}\n\\ref{x}\\end{document}\n";
+    let uri = texls::uri::to_uri(&folder.join("a.tex"));
+    client.tell(
+        "textDocument/didOpen",
+        json!({"textDocument": {"uri": uri, "languageId": "latex", "version": 1, "text": text}}),
+    );
+    client.wait("a.tex", &["1 there is no label `x`"]);
+    std::fs::write(&settings, "[lint]\nignore = [\"undefined-reference\"]\n").unwrap();
+    let change = json!({"uri": texls::uri::to_uri(&settings), "type": 2});
+    client.tell("workspace/didChangeWatchedFiles", json!({"changes": [change]}));
+    client.wait("a.tex", &[]);
+    std::fs::remove_dir_all(folder).unwrap();
+    client.close();
+}
+
 const FILES: &[(&str, &str)] = &[
     (
         "main.tex",

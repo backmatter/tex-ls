@@ -438,6 +438,13 @@ impl Disk {
                 self.add(project, &files);
             }
         }
+        // Broad folders and files outside of all folders have settings as well.
+        let open = project.open_files().filter_map(|id| project.file(id)).map(|file| &file.path);
+        let others =
+            open.chain(&project.roots).filter(|path| !self.patterns.iter().any(|(root, _)| path.starts_with(root)));
+        for path in others.cloned().collect::<Vec<_>>() {
+            self.above(project, &path);
+        }
         let gone: Vec<PathBuf> = project
             .files()
             .filter(|(_, file)| file.open.is_none() && !kept.contains(&file.path))
