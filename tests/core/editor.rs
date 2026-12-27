@@ -1344,6 +1344,15 @@ fn a_selection_grows_by_whole_commands() {
         range = &range["parent"];
     }
     assert_eq!(shown, ["b", "{b}", "\\frac{b}{c}", "\\frac{b}{c} d", "all"]);
+
+    // Each position has an answer, even where nothing can be selected.
+    editor.open("empty.tex", "");
+    let start = json!({"line": 0, "character": 0});
+    let nothing = json!({"range": {"start": start, "end": start}});
+    let answer = editor.about("selectionRange", "empty.tex", json!({"positions": [start, start]}));
+    assert_eq!(answer, json!([nothing, nothing]));
+    let wrong = json!({"textDocument": {"uri": uri("a.tex")}, "positions": [start, {}]});
+    assert!(editor.try_ask("textDocument/selectionRange", wrong).is_err());
 }
 
 #[test]

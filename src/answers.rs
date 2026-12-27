@@ -976,8 +976,9 @@ impl<H: Host> Session<H> {
 
     fn selections(&self, id: FileId, _: usize, params: &Value, out: &mut Json) -> Reply {
         let positions = params["positions"].as_array().into_iter().flatten();
-        out.list(positions, |out, position| {
-            let ranges = self.offset(id, position).map(|at| self.project.around(id, at)).unwrap_or_default();
+        let offsets: Option<Vec<usize>> = positions.map(|position| self.offset(id, position)).collect();
+        out.list(offsets.ok_or((INVALID, "position is not valid".to_owned()))?, |out, at| {
+            let ranges = self.project.around(id, at);
             for (index, &(start, end)) in ranges.iter().enumerate() {
                 out.raw(if index > 0 { ",\"parent\":{\"range\":" } else { "{\"range\":" });
                 self.range(out, id, start, end);

@@ -276,8 +276,8 @@ impl Project {
                 out.push((heading.from, next.map_or(file.text.len() as u32, |fact| fact.from)));
             }
         }
-        out.push((0, file.text.len() as u32));
         out.retain(|(from, to)| *from <= at && at <= *to && from < to);
+        out.push((0, file.text.len() as u32));
         out.sort_unstable_by_key(|(from, to)| (to - from, *from));
         // Each one has to contain the one before.
         let mut kept: Vec<(u32, u32)> = Vec::new();
