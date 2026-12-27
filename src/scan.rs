@@ -394,6 +394,12 @@ impl Scanner<'_> {
         byte.is_ascii_alphabetic() || (byte == b'@' && self.at_letter) || (matches!(byte, b'_' | b':') && self.expl)
     }
 
+    /// Where the name of a command that starts here ends.
+    fn word_end(&self, start: usize) -> usize {
+        let rest = &self.text[start..];
+        start + rest.iter().position(|&byte| !self.letter(byte)).unwrap_or(rest.len())
+    }
+
     fn line_end(&self, from: usize) -> usize {
         memchr(b'\n', &self.text[from..]).map_or(self.text.len(), |found| from + found + 1)
     }
@@ -797,10 +803,7 @@ impl Scanner<'_> {
         let text = self.text;
         let from = self.at;
         let name = from + 1;
-        let mut end = name;
-        while text.get(end).is_some_and(|&byte| self.letter(byte)) {
-            end += 1;
-        }
+        let mut end = self.word_end(name);
         if end == name {
             // A control symbol owns one character, which keeps `\{` out of the
             // brace count. Later bytes of a wide character are plain text.
@@ -1447,10 +1450,7 @@ impl Scanner<'_> {
         };
         let mut start = head.0;
         while let Some(slash) = memchr(b'\\', &self.text[start..head.1]).map(|found| start + found) {
-            start = slash + 1;
-            while self.text.get(start).is_some_and(|&byte| self.letter(byte)) {
-                start += 1;
-            }
+            start = self.word_end(slash + 1);
             // In `[evaluate=\x as \y]` only the second one is new.
             let before = self.text[head.0..slash].trim_ascii_end();
             let used = before.ends_with(b"=") && !before.ends_with(b"count=")
@@ -1548,10 +1548,7 @@ impl Scanner<'_> {
         if self.text.get(start) != Some(&b'\\') {
             return None;
         }
-        let mut end = start + 1;
-        while self.text.get(end).is_some_and(|&byte| self.letter(byte)) {
-            end += 1;
-        }
+        let end = self.word_end(start + 1);
         if end == start + 1 {
             return None;
         }
@@ -1664,10 +1661,7 @@ impl Scanner<'_> {
                 at = self.line_end(start - 1).min(to);
                 continue;
             }
-            let mut end = start;
-            while end < to && self.letter(self.text[end]) {
-                end += 1;
-            }
+            let end = self.word_end(start).min(to);
             at = end.max(start + 1).min(to);
             let word = &self.text[start..end];
             depends |= word != b"iff" && [&b"if"[..], b"If", b"else"].iter().any(|start| word.starts_with(start));
@@ -1714,10 +1708,7 @@ impl Scanner<'_> {
         let (mut at, mut lines) = (definition.0, false);
         while let Some(found) = memchr(b'\\', &self.text[at..definition.1]) {
             let start = at + found + 1;
-            let mut end = start;
-            while end < definition.1 && self.letter(self.text[end]) {
-                end += 1;
-            }
+            let end = self.word_end(start).min(definition.1);
             at = end.max(start + 1).min(definition.1);
             let mut word = &self.text[start..end];
             if word == b"begin"
@@ -1873,10 +1864,7 @@ impl Scanner<'_> {
                 continue;
             }
             let start = at + 1;
-            let mut end = start;
-            while self.text.get(end).is_some_and(|&byte| self.letter(byte)) {
-                end += 1;
-            }
+            let end = self.word_end(start);
             match &self.text[start..end] {
                 b"fi" if depth == 0 => {
                     self.inert(self.at, start - 1);
