@@ -1,0 +1,44 @@
+name: Browser module
+# Publishes the module for web pages of every commit on main, so that a page that pins
+# a commit downloads it instead of building it. All of them are in the release `browser`.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_INCREMENTAL: '0'
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen-cli@0.2.130
+      - run: cargo build -p tex-ls-browser --profile browser --locked --target wasm32-unknown-unknown
+      - name: Package
+        run: |
+          wasm-bindgen --target web --out-name tex-ls --out-dir tex-ls-browser target/wasm32-unknown-unknown/browser/tex_ls_browser.wasm
+          cp LICENSE tex-ls-browser/
+          jq -n --arg repository "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" --arg revision "$GITHUB_SHA" \
+            --arg rust "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" \
+            '{$repository, $revision, $rust, profile: "browser"}' > tex-ls-browser/build.json
+          tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -czf "tex-ls-browser-$GITHUB_SHA.tar.gz" tex-ls-browser
+      - name: Publish
+        run: |
+          gh release view browser >/dev/null 2>&1 ||
+            gh release create browser --prerelease --latest=false --title 'Browser module' \
+              --notes 'The WebAssembly module of each commit on main, by its commit. See docs/development/embedding.md.'
+          # Never replaced: others pin its checksum.
+          gh release view browser --json assets --jq '.assets[].name' | grep -qxF "tex-ls-browser-$GITHUB_SHA.tar.gz" ||
+            gh release upload browser "tex-ls-browser-$GITHUB_SHA.tar.gz"
