@@ -1,0 +1,20 @@
+What the packages that come with Shipout define, written by hand
+
+# shipout-motion.sty
+>shipout-mark.sty
+Appear []{}
+FadeIn []{}
+FloatIn []{}
+FlyIn []{}
+Pulse []{}
+ShipoutAnimate []{}
+SpinIn []{}
+WipeIn []{}
+ZoomIn []{}
+
+# shipout-media.sty
+>shipout-mark.sty
+ShipoutAudio []{}
+ShipoutVideo []{}
+
+# shipout-mark.sty

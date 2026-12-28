@@ -273,6 +273,22 @@ fn without_an_installation_the_catalog_says_what_exists() {
 }
 
 #[test]
+fn the_packages_of_shipout_exist_with_and_without_an_installation() {
+    let deck = "\\documentclass{beamer}\\usepackage{shipout-motion,shipout-media}\\begin{document}\\begin{frame}\n\
+                \\FlyIn<2->[id=a,from=left]{Text}\\ShipoutVideo[id=b,loop]{clip.webm}\n\\end{frame}\\end{document}";
+    let mut editor = Editor::new();
+    editor.open("main.tex", deck);
+    assert_eq!(editor.codes("main.tex"), Vec::<String>::new());
+    editor.open("main.tex", &deck.replace("shipout-motion,", ""));
+    assert_eq!(editor.codes("main.tex"), ["undefined-command"]);
+    editor.open("main.tex", deck);
+    editor.install();
+    assert!(!editor.codes("main.tex").iter().any(|code| code == "package-not-found"));
+    let found = editor.here("hover", "main.tex", &deck.replace("shipout-mo", "shipout-m¦o"));
+    assert!(found["contents"]["value"].as_str().unwrap().contains("comes with Shipout"), "{found}");
+}
+
+#[test]
 fn hovers_signatures_and_definitions_reach_into_packages() {
     let mut editor = Editor::new();
     let head = "\\documentclass{article}\\usepackage{amsmath}\\newcommand{\\pair}[2][x]{(#1,#2)}\n\\begin{document}\n";

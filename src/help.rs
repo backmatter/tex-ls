@@ -357,6 +357,9 @@ impl Project {
                 let purpose = crate::disk::read(&path).ok().and_then(|text| purpose(&text));
                 format!("{}`{}`", purpose.map_or(String::new(), |words| format!("{words}\n\n")), path.display())
             }
+            None if crate::catalog::shipout().any(|own| own.strip_suffix(".sty") == Some(name)) => {
+                return Some(format!("`{name}` comes with Shipout"));
+            }
             None if !self.in_tex_live(fact.kind, name) => return None,
             None if self.installed()?.is_catalog() => format!("`{name}` is part of TeX Live"),
             None => format!("`{name}` is part of TeX Live, but not installed here"),

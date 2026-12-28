@@ -14,7 +14,7 @@
 - Every rule has a case in `tests/rules/cases.rs`: a mistake, its repair, and a
   text that looks alike and is right. The reference is made from them:
   `UPDATE=1 cargo test --test rules`.
-- `data/latex.txt` is written by hand, in our own words. `data/packages.txt` and
+- `data/latex.txt` and `data/shipout.txt` are written by hand, in our own words. `data/packages.txt` and
   `data/catalog.txt` are made by `lab/catalog.rs`.
 - A test checks what somebody using tex-ls would notice. No tests of tables,
   getters or wording.
