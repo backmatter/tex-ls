@@ -1457,3 +1457,18 @@ lit*{text}  Symbol of a grammar, as it is typed
 alt  Another choice in a rule of a grammar
 @grammar code  Rules of a grammar
 @syntdiag code  Syntax diagram
+
+[shipout-motion]
+FlyIn[options]{text}  Comes in from one side of the slide
+FadeIn[options]{text}  Comes in slowly
+FloatIn[options]{text}  Comes in with a short way
+ZoomIn[options]{text}  Comes in and grows
+WipeIn[options]{text}  Comes in along an edge
+SpinIn[options]{text}  Comes in and turns
+Appear[options]{text}  Comes in at once
+Pulse[options]{text}  Grows for a moment
+ShipoutAnimate[options]{text}  Comes in with the motion of `effect`
+
+[shipout-media]
+ShipoutVideo[options]{video}  Video on a slide
+ShipoutAudio[options]{sound}  Sound on a slide

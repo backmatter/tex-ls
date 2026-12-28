@@ -39,6 +39,17 @@ loglogaxis: =axis
 polaraxis: =axis
 \addplot: @color thick very\ thick ultra\ thick dashed dotted domain= samples= smooth no\ marks only\ marks mark=*|x|+|o|square|square*|triangle|triangle*|diamond|none mark\ size=@length ybar xbar fill=@color draw=@color color=@color opacity= forget\ plot name\ path=
 tcolorbox: title= colback=@color colframe=@color coltitle=@color colbacktitle=@color fonttitle= breakable enhanced sharp\ corners arc=@length boxrule=@length left=@length right=@length top=@length bottom=@length width=@length float= halign=left|center|right valign=top|center|bottom listing\ only before\ skip=@length after\ skip=@length label= drop\ shadow
+\FlyIn: id= from=left|right|up|down duration= delay=
+\FadeIn: =\FlyIn
+\FloatIn: =\FlyIn
+\ZoomIn: =\FlyIn
+\WipeIn: =\FlyIn
+\SpinIn: =\FlyIn
+\Appear: =\FlyIn
+\Pulse: =\FlyIn
+\ShipoutAnimate: id= from=left|right|up|down duration= delay= effect=appear|fade-in|fly-in|float-in|zoom-in|wipe-in|spin-in|pulse
+\ShipoutVideo: id= width=@length height=@length poster= controls=@bool autoplay=@bool loop=@bool muted=@bool
+\ShipoutAudio: =\ShipoutVideo
 frame: fragile allowframebreaks plain t c b label= noframenumbering squeeze shrink= standout
 \todo: inline color=@color backgroundcolor=@color bordercolor=@color linecolor=@color size= caption= author= noline disable
 \newglossaryentry: name= description= symbol= plural= sort= first= text= type= parent= see=

@@ -275,7 +275,7 @@ impl Installed {
     }
 
     pub fn has(&self, name: &str) -> bool {
-        self.entry(name).is_some()
+        self.entry(name).is_some() || catalog::shipout().any(|own| own == name)
     }
 
     fn entry(&self, name: &str) -> Option<&Entry> {
@@ -302,7 +302,7 @@ impl Installed {
     }
 
     pub fn has_from(&self, from: &Path, name: &str) -> bool {
-        self.has(name) && (self.owners.is_empty() || self.path_from(from, name).is_some())
+        self.has(name) && (self.owners.is_empty() || self.entry(name).is_none() || self.path_from(from, name).is_some())
     }
 
     /// Everything in the folder of a file.
