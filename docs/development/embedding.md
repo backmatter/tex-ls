@@ -4,6 +4,13 @@
 It has everything that the native server has and no disk: the page says which files
 there are and gives it the texts.
 
+## Download
+
+The release [`browser`](https://github.com/backmatter/tex-ls/releases/tag/browser) has the
+module of each commit on main as `tex-ls-browser-<commit>.tar.gz`, for `--target web`.
+`build.json` in it names the commit. A file there is never replaced, so its checksum can
+be pinned.
+
 ## Build
 
 ```sh
