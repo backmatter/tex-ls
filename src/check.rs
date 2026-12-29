@@ -113,11 +113,19 @@ impl Project {
                     quotes: habits.quotes,
                     wide: !habits.narrow,
                 };
-                out.extend(rules::check(&page));
+                let mistakes = match file.kind {
+                    FileKind::Document if !file.printed => mistakes::check(&page),
+                    _ => Vec::new(),
+                };
+                // `\hline` in a row: a row ends there, though its end is missing.
+                let code = "misplaced-table-command";
+                let runs = find(code).is_some_and(|rule| config.runs(rule));
+                let ends = mistakes.iter().filter(|found| runs && found.code == code).map(|found| found.start);
+                out.extend(rules::check(&page, &ends.collect::<Vec<_>>()));
                 if file.kind == FileKind::Document && !file.printed {
                     out.extend(style::check(&page));
-                    out.extend(mistakes::check(&page));
                 }
+                out.extend(mistakes);
                 for found in &mut out {
                     let package = found.fix.as_ref().map_or("", |fix| fix.package);
                     if !self.loads(id, package) && self.load_site(id, package).is_none() {

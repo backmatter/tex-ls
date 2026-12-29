@@ -338,12 +338,14 @@ impl<'a> Around<'a> {
 struct Checker<'a> {
     page: &'a Page<'a>,
     t: &'a Tokens<'a>,
+    /// Where rows end without `\\`, which is reported already.
+    ends: &'a [u32],
     out: Vec<Diagnostic>,
     around: Vec<Around<'a>>,
 }
 
-pub fn check(page: &Page) -> Vec<Diagnostic> {
-    let mut checker = Checker { page, t: page.tokens, out: Vec::new(), around: Vec::new() };
+pub fn check(page: &Page, ends: &[u32]) -> Vec<Diagnostic> {
+    let mut checker = Checker { page, t: page.tokens, ends, out: Vec::new(), around: Vec::new() };
     checker.run();
     checker.out
 }
@@ -800,6 +802,7 @@ impl<'a> Checker<'a> {
                 Mark::Symbol if t.str(index) == "\\\\" => (cells, reported) = (1, false),
                 Mark::Word => match t.word(index) {
                     Some("tabularnewline" | "cr") => (cells, reported) = (1, false),
+                    _ if self.ends.contains(&t.all[index].start) => (cells, reported) = (1, false),
                     Some("multicolumn" | "hdotsfor") => {
                         let span = t.argument(index).and_then(|group| t.between(group).trim().parse::<usize>().ok());
                         match span {

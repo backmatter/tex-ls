@@ -90,6 +90,18 @@ fn every_rule_finds_its_mistake_and_nothing_else() {
 }
 
 #[test]
+fn a_missing_end_of_a_row_is_one_mistake() {
+    let codes = |rows: &str, config: &str| {
+        let text = format!("{HEAD}\\begin{{tabular}}{{ll}}{rows}\\end{{tabular}}{TAIL}");
+        check("/p/main.tex", &text, config).into_iter().map(|item| item.code).collect::<Vec<_>>()
+    };
+    assert_eq!(codes("a & b \\hline c & d", ""), ["misplaced-table-command"]);
+    assert_eq!(codes("a & b \\hline c & d & e", ""), ["misplaced-table-command", "too-many-columns"]);
+    let only = "[lint]\nselect = ['too-many-columns']";
+    assert_eq!(codes("a & b \\hline c & d", only), ["too-many-columns"]);
+}
+
+#[test]
 fn comments_and_settings_turn_rules_off() {
     let codes = |text: &str, config: &str| {
         let found = check("/p/main.tex", &format!("{HEAD}{text}{TAIL}"), config);
