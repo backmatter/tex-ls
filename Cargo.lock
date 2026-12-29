@@ -221,8 +221,3 @@ name = "zmij"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
-
-[[patch.unused]]
-name = "tex-ls"
-version = "0.1.10"
-source = "git+https://github.com/backmatter/tex-ls?tag=v0.1.10#3b0c577373a3259a5d6cd20b255df2fad27aaed9"

@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.1.11](https://github.com/backmatter/tex-ls/compare/v0.1.10...v0.1.11) - 2026-12-29
+
+### Added
+- Know the packages that come with Shipout ([#34](https://github.com/backmatter/tex-ls/pull/34))
+- The outline of a whole document ([#33](https://github.com/backmatter/tex-ls/pull/33))
+
+### Fixed
+- Report a missing end of a table row once ([#36](https://github.com/backmatter/tex-ls/pull/36))
+- Show the last of two labels with one name, and no star that is not there ([#31](https://github.com/backmatter/tex-ls/pull/31))
+
 ## [0.1.10](https://github.com/backmatter/tex-ls/compare/v0.1.9...v0.1.10) - 2026-12-27
 
 ### Added
