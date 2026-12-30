@@ -56,14 +56,16 @@ those commits. The server and the VS Code extension share one version. See
 [distribution](docs/development/distribution.md) for releases.
 
 Follow the [architecture](docs/development/architecture.md). Add a case for a bug
-that you fix, and say how you checked the change.
+that you fix, and say how you checked the change. A test checks what somebody using
+tex-ls would notice, not tables, getters or wording.
 
 A new rule goes into `src/rules.rs`, or into `src/check.rs` if it needs more than
 its own file, with a case in `tests/rules/cases.rs`. Then
 `UPDATE=1 cargo test --test rules` writes the reference pages and the list of
 rules in `tex-ls.schema.json`.
 
-What LaTeX's own commands are for is in `data/latex.txt`, written by hand. Do not
+What LaTeX's own commands are for is in `data/latex.txt`, and what Shipout's packages
+define in `data/shipout.txt`, both written by hand. Do not
 copy descriptions from manuals or other projects. What the packages of TeX Live
 define is in `data/packages.txt` and `data/catalog.txt`. To make them again from
 an installation:

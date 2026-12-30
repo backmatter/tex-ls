@@ -3,7 +3,7 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     # What no job here reads. The tests compare docs/reference with the rules.
-    paths-ignore: ['docs/development/**', 'lab/*.py', 'lab/*.mjs', AGENTS.md, CONTRIBUTING.md]
+    paths-ignore: ['docs/development/**', 'lab/*.py', 'lab/*.mjs', CONTRIBUTING.md]
   workflow_dispatch:
 
 permissions:
