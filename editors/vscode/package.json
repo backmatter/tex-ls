@@ -67,15 +67,15 @@
     "test:integration": "vp run build && node test/run.cjs"
   },
   "devDependencies": {
-    "@types/node": "^22.0.0",
+    "@types/node": "^26.6.12",
     "@types/vscode": "1.91.0",
-    "@vscode/test-electron": "3.1.0",
-    "@vscode/vsce": "4.1.0",
-    "typescript": "^7.0.2",
-    "vite-plus": "1.5.1",
+    "@vscode/test-electron": "4.0.0",
+    "@vscode/vsce": "4.1.1",
+    "typescript": "^7.1.2",
+    "vite-plus": "1.12.0",
     "vscode-languageclient": "12.0.0",
     "vscode-oniguruma": "^2.0.1",
-    "vscode-textmate": "^9.3.2"
+    "vscode-textmate": "^9.4.1"
   },
   "contributes": {
     "languages": [
@@ -529,5 +529,5 @@
   "bugs": {
     "url": "https://github.com/backmatter/tex-ls/issues"
   },
-  "packageManager": "pnpm@12.16.1"
+  "packageManager": "pnpm@12.31.0"
 }

@@ -25,7 +25,7 @@ jobs:
     env:
       TARGETS: --target x86_64-unknown-linux-gnu --target aarch64-apple-darwin --target x86_64-pc-windows-msvc
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # No users yet: every release stays on 0.1.x (release-plz would move a
       # breaking change to 0.2.0).
       - name: Keep releases on 0.1.x
@@ -44,8 +44,8 @@ jobs:
         os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.14'
       - run: python3 scripts/sync_release_versions.py
@@ -62,14 +62,14 @@ jobs:
   browser:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: editors/vscode/.node-version
       - run: rustup toolchain install
-      - uses: taiki-e/install-action@v2
+      - uses: taiki-e/install-action@81b89d44df846439960c6ad4e5581e1a72ab5ba7 # v2.91.16
         with:
-          tool: wasm-bindgen-cli@0.2.130
+          tool: wasm-bindgen-cli@0.2.132
       - run: cargo build -p tex-ls-browser --profile browser --locked --target wasm32-unknown-unknown
       - run: wasm-bindgen --target nodejs --out-dir target/page target/wasm32-unknown-unknown/browser/tex_ls_browser.wasm
       - run: node browser/test.mjs target/page
@@ -88,7 +88,7 @@ jobs:
             vscode-version: stable
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: cargo build --locked --bin tex-ls
       - uses: ./.github/actions/vscode
         with:
