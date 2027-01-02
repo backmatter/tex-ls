@@ -2,7 +2,7 @@
   "name": "tex-ls",
   "displayName": "tex-ls: LaTeX Language Server, Formatter and Linter",
   "description": "LaTeX and BibTeX autocomplete, formatting, linting with quick fixes, rename and go to definition across all files. Fast, and works without a TeX installation.",
-  "version": "0.1.11",
+  "version": "0.1.12",
   "publisher": "backmatter",
   "license": "MIT",
   "repository": {
@@ -523,7 +523,7 @@
       }
     ]
   },
-  "texLsServerVersion": "0.1.11",
+  "texLsServerVersion": "0.1.12",
   "icon": "images/icon.png",
   "homepage": "https://github.com/backmatter/tex-ls",
   "bugs": {

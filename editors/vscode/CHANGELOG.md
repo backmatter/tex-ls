@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.1.12](https://github.com/backmatter/tex-ls/compare/v0.1.11...v0.1.12) - 2027-01-02
+
+### Documentation
+- Remove the instructions for agents
+
 ## [0.1.11](https://github.com/backmatter/tex-ls/compare/v0.1.10...v0.1.11) - 2026-12-29
 
 ### Added
