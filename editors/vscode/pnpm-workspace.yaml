@@ -3,5 +3,7 @@ allowBuilds:
   "@vscode/vsce-sign": true
 
 overrides:
-  # GHSA-g3hv-75wg-m249; vsce still requests ^10.
-  "minimatch": "^11.0.4"
+  # Versions without known security holes, below packages that still ask for older ones.
+  "@isaacs/nonrecursive-glob-match": "^1.1.11"
+  "minimatch": "^11.0.25"
+  "ws@8": "^8.23.4"

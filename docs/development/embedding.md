@@ -14,7 +14,7 @@ be pinned.
 ## Build
 
 ```sh
-cargo install --locked wasm-bindgen-cli --version 0.2.130
+cargo install --locked wasm-bindgen-cli --version 0.2.132
 cargo build -p tex-ls-browser --profile browser --locked --target wasm32-unknown-unknown
 wasm-bindgen --target web --out-dir page target/wasm32-unknown-unknown/browser/tex_ls_browser.wasm
 ```

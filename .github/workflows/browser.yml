@@ -20,11 +20,11 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: rustup toolchain install
-      - uses: taiki-e/install-action@v2
+      - uses: taiki-e/install-action@81b89d44df846439960c6ad4e5581e1a72ab5ba7 # v2.91.16
         with:
-          tool: wasm-bindgen-cli@0.2.130
+          tool: wasm-bindgen-cli@0.2.132
       - run: cargo build -p tex-ls-browser --profile browser --locked --target wasm32-unknown-unknown
       - name: Package
         run: |
